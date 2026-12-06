@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Node (viewer tooling, later)
+node_modules/
+
+# Never commit real capture data here (the privacy guard also blocks these)
+*.usdz
+*.heic
+private/

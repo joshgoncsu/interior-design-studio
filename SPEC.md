@@ -1,0 +1,530 @@
+# Interior Design Studio: SPEC v1.1
+
+**Status:** APPROVED by the owner · 2026-12-05. All [DEF] defaults were accepted at approval. Changes from here on go through the change log (§18).
+**Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
+**Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
+
+**Legend:** **[D]** decided by the owner · **[DEF]** default chosen by Claude; change it freely · **[OPEN]** still needs a decision.
+
+**How to change it:** give a section number and the change (e.g. "5.1: use metric"). Each change is logged in §18.
+
+---
+
+## 1. Purpose
+
+Interior Design Studio is a system run by Claude. It keeps an accurate, living model of one house and uses it to plan upgrades, renovations, furniture and decor, including mock-ups, cost and value impact. It learns the household's taste from photos and reactions, and it gets measurably better the more it is used.
+
+### 1.1 Goals
+- **G1** A high-fidelity model of the house as it stands, with the source of every value recorded.
+- **G2** View the model on a phone, in 2D and 3D.
+- **G3** Plan "what if" scenarios that are checked against cited rules.
+- **G4** Learn taste through low-effort feedback.
+- **G5** Improve itself over time in ways that can be measured.
+- **G6** Be useful every day between projects: quick answers, fit checks, reminders.
+- **G7** Plan over the full 10+ year horizon and bring ideas forward on its own, not only when asked.
+
+### 1.2 Non-goals
+- MVP: the whole house, taste profiles, cost estimates, product sourcing and photo-realistic renders. These come in later releases (§13).
+- At any stage, the studio is not an appraisal, engineering advice or a code-compliance sign-off. Structural, electrical and plumbing changes go to licensed professionals.
+
+## 2. Users and constraints
+- **[D]** Owner: the only MVP user. Skilled at DIY, not an interior designer.
+- **[DEF]** Spouse: joins in R3 for her own taste profile and feedback, via a shared viewer link.
+- **[D]** Phone-first.
+- **[D]** Owner time is 1–2 hours a week, so:
+  - each PR can be reviewed on a phone in about 20 minutes;
+  - each phase needs at most 2 owner sessions;
+  - each review gets one question card.
+- **[D]** The owner plans to stay 10+ years, so recommendations weight livability over resale. Value Impact acts as a guardrail against over-improving.
+
+## 3. Principles
+- **P1 One canonical model.** The model lives in the private data repo, and only the orchestrator commits to it.
+- **P2 Facts come from tools, judgment from the model.** Geometry, areas, clearances and quantities are computed by scripts, never estimated in prose.
+- **P3 Provenance on every value:** its source, date and confidence.
+- **P4 Workers propose; the orchestrator decides.** Helper models return structured proposals; they never write to the model.
+- **P5 Nothing reviews its own work.** An independent reviewer with fresh context critiques proposals.
+- **P6 Fidelity follows the job.** Rooms tied to the next real project get high detail first.
+- **P7 Documents age.** Facts taken from documents are dated and re-confirmed before they drive a decision.
+- **P8 The feedback loop ships in the MVP**, not as a later add-on.
+- **P9 Questions are easy to answer:** multiple choice, with the recommended option first (§7.1).
+
+## 4. Architecture
+
+### 4.1 Components
+| Component | What it is | Status |
+|---|---|---|
+| Engine repo (public) | SKILL.md, agents, schema, rules, scripts, tests, viewer source, synthetic sample house | [D] public · [DEF] name `interior-design-studio` |
+| Data repo (private) | House model YAML, scenarios (as branches), decision log, evidence index, photos and scans (Git LFS) | [D] private · [DEF] name `interior-design-studio-data` |
+| Orchestrator | Opus, running in the owner's Claude Project with both repos attached | [D] |
+| Helper models | Haiku / Sonnet / Opus reviewer, assigned per §4.3 | [D] |
+| Viewer | Claude-hosted page: SVG 2D plan plus three.js 3D view. Reads a model snapshot published with the page; feedback is stored in the page's database. | [D] shape · [DEF] tech |
+| Scripts | Python with minimal dependencies: pyyaml, jsonschema, numpy, shapely; usd-core only if USDZ parsing is needed | [DEF] |
+
+### 4.2 Data flow
+```
+capture (scan · photos · tape · documents)
+  → worker extraction (JSON proposals with confidence)
+  → orchestrator merge (schema validation + conflict rules, §4.4)
+  → commit to data repo → validate (scripts, rules)
+  → publish snapshot to viewer
+  → owner feedback (thumbs + chips) → page database
+  → orchestrator sync → decision log commit
+  → next suggestions cite the decisions that shaped them
+```
+
+### 4.3 Model routing [D]
+| Task | Model |
+|---|---|
+| Interviewing, design judgment, merging, resolving conflicts, owning SPEC.md | Opus (orchestrator) |
+| Extracting data from photos and documents, lookups, arithmetic checks | Haiku |
+| Drafting layout alternatives, research, code and build tasks | Sonnet |
+| Reviewing proposals and PRs | Opus, fresh context |
+
+**Escalation [DEF]:** if a Haiku result fails the schema or comes back with low confidence, it is retried once and then escalated to Sonnet.
+
+### 4.4 Write and merge rules [DEF]
+- Only the orchestrator commits to the data repo's `main`. Workers return patches.
+- **Precedence:** tape (H) > scan (starts at M; promoted to H if the bake-off shows it is within tolerance) > dated document > photo estimate (L) > assumed.
+- A conflict larger than the tolerance (default ±1 in) is flagged and goes to the owner as a question card. It is never silently overwritten.
+- Every commit message states what changed and lists the evidence IDs behind it.
+
+## 5. Data model (schema v1)
+
+### 5.1 Conventions [DEF]
+- YAML files, validated against JSON Schema (draft 2020-12).
+- Units: decimal inches, degrees, ISO dates.
+- Coordinates: one house frame. x = east, y = north, z = up. The origin is a reference corner fixed during the first scan, and each floor has an elevation.
+- IDs: kebab-case, stable and unique within the house (e.g. `kitchen`, `kitchen-w3`, `kitchen-w3-win1`).
+- Provenance:
+  - Each entity has a default `prov` block. Any field can override it with `{v, src, ref, date, conf}`.
+  - `src` ∈ `tape | scan | photo | doc | owner | assumed | derived`
+  - `conf` ∈ `H | M | L`
+  - `ref` points to an evidence ID.
+
+### 5.2 Entities
+`house`, `site`, `floor`, `room`, `wall`, `opening` (door / window / passage), `fixture` (built-ins: cabinets, counters, appliances, plumbing fixtures), `object` (movable), `system` (HVAC, water heater, electrical, etc.), `evidence` (photo, scan, document, tape session), `measurement` (tape check), `scenario`, `decision`, `rule`.
+
+Added in v1.1:
+- `finish`: paint, flooring, tile, hardware (brand, product, color, sheen, room, date).
+- `asset`: appliances and equipment (model, serial, manual, warranty, filter and bulb sizes).
+- `infrastructure`: supply, drain and vent lines, gas, ducts, bearing lines, circuits.
+- `idea`
+- `household`: room uses and expected changes. Private.
+- `roadmap_item`
+- `reminder`
+- `journal_entry`
+- `product`: for fit checks.
+
+### 5.3 Example (illustrative values)
+```yaml
+# rooms/kitchen.yaml (data repo)
+id: kitchen
+floor: f1
+prov: {src: scan, ref: ev-scan-k1, date: 2026-12-05, conf: M}
+ceiling_height: 96
+polygon: [[0, 0], [150.5, 0], [150.5, 132], [0, 132]]
+walls:
+  - id: kitchen-w1
+    from: [0, 0]
+    to: [150.5, 0]
+    thickness: 4.5
+    length: {v: 150.25, src: tape, ref: ev-tape-k1, date: 2026-12-05, conf: H}
+openings:
+  - id: kitchen-w1-win1
+    kind: window
+    wall: kitchen-w1
+    offset: 42        # from wall start
+    width: 36
+    sill: 42
+    head: 80
+    operable: true
+fixtures:
+  - id: kitchen-range
+    kind: range
+    fuel: gas
+    wall: kitchen-w2
+    offset: 60
+    width: 30
+    depth: 26
+    prov: {src: doc, ref: ev-doc-1, date: 2019-11-01, conf: M}
+```
+
+### 5.4 Repo layouts [DEF]
+```
+engine (public)                      data (private)
+├─ SPEC.md                           ├─ house.yaml  site.yaml
+├─ SKILL.md                          ├─ floors/  rooms/  systems/
+├─ THIRD_PARTY_NOTICES.md            ├─ evidence/index.yaml
+├─ agents/                           ├─ evidence/photos/  evidence/scans/  (LFS)
+├─ schema/                           ├─ measurements/
+├─ rules/  (kitchen.yaml, general.yaml)  ├─ scenarios/  (briefs; one branch each)
+├─ scripts/                          ├─ decisions/log.yaml
+│                                    ├─ library/  (finishes, assets, manuals)
+│                                    ├─ infrastructure/
+│                                    ├─ ideas/   household.yaml   roadmap.yaml
+│                                    └─ journal/  (LFS photos)
+├─ viewer/
+├─ tests/  (golden/, unit/)
+├─ sample-house/  (synthetic only)
+└─ .githooks/ + CI privacy guard
+```
+
+## 6. Capability backlog
+Releases after the MVP were re-sequenced in v1.1 so that no release carries too much (§13). Rows marked ★ were added in v1.1.
+
+| ID | Capability | Release |
+|---|---|---|
+| CAP-01 | Schema v1 + validation | MVP |
+| CAP-02 | Scan import (RoomPlan JSON / USDZ) | MVP |
+| CAP-03 | Photo extraction worker | MVP |
+| CAP-04 | Document ingestion | MVP (formalize) · R2 (generalize) |
+| CAP-05 | Tape spot-check workflow + delta log | MVP |
+| CAP-06 | Viewer: 2D plan | MVP |
+| CAP-07 | Viewer: 3D orbit | MVP |
+| CAP-08 | Viewer: detail panel showing provenance | MVP |
+| CAP-09 | Scenario branches (as-built vs. proposed) | MVP (one) · R2 (general) |
+| CAP-10 | Rules engine + kitchen rule set | MVP |
+| CAP-11 | Reviewer agent | MVP |
+| CAP-12 | Feedback capture (thumbs + chips) | MVP |
+| CAP-13 | Decision log + applying feedback | MVP |
+| CAP-14 | Golden tests v0 | MVP |
+| CAP-15 | Interview protocol (question cards) | MVP |
+| CAP-16 | Privacy guard | MVP |
+| CAP-37 ★ | Capture checklists | MVP |
+| CAP-17 | Whole-house capture + stitching floors together | R2 |
+| CAP-18 | Exterior, lot, footprint closure check against the assessor sketch | R2 |
+| CAP-21 | Systems & maintenance watchlist | R2 |
+| CAP-38 ★ | Ask the house + house library | R2 |
+| CAP-39 ★ | Voice capture | R2 |
+| CAP-40 ★ | Google Drive drop folder | R2 |
+| CAP-41 ★ | Maintenance calendar (phone reminders) | R2 |
+| CAP-42 ★ | Idea inbox | R2 (capture) · R3 (taste tags) |
+| CAP-19 | Taste profiles (owner, spouse, overlap) | R3 |
+| CAP-20 | Photo intake for taste + this-or-that rounds | R3 |
+| CAP-22 | Spouse access + feedback tagged by person | R3 |
+| CAP-23 | Room design phases (zones → circulation → layout) | R3 |
+| CAP-27 | Mood boards | R3 |
+| CAP-43 ★ | Life-stage planning | R3 |
+| CAP-44 ★ | Will-it-fit check (room + delivery path) | R3 |
+| CAP-45 ★ | Sun & light study | R3 |
+| CAP-24 | Estimator (quantities, contractor vs. DIY, local price multipliers) | R4 |
+| CAP-25 | Value impact guardrail (regional Cost vs Value data) | R4 |
+| CAP-26 | Permit, code & HOA flags (jurisdiction and HOA from the data repo) | R4 |
+| CAP-28 | Budget sheets | R4 |
+| CAP-46 ★ | Cost-to-change map (data captured in R2) | R4 |
+| CAP-47 ★ | Multi-year home roadmap | R4 |
+| CAP-48 ★ | Contractor scope packet | R4 |
+| CAP-49 ★ | DIY quick wins | R4 |
+| CAP-50 ★ | Energy upgrades + rebates | R4 |
+| CAP-29 | Product sourcing with gate-then-score selection | R5 |
+| CAP-30 | Project ledger (quotes, actuals, retrospectives) | R5 |
+| CAP-31 | Contractor bid comparison (uses CAP-48 packets) | R5 |
+| CAP-51 ★ | Before/after journal | R5 |
+| CAP-32 | Estimates calibrated against actuals | R6 |
+| CAP-33 | Repeated corrections promoted to rules automatically | R6 |
+| CAP-34 | Regression runs whenever instructions change | R6 |
+| CAP-35 | Sweet Home 3D / Blender export | R6 (optional) |
+| CAP-36 | Photo-realistic renders via an outside image model | R6 (optional) |
+
+### 6.1 How the v1.1 capabilities work [DEF]
+- **CAP-37 Capture checklists.**
+  - Built from the model's missing or lowest-confidence values that block the next decision.
+  - At most 10 items, about 15 minutes. Each item says exactly what to photograph or measure, and where.
+  - Shown as a checklist in the viewer, ready for dictation.
+- **CAP-38 Ask the house + house library.**
+  - Plain-language questions ("what furnace filter size?", "which paint is in the hall?") are answered only from the model and library, with the source and date.
+  - If the answer isn't recorded, the studio says "not recorded yet" and adds the item to the next capture checklist. It never guesses.
+  - The library holds paint (brand, color, sheen, room, date), flooring, tile, hardware, filters, bulbs, appliance models and serials, manuals and warranties.
+- **CAP-39 Voice capture.**
+  - The viewer's dictation turns speech like "kitchen, north wall, twelve feet three" into a structured measurement tagged as `src: tape`.
+  - It reads the value back before saving.
+- **CAP-40 Google Drive drop folder.**
+  - The owner drops receipts, manuals, documents, utility bills and photos into one Drive folder.
+  - At the start of each session, the studio extracts them, files them as evidence and links them to the model.
+  - Uses the owner's Google Drive connector.
+- **CAP-41 Maintenance calendar.**
+  - Built from the systems watchlist, open inspection items and manufacturer intervals (filters, sump test, alarm replacement, gutter cleaning).
+  - Sends reminders to the owner's phone. Each reminder links to the "ask the house" answer it needs, such as the filter size.
+- **CAP-42 Idea inbox.**
+  - Any photo, link, screenshot or voice note becomes an idea record: room, tags, rough cost band, source.
+  - Ideas are reviewed in batches with thumbs and chips. Taste tagging arrives with the R3 profiles.
+- **CAP-43 Life-stage planning.**
+  - A private household profile records who uses each room, how, and the changes expected over 10+ years (kids growing, guests, working from home, aging in place).
+  - It flags rooms whose use will change and when, and feeds the roadmap.
+- **CAP-44 Will-it-fit check.**
+  - Product dimensions come from a link or are typed in. They are checked against the room's placement rules and against the delivery path from an exterior door: door clear widths, halls, turns, stair width and headroom (PATH rules, §8.3).
+  - The answer is fits, tight or won't fit, naming the pinch point.
+- **CAP-45 Sun & light study.**
+  - A script computes the sun's position for the house's orientation and location (stored privately), per room and window, by month and time of day.
+  - Shown in 3D. Guides paint undertones, window treatments, and screen or desk glare.
+- **CAP-46 Cost-to-change map.**
+  - The infrastructure layer (supply, drain and vent lines, gas, ducts, beams and bearing walls, circuits) is captured in R2.
+  - R4 adds cost bands per type of change, shown as a color-coded overlay in the viewer: cheap, moderate or expensive to move.
+- **CAP-47 Multi-year home roadmap.**
+  - Combines projects, system end-of-life dates and life-stage changes into a sequenced yearly plan, with a budget per year, dependencies (e.g. finish plumbing work above a room before new flooring below it) and the best season for each job.
+  - Shown as a timeline in the viewer, with a budget sheet.
+- **CAP-48 Contractor scope packet.**
+  - One document per project, exportable to PDF or Word: scope, inclusions and exclusions, dimensions, photos, finish specs, allowances and schedule constraints.
+  - Every bidder gets the same packet, so the quotes are comparable (feeds CAP-31).
+- **CAP-49 DIY quick wins.**
+  - Weekend projects under a budget the owner sets, matched to the owner's DIY skills and ranked by everyday payoff.
+  - Each comes with a materials list and steps.
+- **CAP-50 Energy upgrades + rebates.**
+  - Utility bills (via CAP-40) set a usage baseline.
+  - Candidate upgrades come with a rough cost and savings estimate.
+  - Rebates and incentives are looked up when the plan is made, with sources and dates, never from memory.
+- **CAP-51 Before/after journal.**
+  - Dated photos per room, linked to projects. Shown as a timeline, with an exportable summary of upgrades for resale.
+- **Folded in:**
+  - HOA rules are part of CAP-26.
+  - Big A-vs-B choices (e.g. countertop materials) reuse the decision-helper skill already in the owner's Claude account instead of building a new one.
+- **Declined (v1.1):** weekly digest. The owner passed on it, so don't propose it again unless asked.
+
+## 7. Interaction design
+
+### 7.1 Interview protocol [D]
+- Multiple choice wherever it applies.
+- 2–4 options. The recommended option comes first, labeled "(Recommended)". "Other" is always available.
+- Each question makes sense on its own. At most 4 questions per card, batched per review.
+- Never re-ask something already in the model; check the model first.
+
+### 7.2 Feedback protocol [D] format · [DEF] details
+- Every suggestion (layout, product, color, idea) has an ID and gets a thumbs up or down, plus optional chips.
+- **Chip vocabulary v0 [DEF]:**
+  - Down: too modern · too traditional · too pricey · too busy · wrong color · won't fit · not practical · don't need
+  - Up: love the color · love the style · great value · practical · more like this
+- Each piece of feedback is stored as a decision record: `{id, target, verdict, chips[], note?, user, date, scenario}`.
+- **How feedback is applied:** the orchestrator reads the log before generating suggestions. Every new set of suggestions states which past decisions shaped it.
+
+### 7.3 Viewer [D] shape · [DEF] details
+- **Screens:**
+  - Plan: 2D, with dimensions that can be toggled on and off.
+  - 3D: orbit view, with a floor toggle.
+  - Detail panel: tap anything to see its dimensions, source, confidence and date.
+  - Scenario toggle: as-built / proposed.
+  - Findings list: rule ID, severity and message; tapping a finding highlights it.
+  - Feedback: thumbs and chips on proposals.
+- Phone-first, tested on iPhone. Private to the owner.
+- **Sync [DEF]:** Claude republishes the snapshot after every model commit. It pulls feedback at the start of every studio session and whenever the owner says "sync".
+
+## 8. Rules engine
+
+### 8.1 Format (adapted from planhaus, MIT)
+```yaml
+- id: KIT-01
+  name: Work aisle, one cook
+  applies: pair
+  min_in: 36       # below → ERROR
+  ideal_in: 42     # below → WARN
+  source: NKBA Kitchen Planning Guidelines (edition recorded in the rules file)
+  notes: Measured between the farthest-protruding points (counter edges, handles).
+```
+- **Severity:** below `min` → ERROR · below `ideal` → WARN · missing data → SKIP (never ERROR).
+- **Output:** `SEVERITY RULE-ID: detail`. Every finding cites its rule.
+- NKBA guidance is best practice, not code, so it defaults to WARN. ERROR is reserved for physical conflicts: collisions, blocked doors, and aisles under 36 in.
+
+### 8.2 MVP kitchen rules [DEF] (values from NKBA guidance; confirm the current edition in Phase 3)
+| ID | Rule | Check |
+|---|---|---|
+| KIT-01 | Work aisle, one cook | WARN < 42 in · ERROR < 36 in |
+| KIT-02 | Work aisle, 2+ cooks | WARN < 48 in |
+| KIT-03 | Walkway (not a work aisle) | WARN < 36 in |
+| KIT-04 | Doorway clear width | WARN < 32 in |
+| KIT-05 | Refrigerator landing area | ≥ 15 in on the latch side, or ≥ 15 in within 48 in across |
+| KIT-06 | Cooktop landing area | ≥ 12 in on one side and ≥ 15 in on the other |
+| KIT-07 | Sink landing area | ≥ 24 in on one side and ≥ 18 in on the other |
+| KIT-08 | Prep area | ≥ 36 in wide × 24 in deep, continuous, next to a sink |
+| KIT-09 | Dishwasher | Within 36 in of the sink edge; ≥ 21 in of standing space to perpendicular cabinets |
+| KIT-10 | Work triangle | Sum of legs ≤ 26 ft; no leg cuts through an island or peninsula by more than 12 in |
+| KIT-11 | Tall towers | No full-height unit between two primary work centers |
+| KIT-12 | Seating | 24 in of width per seat; ≥ 32 in behind a seated diner where no one walks behind |
+| KIT-13 | Door conflicts | Dishwasher, oven and refrigerator doors don't collide when open |
+
+Adapted from planhaus and converted to inches:
+- DOOR-01: door swing arc is clear
+- WIN-01: operable windows can be reached
+- GEOM-01: no overlapping items, nothing outside the room
+- CIRC-01: main walking route between doorways is clear
+
+### 8.3 Later rule sets [DEF] (values set in the release that needs them)
+- **PATH-01 to PATH-03 (R3, will-it-fit):**
+  - PATH-01: door clear width vs. the item's smallest cross-section.
+  - PATH-02: hall turns (item length vs. hall widths at the corner).
+  - PATH-03: stair width and headroom.
+- **General room rules (R3):** the rest of the planhaus table (seating, dining, bed, TV, rugs, proportions), converted to inches.
+- **Code, permit and HOA flags (R4):** each flag cites its jurisdiction or HOA document and the date it was checked.
+
+## 9. Agents and skills
+- **SKILL.md (engine):** when to use the studio, the interview protocol, phase discipline and session commands.
+- **Agent contracts:** every agent returns JSON that is validated against the schema, and no agent writes to a repo.
+  - `photo-extractor` (Haiku)
+    - In: a photo plus room context.
+    - Out: `{room_id_guess, items[{kind, finish, color, est_dims_in?, conf}], features[], issues[], questions[]}`
+  - `doc-extractor` (Haiku)
+    - In: document pages.
+    - Out: `facts[{path, value, unit, page, doc_date, conf}]`
+  - `layout-drafter` (Sonnet)
+    - In: room model, rules, brief and decision log.
+    - Out: 2–3 scenario patches, each with its rationale.
+  - `reviewer` (Opus, fresh context)
+    - In: scenario, checker output, rules and evidence.
+    - Out: pass/warn/fail per item, with evidence. It can send work back a phase.
+  - `builder` (Sonnet)
+    - Code tasks, delivered as PRs. The orchestrator reviews each PR before it reaches the owner.
+  - `idea-scout` (Sonnet, R3+)
+    - In: model, taste profiles, decision log, roadmap and idea inbox.
+    - Out: ranked ideas, each with a cost band, payoff score, rationale and the decisions it took into account.
+  - `price-researcher` (Sonnet, R4+)
+    - Looks up current prices, rebates and permit or HOA rules.
+    - Every figure comes with its source and the date it was checked.
+- **Session commands [DEF]:**
+  - MVP: `sync` · `status` · `ingest <files>` · `check <scenario>` · `propose <room>` · `review` · `capture`
+  - Added later: `ask <question>` (R2) · `fit <link or dimensions>` (R3) · `idea <note>` (R2) · `roadmap` (R4)
+
+## 10. Feedback and self-improvement
+**MVP**
+- **L1 Decision log → next suggestions** (§7.2).
+- **L2 Measurement deltas:** every tape check is logged against the model, along with error statistics per capture method. Scan precedence is adjusted from this data.
+- **L3 Golden tests** (§11.1) run on every PR that touches SKILL.md, agents, rules or scripts.
+- **L4 Lessons file:** owner corrections are logged. When the same correction happens a second time, the next PR proposes a rule or skill edit for the owner to approve.
+
+**Later**
+- R2: every "not recorded yet" answer from "ask the house" feeds the next capture checklist, so the model fills its own gaps.
+- R3: taste profiles built from decisions, which the owner can read and correct. Feedback on ideas re-ranks the idea scout's suggestions.
+- R4: roadmap changes are logged with their reasons.
+- R5: actual costs and hours captured per project.
+- R6: estimates calibrated from actuals, lessons promoted automatically, regression suite.
+
+**Metrics [DEF]**
+| Metric | Target |
+|---|---|
+| Share of suggestions given a thumbs up | Rising |
+| Median tape-vs-model error | ≤ 0.5 in |
+| Repeated corrections | Falling |
+| Golden test pass rate | 100% to merge |
+
+## 11. Quality
+
+### 11.1 Golden tests v0 [DEF]
+| ID | Check |
+|---|---|
+| GT-01 | Closure: the kitchen outline closes, and its computed area matches the scan within 1% |
+| GT-02 | Tape agreement: ≥ 6 tape checks (2 walls, 2 openings, ceiling height, 1 aisle), all within ±1 in |
+| GT-03 | Aisle rule: a synthetic 40 in aisle gives a KIT-01 WARN, not an ERROR; 34 in gives an ERROR |
+| GT-04 | Missing data: with no appliance door data, KIT-13 gives SKIP, never ERROR |
+| GT-05 | Door swing: a synthetic blocked door produces a DOOR-01 finding |
+| GT-06 | Provenance: every numeric field in the data repo has source, date and confidence (schema check) |
+| GT-07 | Feedback applied: after a thumbs down marked "too modern", the next suggestion set cites that decision and leaves out modern-tagged picks (judged by the reviewer against a rubric) |
+| GT-08 | Privacy: a commit to the engine repo containing a photo, a scan or a private string is blocked |
+| GT-09 | Question format: a generated question card follows §7.1 (judged against a rubric) |
+| GT-10 | Capture checklist: targets the missing or lowest-confidence values that block the next step; at most 10 items |
+
+**Tests added with later releases [DEF]:**
+- GT-11 (R2): "Ask the house" answers with source and date, and says "not recorded yet" instead of guessing.
+- GT-12 (R3): Will-it-fit names the correct pinch point on a synthetic delivery path.
+- GT-13 (R3): Computed sun position matches a reference solar table within 1°.
+- GT-14 (R4): The roadmap never schedules a project before one it depends on.
+
+Synthetic tests use `sample-house/`. Tests on the real house run only in the data repo's CI.
+
+### 11.2 Definition of done (each PR)
+- The schema validates.
+- Golden tests pass.
+- The reviewer has passed it.
+- The owner can review it in about 20 minutes.
+- Any UI change has been tested on a phone.
+
+## 12. MVP plan
+| Phase | Claude builds | Owner does | Exit |
+|---|---|---|---|
+| **0 Foundations** | Repos (created after the owner approves), SPEC.md, schema v1, SKILL.md, privacy guard, golden test harness, sample house, planhaus fit test | One session (about 60 min): scan the kitchen with 2–3 RoomPlan apps, take 6+ tape measurements, shoot the kitchen photo set | Scanner chosen on error data; fit-test verdict recorded |
+| **1 Capture + import** | Scan parser (non-right-angle walls supported), photo and document extraction, merge rules, validation scripts, capture-checklist generator | Answer one question card on conflicts; work through one capture checklist (about 15 min) | GT-01, GT-02, GT-06, GT-10 pass |
+| **2 Viewer** | Hosted page: plan, 3D, detail panel | Phone test (about 20 min) | Exit criterion 2 |
+| **3 Scenario + rules** | Proposed-layout branch (test scenario: beverage bar on the opposite kitchen wall), rules table, checker, automatic re-check after edits, reviewer | Review the proposal and its findings | GT-03 to GT-05 pass; exit criterion 3 |
+| **4 Feedback loop** | Thumbs and chips in the viewer, sync, decision log, applying feedback | Give feedback on 2 rounds of suggestions | GT-07 passes; exit criterion 4 |
+| **MVP review** | Retrospective, lessons promoted into SKILL.md and rules | Answer one retrospective card | R2 scope confirmed |
+
+**MVP exit criteria [D]** (all four required):
+1. The model matches tape within ±1 in.
+2. The viewer works on a phone.
+3. There is one proposed layout whose warnings cite rule IDs.
+4. Feedback visibly shapes the next pick.
+
+**Scanner bake-off [DEF]:** 2–3 RoomPlan-based apps that export JSON or USDZ, picked in Phase 0 on price and export format.
+
+## 13. Releases after MVP
+| Release | Theme | Capabilities |
+|---|---|---|
+| R2 | Whole house + everyday use | CAP-17, 18, 21, 38, 39, 40, 41, 42 · CAP-04 and CAP-09 generalized |
+| R3 | Taste + ideas | CAP-19, 20, 22, 23, 27, 43, 44, 45 · taste tags for CAP-42 |
+| R4 | Plan + price | CAP-24, 25, 26, 28, 46, 47, 48, 49, 50 |
+| R5 | Source + track | CAP-29, 30, 31, 51 |
+| R6 | Self-improving | CAP-32 – CAP-36 |
+
+**Why this order:**
+- R2 gets the whole house in and makes it useful every day.
+- R3 adds taste and ideas, which need the whole house and its paths.
+- R4 prices things, and needs the R2 infrastructure data and the R3 household profile for the roadmap.
+- R5 executes projects and tracks them.
+- R6 learns from the actual results.
+
+Each release starts with a scope card (multiple choice) where the owner can cut or defer items, and ends with a retrospective.
+
+## 14. Privacy and security [DEF]
+- The house address, photos, scans, documents and model data live only in the private data repo.
+- The engine repo holds only the synthetic sample house.
+- **Guard:** a pre-commit hook plus a CI scan block:
+  - images, scans and LFS pointers;
+  - files containing provenance blocks;
+  - a denylist of private strings, which is kept outside the engine repo.
+- Private to the data repo only: the household profile (CAP-43), utility bills (CAP-50), the house location used for the sun study (CAP-45), library receipts and warranties, and journal photos.
+- The Drive drop folder is read by the owner's own Drive connector. Files are copied into the private data repo, never the engine repo.
+- The viewer page is private to the owner. The owner shares it with the spouse in R3.
+- No secrets go in either repo. Outside API keys (e.g. an R6 image model) go in a secrets store.
+
+## 15. Third-party code and references
+- **planhaus** (github.com/pepuscz/planhaus, MIT): rules format, geometry check logic (pending the fit test) and agent patterns. Credited in THIRD_PARTY_NOTICES.md, with the license header kept in any adapted file. Treated as a reference, not a dependency.
+- **Apple RoomPlan-based scanning apps:** chosen through the bake-off.
+- **NKBA Kitchen Planning Guidelines:** the kitchen rule set.
+- **Cost vs Value report:** value impact (R4).
+- **Sweet Home 3D, blender-mcp:** optional export (R6).
+
+## 16. Defaults to review (all in one place)
+1. Repo names: `interior-design-studio` (public) / `interior-design-studio-data` (private).
+2. Golden tests GT-01 to GT-09 (§11.1).
+3. Rule sources: NKBA for the kitchen, the planhaus table for general rules, code minimums where they exist.
+4. Sync: snapshot after every commit; feedback pulled at the start of each session and on "sync".
+5. Privacy guard design (§14).
+6. Spouse joins in R3 via the shared viewer, with feedback tagged by person.
+7. Chip vocabulary v0 (§7.2).
+8. Python with minimal dependencies; three.js viewer.
+9. Git LFS for photos and scans in the data repo.
+10. Merge precedence and the ±1 in conflict tolerance (§4.4).
+11. Release re-sequencing to six releases (§13). Spouse moves to R3 with the taste profiles.
+12. How the v1.1 capabilities work (§6.1), especially that maintenance reminders go to the owner's phone.
+13. New entities (§5.2) and data repo folders (§5.4).
+14. Golden tests GT-10 (MVP) and GT-11 to GT-14 (later releases).
+
+## 17. Risks
+| Risk | Mitigation |
+|---|---|
+| Scan accuracy worse than ±1 in | Tape first for critical dimensions; precedence learned from measured deltas |
+| Viewer limits (page size, 3D performance on a phone) | Simple geometry and no textures in the MVP |
+| Owner time (1–2 hours a week) | Strict PR sizing; one question card per review |
+| Helper models extracting data wrongly | Schema validation, confidence levels, escalation, and the reviewer |
+| House data leaking into the public repo | Pre-commit guard plus CI scan |
+| planhaus has no tests | Adapt its logic into tested modules; never copy the script in wholesale |
+| Project docs and repo drifting apart | The repo is canonical; the project mirror is regenerated from it |
+| Scope creep: 51 capabilities against 1–2 hours a week | MVP scope is frozen (adds only CAP-37). Each release opens with a cut/defer card. |
+| Stale prices, rebates or rules | Looked up when needed, with source and date; never stated from memory |
+
+## 18. Change log
+- **v1.0 draft** (2026-11-28): first complete spec, from the planning interview.
+- **v1.1 draft** (2026-12-05):
+  - Added 15 capabilities (CAP-37 to CAP-51) from a gap review covering everyday use, long-range planning, idea generation and contractor handoff.
+  - HOA rules folded into CAP-26. Big A-vs-B choices reuse the decision-helper skill.
+  - Releases re-sequenced from five to six (R2 whole house + everyday use, R3 taste + ideas, R4 plan + price, R5 source + track, R6 self-improving).
+  - The only MVP change is CAP-37 (capture checklists).
+  - New goals G6 and G7, new entities, PATH rules and golden tests GT-10 to GT-14.
+  - Declined: weekly digest.
+- **v1.1 approved** (2026-12-05): approved by the owner with all defaults accepted. Phase 0 starts once the two repos exist.

@@ -1,0 +1,3 @@
+# Glob patterns that may hold binary or capture-format files (e.g. viewer icons).
+# Add a pattern only for files that contain no house data. Denylist and address
+# checks still run on these files. Reviewed in every PR that changes this file.

@@ -13,11 +13,37 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the privacy guard scans every commit in the range, not just the tip
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install
         run: pip install -r requirements-dev.txt
+      - name: Privacy guard (SPEC §14)
+        # Requires the repo secret PRIVACY_DENYLIST (one private string per line).
+        # On pull requests the guard comes from the base branch when it has one, so a PR
+        # cannot weaken the check that judges it. Output never includes matched text.
+        env:
+          PRIVACY_DENYLIST: ${{ secrets.PRIVACY_DENYLIST }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          GUARD=scripts/privacy_guard.py
+          if [ "$EVENT" = "pull_request" ]; then
+            RANGE="$PR_BASE..$PR_HEAD"
+            if git cat-file -e "$PR_BASE:scripts/privacy_guard.py" 2>/dev/null \
+               && git show "$PR_BASE:scripts/privacy_guard.py" | grep -q -- "--history"; then
+              git show "$PR_BASE:scripts/privacy_guard.py" > "$RUNNER_TEMP/privacy_guard.py"
+              GUARD="$RUNNER_TEMP/privacy_guard.py"
+            fi
+          else
+            RANGE="$PUSH_BEFORE..$GITHUB_SHA"
+          fi
+          python "$GUARD" --all --require-denylist --ci
+          python "$GUARD" --history "$RANGE" --require-denylist --ci
       - name: Validate the sample house
         run: python scripts/validate.py sample-house
       - name: Unit and golden tests

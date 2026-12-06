@@ -1,0 +1,14 @@
+evidence:
+  - id: ev-scan-sample
+    kind: scan
+    title: Synthetic LiDAR scan of the kitchen and dining room
+    date: 2026-01-10
+    app: example-roomplan-app
+  - id: ev-tape-sample
+    kind: tape-session
+    title: Synthetic tape spot checks
+    date: 2026-01-10
+  - id: ev-doc-sample
+    kind: doc
+    title: Synthetic water heater receipt
+    date: 2026-01-10

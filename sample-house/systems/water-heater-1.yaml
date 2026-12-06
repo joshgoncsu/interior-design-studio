@@ -1,0 +1,10 @@
+id: water-heater-1
+kind: water-heater
+label: Gas water heater
+status: in-service
+fuel: gas
+capacity: {value: 50, unit: gal}
+install_year: {v: 2015, src: doc, ref: ev-doc-sample, date: 2026-01-10, conf: M}
+typical_life_years: 12
+location_note: Utility closet
+prov: {src: assumed, date: 2026-01-10, conf: L, note: Typical life is a planning assumption}

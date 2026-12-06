@@ -1,0 +1,11 @@
+id: tape-sample-1
+date: 2026-01-10
+method: tape
+evidence: ev-tape-sample
+checks:
+  - {id: c1, target: kitchen-w1.length, value: 168.125}
+  - {id: c2, target: kitchen-w2.length, value: 143.75}
+  - {id: c3, target: kitchen-w3-win1.width, value: 48}
+  - {id: c4, target: kitchen-w4-door1.width, value: 36}
+  - {id: c5, target: kitchen.ceiling_height, value: 96.25}
+  - {id: c6, target: "kitchen:island-north-aisle", value: 42, note: Island north edge to the north counter front}

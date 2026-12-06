@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/evidence.schema.json",
+  "title": "evidence/index.yaml: every source behind a model value",
+  "type": "object",
+  "required": ["evidence"],
+  "properties": {
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "title", "date"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "kind": { "enum": ["doc", "photo", "scan", "tape-session", "owner-statement", "other"] },
+          "title": { "type": "string" },
+          "date": { "$ref": "common.schema.json#/$defs/date" },
+          "path": { "type": "string" },
+          "room": { "$ref": "common.schema.json#/$defs/id" },
+          "app": { "type": "string", "description": "Scanning app, for scans." },
+          "notes": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,18 @@
+id: dining
+name: Dining room
+floor: f1
+prov: {src: scan, ref: ev-scan-sample, date: 2026-01-10, conf: M}
+ceiling_height: 96
+polygon: [[-144, 0], [0, 0], [0, 132], [-144, 132]]
+
+walls:
+  - {id: dining-w1, from: [-144, 0], to: [0, 0], thickness: 6.5, exterior: true}
+  - {id: dining-w2, from: [0, 0], to: [0, 132], thickness: 4.5}
+  - {id: dining-w3, from: [0, 132], to: [-144, 132], thickness: 4.5}
+  - {id: dining-w4, from: [-144, 132], to: [-144, 0], thickness: 6.5, exterior: true}
+
+openings:
+  - {id: dining-w2-door1, kind: passage, wall: dining-w2, offset: 72, width: 36, height: 80, to: kitchen}
+
+objects:
+  - {id: dining-table, kind: dining-table, position: [-72, 66], width: 72, depth: 40, height: 30}

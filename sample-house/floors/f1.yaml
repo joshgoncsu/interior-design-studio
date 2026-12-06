@@ -1,0 +1,4 @@
+id: f1
+name: First floor
+elevation: 0
+prov: {src: assumed, date: 2026-01-10, conf: L}

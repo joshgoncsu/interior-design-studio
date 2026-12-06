@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/floor.schema.json",
+  "title": "floors/<id>.yaml: one floor level",
+  "type": "object",
+  "required": ["id", "name", "elevation", "prov"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "name": { "type": "string" },
+    "elevation": {
+      "$ref": "common.schema.json#/$defs/number",
+      "description": "Finished-floor height in inches relative to the first floor (basement is negative)."
+    },
+    "prov": { "$ref": "common.schema.json#/$defs/prov" },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false
+}

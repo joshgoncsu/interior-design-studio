@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/system.schema.json",
+  "title": "systems/<id>.yaml: a house system or major equipment",
+  "type": "object",
+  "required": ["id", "kind", "status", "prov"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "kind": {
+      "enum": [
+        "furnace", "air-conditioner", "heat-pump", "water-heater", "electrical-panel", "sump-pump",
+        "fireplace", "chimney", "humidifier", "water-supply", "drain-waste", "gas-supply", "roof", "other"
+      ]
+    },
+    "label": { "type": "string" },
+    "status": { "enum": ["in-service", "replaced", "removed", "unknown"] },
+    "fuel": { "enum": ["gas", "electric", "oil", "propane", "wood", "none", "unknown"] },
+    "make": { "type": "string" },
+    "model": { "type": "string" },
+    "serial": { "type": "string" },
+    "install_year": { "$ref": "common.schema.json#/$defs/number" },
+    "typical_life_years": { "$ref": "common.schema.json#/$defs/number" },
+    "capacity": {
+      "type": "object",
+      "required": ["value", "unit"],
+      "properties": {
+        "value": { "$ref": "common.schema.json#/$defs/number" },
+        "unit": { "enum": ["gal", "amp", "btu", "ton", "kw", "other"] }
+      },
+      "additionalProperties": false
+    },
+    "room": { "$ref": "common.schema.json#/$defs/id" },
+    "location_note": { "type": "string" },
+    "replaced_by": { "$ref": "common.schema.json#/$defs/id" },
+    "prov": { "$ref": "common.schema.json#/$defs/prov" },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false
+}

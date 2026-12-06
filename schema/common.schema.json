@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/common.schema.json",
+  "title": "Shared definitions (SPEC §5.1)",
+  "$defs": {
+    "id": {
+      "description": "Stable kebab-case ID, unique within the house.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "format": "date"
+    },
+    "src": {
+      "description": "Where a value came from.",
+      "enum": ["tape", "scan", "photo", "doc", "owner", "assumed", "derived"]
+    },
+    "conf": {
+      "description": "Confidence: H = measured or documented and current; M = documented but may be outdated; L = estimate or assumption.",
+      "enum": ["H", "M", "L"]
+    },
+    "evidenceRule": {
+      "description": "Values from tape, scan, photo or document must point to an evidence ID.",
+      "if": {
+        "properties": { "src": { "enum": ["tape", "scan", "photo", "doc"] } },
+        "required": ["src"]
+      },
+      "then": { "required": ["ref"] }
+    },
+    "prov": {
+      "description": "Default provenance for an entity and everything inside it, unless a field overrides it.",
+      "type": "object",
+      "required": ["src", "date", "conf"],
+      "properties": {
+        "src": { "$ref": "#/$defs/src" },
+        "ref": { "$ref": "#/$defs/id" },
+        "date": { "$ref": "#/$defs/date" },
+        "conf": { "$ref": "#/$defs/conf" },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/evidenceRule" }]
+    },
+    "measured": {
+      "description": "A single value with its own provenance, overriding the entity default.",
+      "type": "object",
+      "required": ["v", "src", "date", "conf"],
+      "properties": {
+        "v": { "type": "number" },
+        "src": { "$ref": "#/$defs/src" },
+        "ref": { "$ref": "#/$defs/id" },
+        "date": { "$ref": "#/$defs/date" },
+        "conf": { "$ref": "#/$defs/conf" },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/evidenceRule" }]
+    },
+    "number": {
+      "description": "A plain number (inherits provenance) or a measured value.",
+      "oneOf": [
+        { "type": "number" },
+        { "$ref": "#/$defs/measured" }
+      ]
+    },
+    "length": {
+      "description": "A non-negative length in inches, plain or measured.",
+      "oneOf": [
+        { "type": "number", "minimum": 0 },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/measured" },
+            { "properties": { "v": { "minimum": 0 } } }
+          ]
+        }
+      ]
+    },
+    "point2": {
+      "description": "[x, y] in inches, house frame (x = plan east, y = plan north).",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Privacy guard (SPEC §14). Enable once per clone:  git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)"
+exec python3 "$root/scripts/privacy_guard.py" --staged

@@ -18,6 +18,12 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -r requirements-dev.txt
+      - name: Privacy guard (SPEC §14)
+        # Optional repo secret PRIVACY_DENYLIST: one private string per line.
+        # Without it, only the pattern checks run. Matches are never printed.
+        env:
+          PRIVACY_DENYLIST: ${{ secrets.PRIVACY_DENYLIST }}
+        run: python scripts/privacy_guard.py --all
       - name: Validate the sample house
         run: python scripts/validate.py sample-house
       - name: Unit and golden tests

@@ -9,7 +9,7 @@ golden:
   - {id: GT-06, release: MVP, phase: 0, status: implemented, file: tests/golden/test_gt06_provenance.py, check: "Every numeric field has source, date and confidence"}
   - {id: GT-07, release: MVP, phase: 4, status: pending, check: "After a 'too modern' thumbs down, the next suggestion set cites it and drops modern picks"}
   - {id: GT-08, release: MVP, phase: 0, status: implemented, file: tests/golden/test_gt08_privacy.py, check: "A commit with a photo, scan or private string is blocked from the engine repo"}
-  - {id: GT-09, release: MVP, phase: 0, status: pending, check: "A generated question card follows SPEC §7.1"}
+  - {id: GT-09, release: MVP, phase: 0, status: implemented, file: tests/golden/test_gt09_question_card.py, check: "A generated question card follows SPEC §7.1 (structure automated; judgment via docs/rubrics/question-card.md)"}
   - {id: GT-10, release: MVP, phase: 1, status: pending, check: "Capture checklist targets blocking low-confidence values; at most 10 items"}
   - {id: GT-11, release: R2, status: pending, check: "Ask the house answers with source and date, or says 'not recorded yet'"}
   - {id: GT-12, release: R3, status: pending, check: "Will-it-fit names the correct pinch point on a synthetic path"}

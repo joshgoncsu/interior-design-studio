@@ -17,7 +17,7 @@ Shared definitions (IDs, dates, provenance, measured values) are in `common.sche
 
 - **Units:** inches (decimal). **Frame:** x = plan east, y = plan north. Room outlines are lists of points, not closed.
 - **Provenance:** every file has a `prov` block (source, date, confidence and, for tape/scan/photo/doc, an evidence `ref`). Anything inside inherits it. Any single value can override it by being written as `{v, src, ref, date, conf}`.
-- **Walls** run from `from` to `to`. Openings and wall-mounted fixtures are placed by `offset` from the wall's start point. Freestanding fixtures (islands) use `position` (center) and `rotation`.
+- **Walls** run from `from` to `to`, along one edge of the room outline (either direction, any order). Split an edge into two walls by adding a corner to the outline. Openings and wall-mounted fixtures are placed by `offset` from the wall's start point. Freestanding fixtures (islands) use `position` (center) and `rotation`.
 
 ## Validator codes
 
@@ -28,8 +28,10 @@ Shared definitions (IDs, dates, provenance, measured values) are in `common.sche
 | VAL-ID-DUP | ERROR | The same ID is used twice |
 | VAL-REF | ERROR | A reference (floor, wall, room, evidence, measurement target) doesn't resolve |
 | VAL-PROV | ERROR | A number has no source, date and confidence (GT-06) |
-| VAL-POLY | ERROR | A room outline has no area or crosses itself |
-| VAL-CLOSE | ERROR / WARN | Walls don't chain and close, or don't sit on the outline's corners |
+| VAL-POLY | ERROR | A room outline repeats a corner, has no area, or isn't a simple shape (crossing, touching or overlapping edges) |
+| VAL-CLOSE | ERROR / WARN | A wall doesn't run along an edge of the room outline, or two walls share an edge (ERROR); an edge has no wall (WARN). Wall order doesn't matter. |
+| VAL-UNKNOWN | WARN | A `.yml` file the validator would otherwise skip |
+| VAL-SKIP | INFO | Reference and geometry checks skipped for a file until its schema errors are fixed |
 | VAL-LEN | WARN | A measured wall length disagrees with the geometry by more than the tolerance (default ±1 in) |
 | VAL-OPEN | ERROR / WARN | An opening doesn't fit its wall, or its sill/head heights don't make sense |
 | VAL-FIX | ERROR | A wall-mounted fixture runs past the end of its wall |

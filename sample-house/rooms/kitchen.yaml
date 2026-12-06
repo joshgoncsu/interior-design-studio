@@ -48,7 +48,7 @@ openings:
   - id: kitchen-w1-door1
     kind: door
     wall: kitchen-w1
-    offset: 120
+    offset: 8
     width: 32
     height: 80
     swing: {into: this-room, hinge: left}

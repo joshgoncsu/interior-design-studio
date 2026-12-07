@@ -30,9 +30,18 @@ fixture and object is assigned to the zone that holds its center. Re-importing a
 the notes and facts added by hand to walls, openings, fixtures and objects with the same
 ID (notes, where a door leads, door swing, fuel, appliance doors, measured values).
 
+Re-import safety (when --out already exists):
+  * the new outline must match the old one (within 6 in), or the import stops (exit 3):
+    a different capture sits in a different scan frame, and carrying zones, IDs and tape
+    values across would put them in the wrong place. --force overrides.
+  * a fixture or object keeps its old ID when one of the same kind sits within 6 in, so
+    tape values and notes stay with the same cabinet; items the scan no longer sees are
+    reported; items added by hand (no "RoomPlan" label) are kept.
+  * without --usdz, the existing fixtures and objects are kept as they are.
+
 Usage:
   python scripts/import_roomtrace.py SCAN.json --usdz SCAN.usdz --out rooms/ROOM.yaml \\
-      --room-id great-room --room-name "Kitchen, nook and living room" \\
+      --room-id kitchen --room-name "Kitchen" \\
       --evidence ev-scan-roomtrace-YYYY-MM-DD [--floor f1] [--origin-wall 1] [--rotation DEG] \\
       [--zones-from FILE] [--json]
 """
@@ -257,11 +266,13 @@ def import_scan(scan: dict, boxes: list[Box] | None, floor_z: float | None, *, r
     walls_out: list[dict] = []
     wall_geom: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {}
     scan_wall_id: dict[str, str] = {}
+    stub_host: dict[str, dict] = {}
     room_height = plan.get("height")
     for n, w in enumerate(walls_in, start=1):
         host = stub_of(w, walls_in)
         if host is not None:
             dropped.append(n)
+            stub_host[w["id"]] = host
             continue
         a = frame.point(w["startPoint"]["x"], w["startPoint"]["y"])
         b = frame.point(w["endPoint"]["x"], w["endPoint"]["y"])
@@ -282,13 +293,24 @@ def import_scan(scan: dict, boxes: list[Box] | None, floor_z: float | None, *, r
     for key, kind in (("doors", "door"), ("windows", "window"), ("openings", "passage")):
         for o in plan.get(key, []):
             wid = scan_wall_id.get(o["wallID"])
-            if wid is None:
-                notes.append(f"a {kind} on a dropped or unknown wall was skipped")
-                continue
-            a, b = wall_geom[wid]
-            L = seg_len(a, b)
             width = o["width"]
-            offset = o["offsetFromWallStart"] - width / 2  # RoomTrace offsets are to the opening's center
+            if wid is None and o["wallID"] in stub_host and "centerPoint" in o:
+                # on a dropped stub wall: place it on the longer wall it lies along
+                host = stub_host[o["wallID"]]
+                wid = scan_wall_id[host["id"]]
+                a, b = wall_geom[wid]
+                c = frame.point(o["centerPoint"]["x"], o["centerPoint"]["y"])
+                L = seg_len(a, b)
+                center = ((c[0] - a[0]) * (b[0] - a[0]) + (c[1] - a[1]) * (b[1] - a[1])) / L
+                notes.append(f"a {kind} on a dropped stub wall was moved to {wid}")
+            elif wid is None:
+                notes.append(f"a {kind} on an unknown wall was skipped")
+                continue
+            else:
+                a, b = wall_geom[wid]
+                L = seg_len(a, b)
+                center = o["offsetFromWallStart"]   # RoomTrace offsets are to the opening's center
+            offset = center - width / 2
             if offset < 0 or offset + width > L:
                 notes.append(f"{kind} on {wid} clipped to the wall ends")
                 offset = max(0.0, min(offset, L - width))
@@ -299,7 +321,8 @@ def import_scan(scan: dict, boxes: list[Box] | None, floor_z: float | None, *, r
             sill = o.get("sillHeight") or 0.0
             if kind == "window":
                 entry["sill"] = r2(sill)
-                entry["head"] = r2(sill + o["height"])
+                if o.get("height"):
+                    entry["head"] = r2(sill + o["height"])
             openings.append(entry)
 
     room: dict[str, Any] = {
@@ -317,7 +340,13 @@ def import_scan(scan: dict, boxes: list[Box] | None, floor_z: float | None, *, r
     room["openings"] = openings
 
     if boxes:
-        fixtures, objects = classify_boxes(boxes, floor_z, frame, wall_geom, room_id, notes)
+        kitchen_area = None
+        if zones:
+            kitchens = [Polygon(z["polygon"]) for z in zones if z.get("kind") == "kitchen"]
+            kitchen_area = kitchens[0] if kitchens else Polygon()
+            for k in kitchens[1:]:
+                kitchen_area = kitchen_area.union(k)
+        fixtures, objects = classify_boxes(boxes, floor_z, frame, wall_geom, room_id, notes, kitchen_area)
         room["fixtures"] = fixtures
         room["objects"] = objects
         if zones:
@@ -330,6 +359,9 @@ def import_scan(scan: dict, boxes: list[Box] | None, floor_z: float | None, *, r
         + (f"; true north is {tn:+.1f}° clockwise from plan north (phone compass, about ±10°)" if tn is not None else "")
         + ". " + " ".join(n[0].upper() + n[1:] + "." for n in notes)
     ).strip()
+    if not plan.get("area"):
+        notes.append("the scan reports no floor area, so the GT-01 area check was skipped")
+        room["notes"] += " The scan reports no floor area, so the GT-01 area check was skipped."
     return Result(room, frame, notes, dropped, plan.get("area"))
 
 
@@ -371,8 +403,10 @@ def _attached_wall(c: tuple[float, float], u: tuple[float, float], depth: float,
     return best
 
 
-def classify_boxes(boxes: list[Box], floor_z: float | None, frame: Frame,
-                   wall_geom: dict, room_id: str, notes: list[str]) -> tuple[list[dict], list[dict]]:
+def classify_boxes(boxes: list[Box], floor_z: float | None, frame: Frame, wall_geom: dict, room_id: str,
+                   notes: list[str], kitchen_area: Polygon | None = None) -> tuple[list[dict], list[dict]]:
+    """kitchen_area: when the room has zones, RoomPlan 'Storage' boxes are typed as cabinets or an
+    island only inside its kitchen zones (a living-room console stays furniture)."""
     if floor_z is None:
         floor_z = min(b.cz - b.h / 2 for b in boxes)
     # one range per Stove + Oven pair
@@ -400,7 +434,8 @@ def classify_boxes(boxes: list[Box], floor_z: float | None, frame: Frame,
         label = f"RoomPlan {b.name}"
         wall = _attached_wall(c, u, b.d, wall_geom)
         kind = FIXTURE_KINDS.get(cat)
-        if cat == "storage":
+        in_kitchen = kitchen_area is None or kitchen_area.buffer(1).covers(Point(*c))
+        if cat == "storage" and in_kitchen:
             if bottom >= 30:
                 kind = "wall-cabinet"
             elif 28 <= b.h <= 42 and b.d >= 20:
@@ -426,8 +461,17 @@ def classify_boxes(boxes: list[Box], floor_z: float | None, frame: Frame,
         by_kind: dict[str, list[dict]] = {}
         for kind, item in items:
             by_kind.setdefault(kind, []).append(item)
+        def order(it: dict) -> tuple:
+            # along-wall offset is stable between captures; y/x of a wall run follows depth noise
+            if it.get("wall") in wall_geom:
+                (ax, ay), (bx, by) = wall_geom[it["wall"]]
+                L = seg_len((ax, ay), (bx, by))
+                along = ((it["position"][0] - ax) * (bx - ax) + (it["position"][1] - ay) * (by - ay)) / L
+                return (0, it["wall"], round(along, 1))
+            return (1, "", round(it["position"][1], 1), round(it["position"][0], 1))
+
         for kind in sorted(by_kind):
-            group = sorted(by_kind[kind], key=lambda it: (it["position"][1], it["position"][0]))
+            group = sorted(by_kind[kind], key=order)
             short = SHORT_ID.get(kind, kind)
             for i, item in enumerate(group, start=1):
                 item_id = f"{room_id}-{short}" if len(group) == 1 else f"{room_id}-{short}-{i}"
@@ -464,6 +508,64 @@ def dump_room(room: dict, header: str) -> str:
 
 
 CARRIED = ("notes", "to", "swing", "fuel", "door", "exterior", "thickness")
+MATCH_IN = 6.0   # same kind within this distance = the same item in a re-import
+
+
+class FrameMismatch(Exception):
+    pass
+
+
+def check_same_frame(previous: dict, room: dict) -> float:
+    """How far the new outline is from the old one (inches). Raises FrameMismatch beyond MATCH_IN."""
+    old, new = Polygon(previous["polygon"]), Polygon(room["polygon"])
+    gap = old.hausdorff_distance(new)
+    if gap > MATCH_IN:
+        raise FrameMismatch(
+            f"the new outline is up to {gap:.0f} in away from the one in the existing room file. A different "
+            "capture sits in a different scan frame, so zones, IDs and tape values would land in the wrong place. "
+            "Line the captures up first, or pass --force to overwrite.")
+    return gap
+
+
+def reconcile(previous: dict, room: dict, notes: list[str], have_boxes: bool) -> None:
+    """Keep IDs, hand-added items and (without boxes) the old fixtures and objects across a re-import."""
+    for coll in ("fixtures", "objects"):
+        old = previous.get(coll) or []
+        if not have_boxes:
+            if old:
+                room[coll] = old
+                notes.append(f"no --usdz given: the existing {coll} were kept as they are")
+            continue
+        new = room.get(coll) or []
+        taken: set[str] = set()
+        old_scanned = [o for o in old if str(o.get("label", "")).startswith("RoomPlan ") and "position" in o]
+        pairs = sorted(((math.dist(n["position"], o["position"]), i, o["id"])
+                        for i, n in enumerate(new) for o in old_scanned if o["kind"] == n["kind"]),
+                       key=lambda t: t[0])
+        renamed: dict[int, str] = {}
+        for d, i, oid in pairs:
+            if d > MATCH_IN or i in renamed or oid in taken:
+                continue
+            renamed[i] = oid
+            taken.add(oid)
+        used = set(taken) | {o["id"] for o in old}
+        for i, item in enumerate(new):
+            if i in renamed:
+                item["id"] = renamed[i]
+                continue
+            base, k = item["id"], 2
+            while item["id"] in used:
+                item["id"] = f"{base}-{k}"
+                k += 1
+            used.add(item["id"])
+        gone = [o["id"] for o in old_scanned if o["id"] not in taken]
+        if gone:
+            notes.append(f"no longer in the scan, so removed: {', '.join(gone)}")
+        kept = [o for o in old if not str(o.get("label", "")).startswith("RoomPlan ")]
+        if kept:
+            new.extend(kept)
+            notes.append(f"kept {coll} added by hand: {', '.join(o['id'] for o in kept)}")
+        room[coll] = new
 
 
 def carry_annotations(previous: dict, room: dict) -> None:
@@ -504,6 +606,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rotation", type=float, help="override the automatic rotation (degrees counterclockwise)")
     ap.add_argument("--zones-from", type=Path,
                     help="YAML with a `zones:` list to carry over (default: the existing --out file, if any)")
+    ap.add_argument("--force", action="store_true",
+                    help="overwrite an existing room file even if the new outline doesn't line up with it")
     ap.add_argument("--json", action="store_true", dest="as_json", help="print a JSON summary")
     args = ap.parse_args(argv)
 
@@ -519,8 +623,18 @@ def main(argv: list[str] | None = None) -> int:
     res = import_scan(scan, boxes, floor_z, room_id=args.room_id, room_name=args.room_name, floor=args.floor,
                       evidence=args.evidence, date=date, origin_wall=args.origin_wall, rotation=args.rotation,
                       zones=_plain(zones) if zones else None)
-    if previous:
+    if previous and not args.force:
+        try:
+            check_same_frame(previous, res.room)
+        except FrameMismatch as exc:
+            print(f"STOP: {exc}", file=sys.stderr)
+            return 3
+    if previous and not args.force:
+        before = len(res.notes)
+        reconcile(_plain(previous), res.room, res.notes, bool(boxes))
         carry_annotations(_plain(previous), res.room)
+        if len(res.notes) > before:
+            res.room["notes"] += " Re-import: " + " ".join(n[0].upper() + n[1:] + "." for n in res.notes[before:])
     header = (f"# Generated by scripts/import_roomtrace.py from {args.evidence}. Re-import rather than hand-edit\n"
               f"# geometry; tape checks go in measurements/ and override single values.\n")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -543,6 +657,8 @@ def main(argv: list[str] | None = None) -> int:
           f"wrote {args.out}: {summary['walls']} walls, {summary['openings']} openings, "
           f"{summary['fixtures']} fixtures, {summary['objects']} objects; rotation {summary['rotation_deg']}°; "
           f"area {summary['area_sqft']} sq ft ({summary['area_vs_scan_pct']}% vs the scan)")
+    if res.scan_area_in2 is None:
+        print("WARN: the scan reports no floor area, so the GT-01 area check was skipped", file=sys.stderr)
     if res.area_diff_pct is not None and abs(res.area_diff_pct) > 1:
         print("WARN: the imported outline's area is more than 1% off the scan's area (GT-01)", file=sys.stderr)
         return 2

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/measurement.schema.json",
+  "title": "measurements/<id>.yaml: one tape or laser spot-check session (CAP-05)",
+  "type": "object",
+  "required": ["id", "date", "method", "evidence", "checks"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "date": { "$ref": "common.schema.json#/$defs/date" },
+    "method": { "enum": ["tape", "laser"] },
+    "evidence": { "$ref": "common.schema.json#/$defs/id" },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "target", "value"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "target": {
+            "description": "What was measured: '<entity-id>.<field>' (e.g. kitchen-w1.length) or '<room-id>:<label>' for a free measurement such as an aisle.",
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*([.][a-z_]+|:[a-z0-9]+(-[a-z0-9]+)*)$"
+          },
+          "value": { "type": "number", "minimum": 0, "description": "Inches." },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false
+}

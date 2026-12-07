@@ -1,0 +1,10 @@
+# Synthetic sample house for tests and demos. Not a real house.
+id: sample-house
+name: Sample House (synthetic)
+schema_version: 1
+units: in
+prov: {src: assumed, date: 2026-01-10, conf: L, note: Synthetic data for tests and demos}
+frame:
+  origin: Southwest inside corner of the kitchen
+  true_north_offset_deg: 0
+floors: [f1]

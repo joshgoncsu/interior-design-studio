@@ -1,0 +1,37 @@
+# House model schema v1
+
+The house model is a folder of YAML files (SPEC §5). The validator in `scripts/validate.py` checks every file against these schemas, then checks references, provenance and geometry.
+
+| File in the model | Schema | Holds |
+|---|---|---|
+| `house.yaml` | `house.schema.json` | House record, coordinate frame, list of floors |
+| `floors/<id>.yaml` | `floor.schema.json` | One floor level and its elevation |
+| `rooms/<id>.yaml` | `room.schema.json` | Outline, walls, openings, fixtures (built-ins) and objects (movable) |
+| `systems/<id>.yaml` | `system.schema.json` | HVAC, water heater, panel, sump, etc. |
+| `evidence/index.yaml` | `evidence.schema.json` | Every source: documents, photos, scans, tape sessions, owner statements |
+| `measurements/<id>.yaml` | `measurement.schema.json` | Tape or laser spot-check sessions |
+
+Shared definitions (IDs, dates, provenance, measured values) are in `common.schema.json`.
+
+## Conventions
+
+- **Units:** inches (decimal). **Frame:** x = plan east, y = plan north. Room outlines are lists of points, not closed.
+- **Provenance:** every file has a `prov` block (source, date, confidence and, for tape/scan/photo/doc, an evidence `ref`). Anything inside inherits it. Any single value can override it by being written as `{v, src, ref, date, conf}`.
+- **Walls** run from `from` to `to`, along one edge of the room outline (either direction, any order). Split an edge into two walls by adding a corner to the outline. Openings and wall-mounted fixtures are placed by `offset` from the wall's start point. Freestanding fixtures (islands) use `position` (center) and `rotation`.
+
+## Validator codes
+
+| Code | Severity | Meaning |
+|---|---|---|
+| VAL-SCHEMA | ERROR | A file doesn't match its schema |
+| VAL-YAML / VAL-MISSING | ERROR | Unreadable YAML, or no `house.yaml` |
+| VAL-ID-DUP | ERROR | The same ID is used twice |
+| VAL-REF | ERROR | A reference (floor, wall, room, evidence, measurement target) doesn't resolve |
+| VAL-PROV | ERROR | A number has no source, date and confidence (GT-06) |
+| VAL-POLY | ERROR | A room outline repeats a corner, has no area, or isn't a simple shape (crossing, touching or overlapping edges) |
+| VAL-CLOSE | ERROR / WARN | A wall doesn't run along an edge of the room outline, or two walls share an edge (ERROR); an edge has no wall (WARN). Wall order doesn't matter. |
+| VAL-UNKNOWN | WARN | A `.yml` file the validator would otherwise skip |
+| VAL-SKIP | INFO | Reference and geometry checks skipped for a file until its schema errors are fixed |
+| VAL-LEN | WARN | A measured wall length disagrees with the geometry by more than the tolerance (default ±1 in) |
+| VAL-OPEN | ERROR / WARN | An opening doesn't fit its wall, or its sill/head heights don't make sense |
+| VAL-FIX | ERROR | A wall-mounted fixture runs past the end of its wall |

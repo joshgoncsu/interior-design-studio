@@ -1,0 +1,100 @@
+# Synthetic 14 ft x 12 ft kitchen: L-shaped counters on the north and east walls, plus an island.
+# Coordinates are inches in the house frame (x = plan east, y = plan north).
+id: kitchen
+name: Kitchen
+floor: f1
+prov: {src: scan, ref: ev-scan-sample, date: 2026-01-10, conf: M}
+ceiling_height: {v: 96.25, src: tape, ref: ev-tape-sample, date: 2026-01-10, conf: H}
+polygon: [[0, 0], [168, 0], [168, 144], [0, 144]]
+
+walls:
+  - id: kitchen-w1
+    from: [0, 0]
+    to: [168, 0]
+    thickness: 4.5
+    length: {v: 168.125, src: tape, ref: ev-tape-sample, date: 2026-01-10, conf: H}
+  - id: kitchen-w2
+    from: [168, 0]
+    to: [168, 144]
+    thickness: 6.5
+    exterior: true
+  - id: kitchen-w3
+    from: [168, 144]
+    to: [0, 144]
+    thickness: 6.5
+    exterior: true
+  - id: kitchen-w4
+    from: [0, 144]
+    to: [0, 0]
+    thickness: 4.5
+
+openings:
+  - id: kitchen-w3-win1
+    kind: window
+    wall: kitchen-w3
+    offset: 60
+    width: {v: 48, src: tape, ref: ev-tape-sample, date: 2026-01-10, conf: H}
+    sill: 42
+    head: 80
+    operable: true
+    to: exterior
+  - id: kitchen-w4-door1
+    kind: passage
+    wall: kitchen-w4
+    offset: 36
+    width: 36
+    height: 80
+    to: dining
+  - id: kitchen-w1-door1
+    kind: door
+    wall: kitchen-w1
+    offset: 8
+    width: 32
+    height: 80
+    swing: {into: this-room, hinge: left}
+    to: exterior
+
+fixtures:
+  # North run (wall w3 starts at the east end and runs west)
+  - {id: kitchen-base-n1, kind: base-cabinet, wall: kitchen-w3, offset: 24, width: 42, depth: 24, height: 36}
+  - {id: kitchen-sink, kind: sink, wall: kitchen-w3, offset: 66, width: 36, depth: 24, height: 36}
+  - id: kitchen-dishwasher
+    kind: dishwasher
+    wall: kitchen-w3
+    offset: 102
+    width: 24
+    depth: 24
+    height: 34.5
+    door: {type: drop-down, swing_depth: 27}
+  - {id: kitchen-base-n2, kind: base-cabinet, wall: kitchen-w3, offset: 126, width: 42, depth: 24, height: 36}
+  - {id: kitchen-wall-n2, kind: wall-cabinet, wall: kitchen-w3, offset: 126, width: 42, depth: 12, height: 30, mount_height: 54}
+  # East run (wall w2 starts at the south end and runs north)
+  - id: kitchen-fridge
+    kind: refrigerator
+    wall: kitchen-w2
+    offset: 6
+    width: 36
+    depth: 30
+    height: 70
+    door: {type: side-hinged-right, swing_depth: 34}
+  - {id: kitchen-base-e1, kind: base-cabinet, wall: kitchen-w2, offset: 42, width: 18, depth: 24, height: 36}
+  - id: kitchen-range
+    kind: range
+    wall: kitchen-w2
+    offset: 60
+    width: 30
+    depth: 26
+    height: 36
+    fuel: gas
+    door: {type: drop-down, swing_depth: 20}
+  - {id: kitchen-base-e2, kind: base-cabinet, wall: kitchen-w2, offset: 90, width: 54, depth: 24, height: 36}
+  # Island (freestanding; position is its center)
+  - {id: kitchen-island, kind: island, position: [72, 60], rotation: 0, width: 60, depth: 36, height: 36}
+
+objects:
+  - {id: kitchen-stool-1, kind: stool, position: [57, 33], width: 16, depth: 16, height: 26}
+  - {id: kitchen-stool-2, kind: stool, position: [87, 33], width: 16, depth: 16, height: 26}
+
+notes: >
+  The aisle between the island and the range is 40 in, just under the 42 in one-cook
+  ideal. It is kept on purpose so rule checks (Phase 3) have a WARN to demonstrate.

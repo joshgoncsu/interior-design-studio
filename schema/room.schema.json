@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/room.schema.json",
+  "title": "rooms/<id>.yaml: one room with its walls, openings, fixtures and objects",
+  "type": "object",
+  "required": ["id", "name", "floor", "prov", "polygon"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "name": { "type": "string" },
+    "floor": { "$ref": "common.schema.json#/$defs/id" },
+    "prov": { "$ref": "common.schema.json#/$defs/prov" },
+    "ceiling_height": { "$ref": "common.schema.json#/$defs/length" },
+    "polygon": {
+      "description": "Room outline as house-frame points in inches, in order. Not closed (the last point connects back to the first).",
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/point2" },
+      "minItems": 3
+    },
+    "walls": { "type": "array", "items": { "$ref": "#/$defs/wall" } },
+    "openings": { "type": "array", "items": { "$ref": "#/$defs/opening" } },
+    "fixtures": { "type": "array", "items": { "$ref": "#/$defs/fixture" } },
+    "objects": { "type": "array", "items": { "$ref": "#/$defs/object" } },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "wall": {
+      "type": "object",
+      "required": ["id", "from", "to"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "from": { "$ref": "common.schema.json#/$defs/point2" },
+        "to": { "$ref": "common.schema.json#/$defs/point2" },
+        "thickness": { "$ref": "common.schema.json#/$defs/length" },
+        "length": {
+          "$ref": "common.schema.json#/$defs/length",
+          "description": "Measured length, if taken. The validator compares it with the from/to geometry."
+        },
+        "height": { "$ref": "common.schema.json#/$defs/length" },
+        "exterior": { "type": "boolean" },
+        "prov": { "$ref": "common.schema.json#/$defs/prov" },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "opening": {
+      "type": "object",
+      "required": ["id", "kind", "wall", "offset", "width"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "kind": { "enum": ["door", "window", "passage"] },
+        "wall": { "$ref": "common.schema.json#/$defs/id" },
+        "offset": {
+          "$ref": "common.schema.json#/$defs/length",
+          "description": "Distance from the wall's start point to the near edge of the opening."
+        },
+        "width": { "$ref": "common.schema.json#/$defs/length" },
+        "height": { "$ref": "common.schema.json#/$defs/length" },
+        "sill": { "$ref": "common.schema.json#/$defs/length" },
+        "head": { "$ref": "common.schema.json#/$defs/length" },
+        "operable": { "type": "boolean" },
+        "swing": {
+          "description": "Door swing: into this room or away from it, and which side the hinge is on (looking from this room).",
+          "type": "object",
+          "properties": {
+            "into": { "enum": ["this-room", "other-side"] },
+            "hinge": { "enum": ["left", "right"] }
+          },
+          "additionalProperties": false
+        },
+        "to": {
+          "description": "Room this opening connects to, or 'exterior'.",
+          "$ref": "common.schema.json#/$defs/id"
+        },
+        "prov": { "$ref": "common.schema.json#/$defs/prov" },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "fixture": {
+      "description": "Built-in: cabinets, counters, appliances, plumbing fixtures. Placed along a wall (wall + offset) or freestanding (position = center).",
+      "type": "object",
+      "required": ["id", "kind", "width", "depth"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "kind": {
+          "enum": [
+            "base-cabinet", "wall-cabinet", "tall-cabinet", "pantry", "counter", "island", "peninsula",
+            "sink", "range", "cooktop", "wall-oven", "refrigerator", "dishwasher", "microwave", "hood",
+            "wine-cooler", "freezer", "washer", "dryer", "toilet", "tub", "shower", "vanity",
+            "fireplace", "built-in-shelf", "other"
+          ]
+        },
+        "label": { "type": "string" },
+        "wall": { "$ref": "common.schema.json#/$defs/id" },
+        "offset": {
+          "$ref": "common.schema.json#/$defs/length",
+          "description": "Distance from the wall's start point to the near edge of the fixture."
+        },
+        "position": {
+          "$ref": "common.schema.json#/$defs/point2",
+          "description": "Center point, for freestanding fixtures such as islands."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees counterclockwise; for freestanding fixtures. 0 means width runs along x."
+        },
+        "width": { "$ref": "common.schema.json#/$defs/length" },
+        "depth": { "$ref": "common.schema.json#/$defs/length" },
+        "height": { "$ref": "common.schema.json#/$defs/length" },
+        "mount_height": {
+          "$ref": "common.schema.json#/$defs/length",
+          "description": "Bottom of the fixture above the floor (wall cabinets, microwaves, hoods)."
+        },
+        "fuel": { "enum": ["gas", "electric", "induction", "dual", "none"] },
+        "door": {
+          "description": "Appliance or cabinet door swing depth into the room, for door-conflict checks (KIT-13).",
+          "type": "object",
+          "properties": {
+            "type": { "enum": ["drop-down", "side-hinged-left", "side-hinged-right", "french", "drawer", "none"] },
+            "swing_depth": { "$ref": "common.schema.json#/$defs/length" }
+          },
+          "additionalProperties": false
+        },
+        "prov": { "$ref": "common.schema.json#/$defs/prov" },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["wall", "offset"] },
+        { "required": ["position"] }
+      ]
+    },
+    "object": {
+      "description": "Movable furniture or decor. Position = center point.",
+      "type": "object",
+      "required": ["id", "kind", "position", "width", "depth"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "kind": { "$ref": "common.schema.json#/$defs/id" },
+        "label": { "type": "string" },
+        "position": { "$ref": "common.schema.json#/$defs/point2" },
+        "rotation": { "type": "number" },
+        "width": { "$ref": "common.schema.json#/$defs/length" },
+        "depth": { "$ref": "common.schema.json#/$defs/length" },
+        "height": { "$ref": "common.schema.json#/$defs/length" },
+        "prov": { "$ref": "common.schema.json#/$defs/prov" },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

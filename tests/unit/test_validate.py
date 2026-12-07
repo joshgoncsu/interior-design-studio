@@ -1,0 +1,228 @@
+"""Unit tests for scripts/validate.py against the synthetic sample house."""
+
+from conftest import SAMPLE, edit_yaml
+import json
+
+import pytest
+
+from validate import main, outline_problem, polygon_area, validate
+
+
+def test_sample_house_is_clean():
+    report = validate(SAMPLE)
+    assert report.errors == [], [f.line() for f in report.errors]
+    assert report.warnings == [], [f.line() for f in report.warnings]
+    rooms = {r["id"]: r for r in report.summary["rooms"]}
+    assert rooms["kitchen"]["area_sqft"] == 168.0
+    assert report.summary["facts_with_provenance"] == report.summary["facts"] > 0
+
+
+def test_cli_exit_codes(house, capsys):
+    assert main([str(SAMPLE)]) == 0
+    (house / "house.yaml").unlink()
+    assert main([str(house)]) == 1
+    assert "VAL-MISSING" in capsys.readouterr().out
+
+
+def test_schema_error_on_unknown_field(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d.update(colour="blue"))
+    assert "VAL-SCHEMA" in validate(house).codes("ERROR")
+
+
+def test_measured_value_needs_confidence(house):
+    def drop_conf(d):
+        del d["ceiling_height"]["conf"]
+    edit_yaml(house / "rooms/kitchen.yaml", drop_conf)
+    assert "VAL-SCHEMA" in validate(house).codes("ERROR")
+
+
+def test_tape_value_needs_evidence_ref(house):
+    def drop_ref(d):
+        del d["walls"][0]["length"]["ref"]
+    edit_yaml(house / "rooms/kitchen.yaml", drop_ref)
+    assert "VAL-SCHEMA" in validate(house).codes("ERROR")
+
+
+def test_unknown_evidence_ref(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["prov"].update(ref="ev-does-not-exist"))
+    assert "VAL-REF" in validate(house).codes("ERROR")
+
+
+def test_unknown_wall_and_room_refs(house):
+    def break_refs(d):
+        d["openings"][0]["wall"] = "kitchen-w9"
+        d["openings"][1]["to"] = "ballroom"
+    edit_yaml(house / "rooms/kitchen.yaml", break_refs)
+    errors = [f for f in validate(house).errors if f.code == "VAL-REF"]
+    assert any("kitchen-w9" in f.detail for f in errors)
+    assert any("ballroom" in f.detail for f in errors)
+
+
+def test_duplicate_ids(house):
+    edit_yaml(house / "rooms/dining.yaml", lambda d: d["walls"][0].update(id="kitchen-w1"))
+    assert "VAL-ID-DUP" in validate(house).codes("ERROR")
+
+
+def test_walls_must_close(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["walls"][1].update(to=[168, 150]))
+    assert "VAL-CLOSE" in validate(house).codes("ERROR")
+
+
+def test_wall_order_does_not_matter(house):
+    def shuffle(d):
+        d["walls"] = [d["walls"][i] for i in (2, 0, 3, 1)]
+        d["walls"][0]["from"], d["walls"][0]["to"] = d["walls"][0]["to"], d["walls"][0]["from"]  # reversed too
+    edit_yaml(house / "rooms/kitchen.yaml", shuffle)
+    report = validate(house)
+    assert report.errors == [], [f.line() for f in report.errors]
+
+
+def test_diagonal_wall_is_rejected(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["walls"][0].update(**{"from": [0, 0], "to": [168, 144]}))
+    assert "VAL-CLOSE" in validate(house).codes("ERROR")
+
+
+def test_two_walls_on_one_edge(house):
+    def dup(d):
+        extra = dict(d["walls"][0], id="kitchen-w1b")
+        extra.pop("length", None)
+        d["walls"].append(extra)
+    edit_yaml(house / "rooms/kitchen.yaml", dup)
+    assert "VAL-CLOSE" in validate(house).codes("ERROR")
+
+
+def test_edge_without_wall_warns(house):
+    edit_yaml(house / "rooms/dining.yaml", lambda d: d["walls"].pop())
+    report = validate(house)
+    assert "VAL-CLOSE" in report.codes("WARN") and report.errors == []
+
+
+def test_measured_length_disagrees_with_geometry(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["walls"][0]["length"].update(v=171.0))
+    report = validate(house)
+    assert "VAL-LEN" in report.codes("WARN")
+    assert report.errors == []
+
+
+def test_tolerance_is_configurable(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["walls"][0]["length"].update(v=169.5))
+    assert "VAL-LEN" in validate(house, tolerance=1.0).codes("WARN")
+    assert "VAL-LEN" not in validate(house, tolerance=2.0).codes("WARN")
+
+
+def test_opening_must_fit_its_wall(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["openings"][0].update(offset=140))
+    assert "VAL-OPEN" in validate(house).codes("ERROR")
+
+
+def test_window_sill_below_head(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["openings"][0].update(sill=82))
+    assert "VAL-OPEN" in validate(house).codes("ERROR")
+
+
+def test_fixture_must_fit_its_wall(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["fixtures"][3].update(offset=140))
+    assert "VAL-FIX" in validate(house).codes("ERROR")
+
+
+def test_fixture_needs_wall_or_position(house):
+    def unplace(d):
+        island = d["fixtures"][-1]
+        del island["position"]
+    edit_yaml(house / "rooms/kitchen.yaml", unplace)
+    assert "VAL-SCHEMA" in validate(house).codes("ERROR")
+
+
+def test_measurement_target_must_exist(house):
+    edit_yaml(house / "measurements/tape-sample-1.yaml",
+              lambda d: d["checks"].append({"id": "c9", "target": "garage-w1.length", "value": 200}))
+    assert "VAL-REF" in validate(house).codes("ERROR")
+
+
+@pytest.mark.parametrize("polygon", [
+    [[-144, 0], [0, 132], [0, 0], [-144, 132]],                 # edges cross
+    [[-144, 0], [0, 0], [0, 0], [0, 132], [-144, 132]],         # repeated corner
+    [[-144, 0], [0, 0], [0, 132], [-144, 132], [-144, 66], [-72, 66], [-144, 66.0001]],  # spike back along itself
+    [[0, 0], [10, 0], [10, 10], [5, 0], [0, 10]],               # corner touches another edge
+])
+def test_invalid_outlines(house, polygon):
+    edit_yaml(house / "rooms/dining.yaml", lambda d: d.update(polygon=polygon, walls=[]))
+    assert "VAL-POLY" in validate(house).codes("ERROR")
+
+
+def test_yaml_dates_are_accepted(house):
+    # Dates are written unquoted in the sample (YAML date objects); they must still validate.
+    text = (house / "floors/f1.yaml").read_text()
+    assert "date: 2026-01-10" in text
+    assert validate(house).errors == []
+
+
+def test_geometry_helpers():
+    square = [[0, 0], [10, 0], [10, 10], [0, 10]]
+    assert polygon_area(square) == 100
+    assert outline_problem(square) is None
+    assert "simple" in outline_problem([[0, 0], [10, 10], [10, 0], [0, 10]])
+
+
+def test_opening_head_above_ceiling_warns(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["openings"][0].update(head=100))
+    assert "VAL-OPEN" in validate(house).codes("WARN")
+
+
+def test_measurement_target_field_must_exist(house):
+    edit_yaml(house / "measurements/tape-sample-1.yaml",
+              lambda d: d["checks"].append({"id": "c9", "target": "kitchen-w1.colour", "value": 1}))
+    errors = [f for f in validate(house).errors if f.code == "VAL-REF"]
+    assert any("no field 'colour'" in f.detail for f in errors)
+
+
+def test_yml_files_are_flagged(house):
+    (house / "systems/furnace.yml").write_text("id: furnace\nkind: furnace\n")
+    assert "VAL-UNKNOWN" in validate(house).codes("WARN")
+
+
+def test_invalid_yaml(house):
+    (house / "floors/f2.yaml").write_text("id: [unclosed\n")
+    assert "VAL-YAML" in validate(house).codes("ERROR")
+
+
+def test_json_output(house, capsys):
+    assert main([str(SAMPLE), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"]["errors"] == 0 and out["findings"] == []
+
+
+@pytest.mark.parametrize("bad", ["nan", "-1", "inf"])
+def test_tolerance_must_be_sane(bad):
+    with pytest.raises(SystemExit):
+        main([str(SAMPLE), "--tolerance", bad])
+
+
+# Malformed input must be reported, never crash the validator (review finding V1).
+MALFORMED = [
+    ("rooms/kitchen.yaml", lambda d: d["walls"][0].pop("from")),
+    ("rooms/kitchen.yaml", lambda d: d["walls"][0].pop("id")),
+    ("rooms/kitchen.yaml", lambda d: d["walls"][0].update(to="east corner")),
+    ("rooms/kitchen.yaml", lambda d: d.update(polygon=[["a", "b"], [1, 2], [3, 4]])),
+    ("rooms/kitchen.yaml", lambda d: d.update(floor=["f1"])),
+    ("rooms/kitchen.yaml", lambda d: d["openings"][0].update(wall=["kitchen-w3"])),
+    ("rooms/kitchen.yaml", lambda d: d.update(walls="none")),
+    ("rooms/kitchen.yaml", lambda d: d["fixtures"].append("sink")),
+    ("evidence/index.yaml", lambda d: d["evidence"].append("just a string")),
+    ("house.yaml", lambda d: d.update(floors=[{"id": "f1"}])),
+    ("measurements/tape-sample-1.yaml", lambda d: d["checks"][0].update(target=42)),
+]
+
+
+@pytest.mark.parametrize("rel, change", MALFORMED)
+def test_malformed_input_is_reported_not_crashing(house, rel, change):
+    edit_yaml(house / rel, change)
+    report = validate(house)
+    assert "VAL-SCHEMA" in report.codes("ERROR")
+
+
+def test_malformed_top_level_shapes(house):
+    (house / "evidence/index.yaml").write_text("- id: ev-scan-sample\n")
+    (house / "rooms/dining.yaml").write_text("just text\n")
+    report = validate(house)
+    assert "VAL-SCHEMA" in report.codes("ERROR")

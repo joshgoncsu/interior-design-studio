@@ -433,6 +433,27 @@ def check_room_geometry(doc: Doc, tolerance: float, report: Report) -> dict[str,
     return out
 
 
+def item_center(item: dict, walls: dict[str, dict], room_poly: Polygon | None) -> tuple[float, float] | None:
+    """Plan center of a fixture or object: its position, or for a wall-mounted fixture the middle of
+    its footprint (offset + width/2 along the wall, depth/2 into the room)."""
+    if "position" in item:
+        return tuple(item["position"])
+    wall = walls.get(item.get("wall", ""))
+    if wall is None or "offset" not in item or room_poly is None:
+        return None
+    (ax, ay), (bx, by) = wall["from"], wall["to"]
+    L = dist(wall["from"], wall["to"])
+    if L <= 0:
+        return None
+    ux, uy = (bx - ax) / L, (by - ay) / L
+    nx, ny = -uy, ux
+    if not room_poly.contains(Point(ax + ux * L / 2 + nx, ay + uy * L / 2 + ny)):
+        nx, ny = -nx, -ny
+    along = (num(item["offset"]) or 0.0) + (num(item.get("width")) or 0.0) / 2
+    inward = (num(item.get("depth")) or 0.0) / 2
+    return (ax + ux * along + nx * inward, ay + uy * along + ny * inward)
+
+
 def check_zones(doc: Doc, room_poly: Polygon | None, tolerance: float, report: Report) -> None:
     """Zones: valid shapes, inside the room outline, not overlapping, and members inside them."""
     d = doc.data
@@ -452,16 +473,18 @@ def check_zones(doc: Doc, room_poly: Polygon | None, tolerance: float, report: R
     ids = list(shapes)
     for a_i, a in enumerate(ids):
         for b in ids[a_i + 1:]:
-            overlap = shapes[a].intersection(shapes[b]).area
-            if overlap > tolerance * tolerance:
-                report.add("WARN", "VAL-ZONE", doc.path, f"zones '{a}' and '{b}' overlap by {overlap:.0f} sq in")
+            overlap = shapes[a].intersection(shapes[b])
+            # slivers thinner than the tolerance are drawing noise, not an overlap
+            if not overlap.is_empty and not overlap.buffer(-tolerance / 2).is_empty:
+                report.add("WARN", "VAL-ZONE", doc.path, f"zones '{a}' and '{b}' overlap by {overlap.area:.0f} sq in")
+    walls = {w["id"]: w for w in d.get("walls", [])}
     for coll in ("fixtures", "objects"):
         for i, item in enumerate(d.get(coll, [])):
             shape = shapes.get(item.get("zone", ""))
-            if shape is None or "position" not in item:
+            center = item_center(item, walls, room_poly)
+            if shape is None or center is None:
                 continue
-            x, y = item["position"]
-            if not shape.buffer(tolerance).contains(Point(x, y)):
+            if not shape.buffer(tolerance).contains(Point(*center)):
                 report.add("WARN", "VAL-ZONE", f"{doc.path}#{coll}[{i}]",
                            f"'{item['id']}' is assigned to zone '{item['zone']}' but its center sits outside it")
 

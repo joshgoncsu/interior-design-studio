@@ -17,7 +17,7 @@
       "minItems": 3
     },
     "zones": {
-      "description": "Named areas inside the room, for open-plan spaces (e.g. kitchen, nook and living area under one outline). Optional. Zones should stay inside the outline and not overlap.",
+      "description": "Named areas inside the room, for open-plan spaces (e.g. a kitchen and dining area under one outline). Optional. Zones should stay inside the outline and not overlap.",
       "type": "array",
       "items": { "$ref": "#/$defs/zone" }
     },

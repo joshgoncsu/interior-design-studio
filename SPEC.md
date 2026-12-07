@@ -1,4 +1,4 @@
-# Interior Design Studio: SPEC v1.2
+# Interior Design Studio: SPEC v1.3 (draft)
 
 **Status:** v1.3 draft (zones; planhaus fit-test result). Merging its PR is the owner's approval. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
@@ -116,7 +116,7 @@ Added in v1.1:
 - `product`: for fit checks.
 
 Added in v1.3:
-- `zone`: a named area inside a room (`id`, `name`, `kind`, `polygon`), for open-plan spaces where a kitchen, nook and living area share one outline with no walls between them. Fixtures and objects may name their `zone`. Rules scoped to a room kind (e.g. the kitchen rules) apply to zones of that kind. Zone boundaries drawn where there's no wall are `src: assumed`, conf L, until the owner confirms them.
+- `zone`: a named area inside a room (`id`, `name`, `kind`, `polygon`), for open-plan spaces where several areas share one outline with no walls between them. Fixtures and objects may name their `zone`. Rules for a kind of space (e.g. the kitchen rules) apply inside zones of that `kind`, or to the whole room when it has no zones. Zone boundaries drawn where there's no wall are `src: assumed`, conf L, until the owner confirms them.
 
 ### 5.3 Example (illustrative values)
 ```yaml
@@ -539,5 +539,5 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - §14: the guard also covers commit messages, full history, file signatures, data files and coordinates; CI requires the denylist secret.
   - §5.3: the example date no longer matches any real document.
 - **v1.3 draft** (2026-12-07):
-  - §5.2: new `zone` entity, from the owner's decision (2026-12-06) to model an open kitchen, nook and living area as one room with three zones.
+  - §5.2: new `zone` entity, for open-plan rooms (owner decision, 2026-12-06).
   - §15: planhaus fit test done. Its ideas are adopted and its code is not (`docs/planhaus-fit-test.md`).

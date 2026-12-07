@@ -7,6 +7,20 @@ prov: {src: scan, ref: ev-scan-sample, date: 2026-01-10, conf: M}
 ceiling_height: {v: 96.25, src: tape, ref: ev-tape-sample, date: 2026-01-10, conf: H}
 polygon: [[0, 0], [168, 0], [168, 144], [0, 144]]
 
+# Zones split one outline into named areas (SPEC §5.2). Here: the cooking area wraps
+# around an island-seating pocket south of the island, the way an open plan would be zoned.
+zones:
+  - id: kitchen-cook
+    name: Cooking area
+    kind: kitchen
+    polygon: [[0, 0], [42, 0], [42, 42], [102, 42], [102, 0], [168, 0], [168, 144], [0, 144]]
+    prov: {src: assumed, date: 2026-01-10, conf: L, note: Boundary drawn along the island's seating edge}
+  - id: kitchen-eat
+    name: Island seating
+    kind: dining
+    polygon: [[42, 0], [102, 0], [102, 42], [42, 42]]
+    prov: {src: assumed, date: 2026-01-10, conf: L}
+
 walls:
   - id: kitchen-w1
     from: [0, 0]
@@ -89,11 +103,11 @@ fixtures:
     door: {type: drop-down, swing_depth: 20}
   - {id: kitchen-base-e2, kind: base-cabinet, wall: kitchen-w2, offset: 90, width: 54, depth: 24, height: 36}
   # Island (freestanding; position is its center)
-  - {id: kitchen-island, kind: island, position: [72, 60], rotation: 0, width: 60, depth: 36, height: 36}
+  - {id: kitchen-island, kind: island, zone: kitchen-cook, position: [72, 60], rotation: 0, width: 60, depth: 36, height: 36}
 
 objects:
-  - {id: kitchen-stool-1, kind: stool, position: [57, 33], width: 16, depth: 16, height: 26}
-  - {id: kitchen-stool-2, kind: stool, position: [87, 33], width: 16, depth: 16, height: 26}
+  - {id: kitchen-stool-1, kind: stool, zone: kitchen-eat, position: [57, 33], width: 16, depth: 16, height: 26}
+  - {id: kitchen-stool-2, kind: stool, zone: kitchen-eat, position: [87, 33], width: 16, depth: 16, height: 26}
 
 notes: >
   The aisle between the island and the range is 40 in, just under the 42 in one-cook

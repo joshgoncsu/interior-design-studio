@@ -6,7 +6,7 @@ The house model is a folder of YAML files (SPEC §5). The validator in `scripts/
 |---|---|---|
 | `house.yaml` | `house.schema.json` | House record, coordinate frame, list of floors |
 | `floors/<id>.yaml` | `floor.schema.json` | One floor level and its elevation |
-| `rooms/<id>.yaml` | `room.schema.json` | Outline, walls, openings, fixtures (built-ins) and objects (movable) |
+| `rooms/<id>.yaml` | `room.schema.json` | Outline, zones (open-plan areas), walls, openings, fixtures (built-ins) and objects (movable) |
 | `systems/<id>.yaml` | `system.schema.json` | HVAC, water heater, panel, sump, etc. |
 | `evidence/index.yaml` | `evidence.schema.json` | Every source: documents, photos, scans, tape sessions, owner statements |
 | `measurements/<id>.yaml` | `measurement.schema.json` | Tape or laser spot-check sessions |
@@ -18,6 +18,7 @@ Shared definitions (IDs, dates, provenance, measured values) are in `common.sche
 - **Units:** inches (decimal). **Frame:** x = plan east, y = plan north. Room outlines are lists of points, not closed.
 - **Provenance:** every file has a `prov` block (source, date, confidence and, for tape/scan/photo/doc, an evidence `ref`). Anything inside inherits it. Any single value can override it by being written as `{v, src, ref, date, conf}`.
 - **Walls** run from `from` to `to`, along one edge of the room outline (either direction, any order). Split an edge into two walls by adding a corner to the outline. Openings and wall-mounted fixtures are placed by `offset` from the wall's start point. Freestanding fixtures (islands) use `position` (center) and `rotation`.
+- **Zones** split one room outline into named areas when there are no walls between them (e.g. an open kitchen and dining area). Each zone has a `kind` (kitchen, dining, living...) and its own outline. Fixtures and objects can name their `zone`. Zones should stay inside the room and not overlap; sharing an edge is fine.
 
 ## Validator codes
 
@@ -35,6 +36,7 @@ Shared definitions (IDs, dates, provenance, measured values) are in `common.sche
 | VAL-LEN | WARN | A measured wall length disagrees with the geometry by more than the tolerance (default ±1 in) |
 | VAL-OPEN | ERROR / WARN | An opening doesn't fit its wall, or its sill/head heights don't make sense |
 | VAL-FIX | ERROR | A wall-mounted fixture runs past the end of its wall |
+| VAL-ZONE | ERROR / WARN | A zone outline isn't a simple shape (ERROR); a zone extends past the room outline, two zones overlap, or an item's center sits outside its zone (WARN) |
 
 ## Agent output schemas
 

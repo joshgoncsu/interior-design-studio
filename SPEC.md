@@ -1,6 +1,6 @@
-# Interior Design Studio: SPEC v1.2
+# Interior Design Studio: SPEC v1.3 (draft)
 
-**Status:** v1.2 approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
+**Status:** v1.3 draft (zones; planhaus fit-test result). Merging its PR is the owner's approval. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -114,6 +114,9 @@ Added in v1.1:
 - `reminder`
 - `journal_entry`
 - `product`: for fit checks.
+
+Added in v1.3:
+- `zone`: a named area inside a room (`id`, `name`, `kind`, `polygon`), for open-plan spaces where several areas share one outline with no walls between them. Fixtures and objects may name their `zone`. Rules for a kind of space (e.g. the kitchen rules) apply inside zones of that `kind`, or to the whole room when it has no zones. Zone boundaries drawn where there's no wall are `src: assumed`, conf L, until the owner confirms them.
 
 ### 5.3 Example (illustrative values)
 ```yaml
@@ -484,7 +487,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 - No secrets go in either repo. Outside API keys (e.g. an R6 image model) go in a secrets store.
 
 ## 15. Third-party code and references
-- **planhaus** (github.com/pepuscz/planhaus, MIT): rules format, geometry check logic (pending the fit test) and agent patterns. Credited in THIRD_PARTY_NOTICES.md, with the license header kept in any adapted file. Treated as a reference, not a dependency.
+- **planhaus** (github.com/pepuscz/planhaus, MIT): rules format, check ideas and agent patterns. The Phase 0 fit test (`docs/planhaus-fit-test.md`) found its data model and code don't fit, so the checks are reimplemented on the studio schema with shapely. Credited in THIRD_PARTY_NOTICES.md, with the license header kept in any adapted file. Treated as a reference, not a dependency.
 - **Apple RoomPlan-based scanning apps:** chosen through the bake-off.
 - **NKBA Kitchen Planning Guidelines:** the kitchen rule set.
 - **Cost vs Value report:** value impact (R4).
@@ -535,3 +538,6 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - §4.4: owner statements rank with dated documents; derived values take the lowest confidence of their inputs (new default).
   - §14: the guard also covers commit messages, full history, file signatures, data files and coordinates; CI requires the denylist secret.
   - §5.3: the example date no longer matches any real document.
+- **v1.3 draft** (2026-12-07):
+  - §5.2: new `zone` entity, for open-plan rooms (owner decision, 2026-12-06).
+  - §15: planhaus fit test done. Its ideas are adopted and its code is not (`docs/planhaus-fit-test.md`).

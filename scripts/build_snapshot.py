@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Build the viewer snapshot (SPEC §7.3): one JSON document the viewer page draws from.
+
+The snapshot holds the house model's geometry in a form the page only has to draw:
+  * wall end points and the side of each wall that faces out of the room;
+  * opening end points along their wall;
+  * a 4-corner plan footprint and a floor-to-top height range for every fixture and
+    object (wall-mounted fixtures are placed from wall + offset, like the checklist does);
+  * every number with the provenance that applies to it (its own measured block, else the
+    nearest enclosing `prov`), so the detail panel can show source, date and confidence;
+  * island clearances (the aisle gaps the capture checklist computes), replaced by the
+    taped value once a tape session has measured them;
+  * a taped value that differs from the model by more than the ±1 in tolerance (SPEC §4.4)
+    keeps the model's value beside it as a `conflict`, so the page can flag it instead of
+    quietly showing only one number;
+  * the capture checklist (CAP-37) for every room with a kitchen zone.
+
+It refuses to build from a model that has validation errors, and it won't write a real
+house's snapshot inside the engine repo (SPEC §14): the snapshot goes into the private
+viewer page only.
+
+Usage:
+  python scripts/build_snapshot.py MODEL_DIR [--out FILE] [--built YYYY-MM-DD]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from shapely.geometry import Point, Polygon
+
+from capture_checklist import CONF_RANK, build as build_checklist, footprint, island_aisles
+from validate import DEFAULT_TOLERANCE_IN, ENGINE_ROOT, build_validators, load_yaml, num, polygon_area, validate
+
+SNAPSHOT_VERSION = 1
+TAPE = "tape"          # provenance source for values taken from tape or laser sessions
+DERIVED = "derived"    # provenance source for values computed from other values
+SAMPLE_HOUSE = ENGINE_ROOT / "sample-house"
+
+# Heights used to draw an item in 3D when the model has none (shown as "not recorded").
+DEFAULT_HEIGHT = {"base-cabinet": 36, "island": 36, "peninsula": 36, "counter": 36, "sink": 36, "range": 36,
+                  "dishwasher": 34.5, "wall-cabinet": 30, "refrigerator": 70, "tall-cabinet": 84, "pantry": 84,
+                  "fireplace": 48, "hood": 18, "microwave": 18}
+DEFAULT_MOUNT = {"wall-cabinet": 54, "hood": 66, "microwave": 66}
+OBJECT_HEIGHT = 30
+
+NAMES = {"base-cabinet": "Base cabinet", "wall-cabinet": "Wall cabinet", "tall-cabinet": "Tall cabinet",
+         "refrigerator": "Refrigerator", "dishwasher": "Dishwasher", "range": "Range", "island": "Island",
+         "peninsula": "Peninsula", "sink": "Sink", "fireplace": "Fireplace", "wine-cooler": "Wine cooler",
+         "built-in-shelf": "Built-in shelf", "tv": "TV", "storage": "Storage"}
+
+
+# --------------------------------------------------------------------------- provenance
+
+def r2(x: float) -> float:
+    return round(float(x), 2)
+
+
+def prov_block(p: dict) -> dict:
+    out = {"src": p["src"], "ref": p.get("ref"), "date": p.get("date"), "conf": p["conf"]}
+    if p.get("note"):
+        out["note"] = p["note"]
+    return out
+
+
+def resolve(*provs: dict | None) -> dict:
+    """The nearest provenance that is set."""
+    for p in provs:
+        if isinstance(p, dict) and p.get("src") and p.get("conf"):
+            return prov_block(p)
+    raise ValueError("no provenance in scope")   # the validator (GT-06) makes this unreachable
+
+
+def value(raw: Any, *provs: dict | None) -> dict | None:
+    """A number with its provenance: its own measured block, else the nearest enclosing prov."""
+    v = num(raw)
+    if v is None:
+        return None
+    if isinstance(raw, dict) and raw.get("src"):
+        return {"v": r2(v), **prov_block(raw)}
+    return {"v": r2(v), **resolve(*provs)}
+
+
+def with_tape(key: str, model: dict | None, taped: dict[str, dict]) -> dict | None:
+    """The taped value for a target if there is one, else the model's. A taped value more than the
+    tolerance away from a model value from another source carries that value as a conflict."""
+    t = taped.get(key)
+    if t is None:
+        return model
+    if model is not None and model["src"] != TAPE and abs(t["v"] - model["v"]) > DEFAULT_TOLERANCE_IN:
+        t = {**t, "conflict": {"v": model["v"], "src": model["src"], "ref": model.get("ref"),
+                               "date": model.get("date"), "conf": model["conf"], "delta": r2(t["v"] - model["v"])}}
+    return t
+
+
+def lowest_conf(*confs: str | None) -> str:
+    known = [c for c in confs if c]
+    return min(known, key=lambda c: CONF_RANK[c]) if known else "L"
+
+
+def tape_values(model_dir: Path) -> tuple[dict[str, dict], int, int]:
+    """Latest taped value per measurement target, with the session as its provenance."""
+    found: dict[str, dict] = {}
+    sessions = checks = 0
+    for path in sorted((model_dir / "measurements").glob("*.yaml")):
+        data = load_yaml(path) or {}
+        sessions += 1
+        for chk in data.get("checks") or []:
+            checks += 1
+            prev = found.get(chk["target"])
+            if prev is None or str(data["date"]) >= str(prev["date"]):
+                found[chk["target"]] = {"v": r2(chk["value"]), "src": TAPE, "ref": data.get("evidence"),
+                                        "date": str(data["date"]), "conf": "H"}
+    return found, sessions, checks
+
+
+# --------------------------------------------------------------------------- rooms
+
+def name_of(kind: str) -> str:
+    return NAMES.get(kind, kind.replace("-", " ").capitalize())
+
+
+def wall_out_normal(a: list[float], b: list[float], room_poly: Polygon) -> list[float]:
+    L = math.dist(a, b)
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    nx, ny = uy, -ux
+    mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    if room_poly.contains(Point(mid[0] + nx, mid[1] + ny)):
+        nx, ny = -nx, -ny
+    return [r2(nx), r2(ny)]
+
+
+def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
+    rp = room["prov"]
+    poly = room["polygon"]
+    room_poly = Polygon(poly)
+    walls_by_id = {w["id"]: w for w in room.get("walls", [])}
+    xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+    out: dict[str, Any] = {
+        "id": room["id"], "name": room["name"], "floor": room["floor"], "prov": prov_block(rp),
+        "outline": [[r2(x), r2(y)] for x, y in poly],
+        "bounds": [r2(min(xs)), r2(min(ys)), r2(max(xs)), r2(max(ys))],
+        "area_sqft": r2(polygon_area(poly) / 144.0),
+        "ceiling": with_tape(f"{room['id']}.ceiling_height", value(room.get("ceiling_height"), rp), taped),
+        "zones": [], "walls": [], "openings": [], "items": [],
+    }
+    if room.get("notes"):
+        out["notes"] = room["notes"]
+
+    for z in room.get("zones", []):
+        zone = {"id": z["id"], "name": z["name"], "kind": z["kind"],
+                "polygon": [[r2(x), r2(y)] for x, y in z["polygon"]], "prov": resolve(z.get("prov"), rp)}
+        if z.get("notes"):
+            zone["notes"] = z["notes"]
+        out["zones"].append(zone)
+
+    for w in room.get("walls", []):
+        geom = math.dist(w["from"], w["to"])
+        wp = w.get("prov")
+        length = with_tape(f"{w['id']}.length", value(w.get("length"), wp, rp) or {"v": r2(geom), **resolve(wp, rp)},
+                           taped)
+        wall = {"id": w["id"], "a": [r2(c) for c in w["from"]], "b": [r2(c) for c in w["to"]],
+                "out": wall_out_normal(w["from"], w["to"], room_poly), "length": length,
+                "height": value(w.get("height"), wp, rp), "thickness": value(w.get("thickness"), wp, rp),
+                "conf": length["conf"]}
+        if w.get("notes"):
+            wall["notes"] = w["notes"]
+        out["walls"].append(wall)
+
+    for o in room.get("openings", []):
+        w = walls_by_id.get(o["wall"])
+        if w is None:
+            continue
+        (ax, ay), (bx, by) = w["from"], w["to"]
+        L = math.hypot(bx - ax, by - ay)
+        ux, uy = (bx - ax) / L, (by - ay) / L
+        off, width = num(o["offset"]) or 0.0, num(o["width"]) or 0.0
+        op = o.get("prov")
+        wv = with_tape(f"{o['id']}.width", value(o["width"], op, rp), taped)
+        opening = {"id": o["id"], "kind": o["kind"], "wall": o["wall"],
+                   "a": [r2(ax + ux * off), r2(ay + uy * off)],
+                   "b": [r2(ax + ux * (off + width)), r2(ay + uy * (off + width))],
+                   "offset": value(o["offset"], op, rp), "width": wv,
+                   "height": with_tape(f"{o['id']}.height", value(o.get("height"), op, rp), taped),
+                   "sill": with_tape(f"{o['id']}.sill", value(o.get("sill"), op, rp), taped),
+                   "head": with_tape(f"{o['id']}.head", value(o.get("head"), op, rp), taped),
+                   "conf": wv["conf"]}
+        for key in ("to", "notes"):
+            if o.get(key):
+                opening[key] = o[key]
+        out["openings"].append(opening)
+
+    fixtures = room.get("fixtures", [])
+    shapes = {f["id"]: footprint(f, walls_by_id, room_poly) for f in fixtures}
+    clearances = island_clearances(room, fixtures, shapes, walls_by_id, room_poly, taped)
+    for cls, items in (("fixture", fixtures), ("object", room.get("objects", []))):
+        for it in items:
+            shape = shapes.get(it["id"]) if cls == "fixture" else footprint(it, walls_by_id, room_poly)
+            if shape is None:
+                print(f"WARN SNAP-SKIP: {it['id']}: no footprint (needs width, depth and a position or wall + offset)",
+                      file=sys.stderr)
+                continue
+            out["items"].append(build_item(cls, it, shape, rp, taped, clearances.get(it["id"], [])))
+    return out
+
+
+def build_item(cls: str, it: dict, shape: Polygon, rp: dict, taped: dict[str, dict], clearances: list) -> dict:
+    ip = it.get("prov")
+    dims = {k: with_tape(f"{it['id']}.{k}", value(it.get(k), ip, rp), taped) for k in ("width", "depth", "height")}
+    mount = value(it.get("mount_height"), ip, rp) if cls == "fixture" else None
+    if mount is not None:
+        dims["mount_height"] = mount
+    kind = it["kind"]
+    height_known = dims["height"] is not None
+    h = dims["height"]["v"] if height_known else (DEFAULT_HEIGHT.get(kind, 36) if cls == "fixture" else OBJECT_HEIGHT)
+    z0 = mount["v"] if mount else (DEFAULT_MOUNT.get(kind, 0) if cls == "fixture" else 0)
+    confs = [dims["width"]["conf"], dims["depth"]["conf"]]
+    for k in ("position", "offset"):
+        if k in it:
+            confs.append(resolve(it[k] if isinstance(it[k], dict) else None, ip, rp)["conf"])
+    name = it["label"] if kind == "other" and it.get("label") else name_of(kind)
+    item = {"id": it["id"], "cls": cls, "kind": kind, "name": name, "zone": it.get("zone"),
+            "wall": it.get("wall"),
+            "footprint": [[r2(x), r2(y)] for x, y in list(shape.exterior.coords)[:4]],
+            "z0": r2(z0), "z1": r2(z0 + h), "height_known": height_known,
+            "mount_known": mount is not None or z0 == 0, "dims": dims,
+            "prov": resolve(ip, rp), "conf": lowest_conf(*confs)}
+    if it.get("label"):
+        item["label"] = it["label"]
+    if it.get("notes"):
+        item["notes"] = it["notes"]
+    if clearances:
+        item["clearances"] = clearances
+    return item
+
+
+def island_clearances(room, fixtures, shapes, walls, room_poly, taped) -> dict[str, list]:
+    """Island aisle gaps (as the capture checklist computes them), keyed by island ID."""
+    out: dict[str, list] = {}
+    rp = room["prov"]
+    for aisle in island_aisles(room, None, fixtures, shapes, walls, room.get("openings", []), room_poly):
+        target = aisle.targets[0]
+        island_id = aisle.entities[0]
+        computed = {"v": r2(aisle.current[target]), "src": DERIVED, "ref": rp.get("ref"), "date": rp.get("date"),
+                    "conf": aisle.conf or "L", "note": "Computed from the positions and depths of the two items"}
+        v = with_tape(target, computed, taped)
+        text = aisle.what.removeprefix("Island ")
+        out.setdefault(island_id, []).append({"label": text[:1].upper() + text[1:], "target": target, "value": v})
+    return out
+
+
+# --------------------------------------------------------------------------- checklist
+
+def room_checklist(model_dir: Path, room: dict, built: dict) -> dict | None:
+    if not any(z.get("kind") == "kitchen" for z in room.get("zones", [])):
+        return None
+    cl = build_checklist(model_dir, room["id"])
+    known = {room["id"]} | {e["id"] for k in ("walls", "openings", "items", "zones") for e in built[k]}
+    for it in cl["items"]:   # the checklist names the model IDs each item measures
+        it["entities"] = [e for e in it.get("entities", []) if e in known] or [room["id"]]
+    return cl
+
+
+# --------------------------------------------------------------------------- snapshot
+
+def short_commit(path: Path) -> str | None:
+    try:
+        res = subprocess.run(["git", "-C", str(path), "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return res.stdout.strip() or None if res.returncode == 0 else None
+
+
+def build(model_dir: Path, built: str | None = None) -> dict:
+    model_dir = Path(model_dir)
+    house = load_yaml(model_dir / "house.yaml")
+    taped, sessions, checks = tape_values(model_dir)
+    evidence = {}
+    index = model_dir / "evidence" / "index.yaml"
+    for ev in (load_yaml(index) or {}).get("evidence", []) if index.exists() else []:
+        evidence[ev["id"]] = {"kind": ev["kind"], "title": ev["title"], "date": ev.get("date"), "app": ev.get("app")}
+    floors = []
+    for path in sorted((model_dir / "floors").glob("*.yaml")):
+        f = load_yaml(path)
+        floors.append({"id": f["id"], "name": f["name"], "elevation": r2(num(f.get("elevation")) or 0), "rooms": []})
+    by_floor = {f["id"]: f for f in floors}
+    checklists = {}
+    for path in sorted((model_dir / "rooms").glob("*.yaml")):
+        room = load_yaml(path)
+        r = build_room(model_dir, room, taped)
+        by_floor[room["floor"]]["rooms"].append(r)
+        cl = room_checklist(model_dir, room, r)
+        if cl:
+            checklists[room["id"]] = cl
+    floors.sort(key=lambda f: f["elevation"])
+    return {
+        "snapshot": SNAPSHOT_VERSION,
+        "built": built or dt.date.today().isoformat(),
+        "source": {"model": short_commit(model_dir), "engine": short_commit(ENGINE_ROOT)},
+        "house": {"id": house["id"], "name": house["name"]},
+        "evidence": evidence,
+        "floors": floors,
+        "checklists": checklists,
+        "tape": {"sessions": sessions, "checks": checks},
+    }
+
+
+def check_snapshot(snapshot: dict) -> list[str]:
+    """Schema problems in a built snapshot (the viewer relies on every field it promises)."""
+    v = build_validators()["viewer-snapshot.schema.json"]
+    return [f"ERROR SNAP-SCHEMA: {'/'.join(map(str, e.absolute_path)) or '(top)'}: {e.message}" for e in v.iter_errors(snapshot)]
+
+
+def inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Build the viewer snapshot from a house model.")
+    ap.add_argument("model_dir", type=Path)
+    ap.add_argument("--out", type=Path, help="write here (default: stdout)")
+    ap.add_argument("--built", help="build date to record, YYYY-MM-DD (default: today)")
+    args = ap.parse_args(argv)
+
+    report = validate(args.model_dir)
+    errors = report.errors
+    if errors:
+        for f in errors:
+            print(f.line(), file=sys.stderr)
+        print(f"snapshot not built: the model has {len(errors)} validation error(s)", file=sys.stderr)
+        return 1
+    if args.out and inside(args.out, ENGINE_ROOT) and not inside(args.model_dir, SAMPLE_HOUSE):
+        print("snapshot not built: a real house's snapshot can't be written inside the engine repo (SPEC §14)",
+              file=sys.stderr)
+        return 2
+    snapshot = build(args.model_dir, args.built)
+    problems = check_snapshot(snapshot)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        print("snapshot not built: it doesn't match schema/viewer-snapshot.schema.json", file=sys.stderr)
+        return 3
+    text = json.dumps(snapshot, indent=1, ensure_ascii=False)
+    if args.out:
+        args.out.write_text(text + "\n", encoding="utf-8")
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

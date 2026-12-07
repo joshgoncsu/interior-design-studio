@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/viewer-snapshot.schema.json",
+  "title": "Viewer snapshot",
+  "description": "What scripts/build_snapshot.py hands the viewer page (SPEC §7.3): the model's geometry, ready to draw, with every value's resolved source, date and confidence. Units are inches; x = plan east, y = plan north, z = up from the floor.",
+  "type": "object",
+  "required": ["snapshot", "built", "house", "evidence", "floors", "checklists", "tape"],
+  "additionalProperties": false,
+  "properties": {
+    "snapshot": { "const": 1 },
+    "built": { "$ref": "common.schema.json#/$defs/date" },
+    "source": {
+      "description": "Short commit hashes the snapshot was built from, when known.",
+      "type": "object",
+      "properties": { "model": { "type": ["string", "null"] }, "engine": { "type": ["string", "null"] } },
+      "additionalProperties": false
+    },
+    "house": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": { "id": { "type": "string" }, "name": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "evidence": {
+      "description": "Evidence records by ID: just what the detail panel shows.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["kind", "title"],
+        "properties": {
+          "kind": { "type": "string" },
+          "title": { "type": "string" },
+          "date": { "type": ["string", "null"] },
+          "app": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "floors": { "type": "array", "items": { "$ref": "#/$defs/floor" } },
+    "checklists": {
+      "description": "Capture checklist per room (CAP-37), keyed by room ID.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/checklist" }
+    },
+    "tape": {
+      "description": "Tape and laser sessions on file.",
+      "type": "object",
+      "required": ["sessions", "checks"],
+      "properties": { "sessions": { "type": "integer" }, "checks": { "type": "integer" } },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "prov": {
+      "type": "object",
+      "required": ["src", "date", "conf"],
+      "properties": {
+        "src": { "$ref": "common.schema.json#/$defs/src" },
+        "ref": { "type": ["string", "null"] },
+        "date": { "type": ["string", "null"] },
+        "conf": { "$ref": "common.schema.json#/$defs/conf" },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "value": {
+      "description": "A number with the provenance that applies to it.",
+      "type": "object",
+      "required": ["v", "src", "date", "conf"],
+      "properties": {
+        "v": { "type": "number" },
+        "src": { "$ref": "common.schema.json#/$defs/src" },
+        "ref": { "type": ["string", "null"] },
+        "date": { "type": ["string", "null"] },
+        "conf": { "$ref": "common.schema.json#/$defs/conf" },
+        "note": { "type": "string" },
+        "conflict": {
+          "description": "A taped value more than ±1 in from the model's value (SPEC §4.4): the model's value, its provenance and the difference (tape minus model).",
+          "type": "object",
+          "required": ["v", "src", "conf", "delta"],
+          "properties": {
+            "v": { "type": "number" },
+            "src": { "$ref": "common.schema.json#/$defs/src" },
+            "ref": { "type": ["string", "null"] },
+            "date": { "type": ["string", "null"] },
+            "conf": { "$ref": "common.schema.json#/$defs/conf" },
+            "delta": { "type": "number" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "maybeValue": { "oneOf": [{ "$ref": "#/$defs/value" }, { "type": "null" }] },
+    "point": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+    "polygon": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 3 },
+    "floor": {
+      "type": "object",
+      "required": ["id", "name", "elevation", "rooms"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "elevation": { "type": "number" },
+        "rooms": { "type": "array", "items": { "$ref": "#/$defs/room" } }
+      },
+      "additionalProperties": false
+    },
+    "room": {
+      "type": "object",
+      "required": ["id", "name", "floor", "prov", "outline", "bounds", "area_sqft", "ceiling", "zones", "walls", "openings", "items"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "floor": { "type": "string" },
+        "prov": { "$ref": "#/$defs/prov" },
+        "outline": { "$ref": "#/$defs/polygon" },
+        "bounds": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+        "area_sqft": { "type": "number" },
+        "ceiling": { "$ref": "#/$defs/maybeValue" },
+        "notes": { "type": "string" },
+        "zones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "kind", "polygon", "prov"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "kind": { "type": "string" },
+              "polygon": { "$ref": "#/$defs/polygon" },
+              "prov": { "$ref": "#/$defs/prov" },
+              "notes": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "walls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "a", "b", "out", "length", "conf"],
+            "properties": {
+              "id": { "type": "string" },
+              "a": { "$ref": "#/$defs/point" },
+              "b": { "$ref": "#/$defs/point" },
+              "out": { "description": "Unit normal pointing out of the room.", "$ref": "#/$defs/point" },
+              "length": { "$ref": "#/$defs/value" },
+              "height": { "$ref": "#/$defs/maybeValue" },
+              "thickness": { "$ref": "#/$defs/maybeValue" },
+              "conf": { "$ref": "common.schema.json#/$defs/conf" },
+              "notes": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "wall", "a", "b", "width", "conf"],
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "enum": ["door", "window", "passage"] },
+              "wall": { "type": "string" },
+              "a": { "$ref": "#/$defs/point" },
+              "b": { "$ref": "#/$defs/point" },
+              "offset": { "$ref": "#/$defs/value" },
+              "width": { "$ref": "#/$defs/value" },
+              "height": { "$ref": "#/$defs/maybeValue" },
+              "sill": { "$ref": "#/$defs/maybeValue" },
+              "head": { "$ref": "#/$defs/maybeValue" },
+              "to": { "type": "string" },
+              "conf": { "$ref": "common.schema.json#/$defs/conf" },
+              "notes": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "items": {
+          "description": "Fixtures (built-ins) and objects (movable), each with a plan footprint and a height range.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "cls", "kind", "name", "footprint", "z0", "z1", "height_known", "dims", "prov", "conf"],
+            "properties": {
+              "id": { "type": "string" },
+              "cls": { "enum": ["fixture", "object"] },
+              "kind": { "type": "string" },
+              "name": { "type": "string" },
+              "label": { "type": "string" },
+              "zone": { "type": ["string", "null"] },
+              "wall": { "type": ["string", "null"] },
+              "footprint": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 4, "maxItems": 4 },
+              "z0": { "type": "number" },
+              "z1": { "type": "number" },
+              "height_known": { "type": "boolean" },
+              "mount_known": { "description": "False when a wall-mounted item is drawn at a default height off the floor.", "type": "boolean" },
+              "dims": {
+                "type": "object",
+                "required": ["width", "depth", "height"],
+                "properties": {
+                  "width": { "$ref": "#/$defs/value" },
+                  "depth": { "$ref": "#/$defs/value" },
+                  "height": { "$ref": "#/$defs/maybeValue" },
+                  "mount_height": { "$ref": "#/$defs/maybeValue" }
+                },
+                "additionalProperties": false
+              },
+              "prov": { "$ref": "#/$defs/prov" },
+              "conf": { "$ref": "common.schema.json#/$defs/conf" },
+              "notes": { "type": "string" },
+              "clearances": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["label", "target", "value"],
+                  "properties": {
+                    "label": { "type": "string" },
+                    "target": { "type": "string" },
+                    "value": { "$ref": "#/$defs/value" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "checklist": {
+      "type": "object",
+      "required": ["room", "minutes", "items"],
+      "properties": {
+        "room": { "type": "string" },
+        "zone": { "type": ["array", "null"], "items": { "type": "string" } },
+        "minutes": { "type": "number" },
+        "items": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": ["n", "targets", "what", "where", "conf", "current", "entities"],
+            "properties": {
+              "n": { "type": "integer" },
+              "targets": { "type": "array", "items": { "type": "string" } },
+              "what": { "type": "string" },
+              "where": { "type": "string" },
+              "rules": { "type": "array", "items": { "type": "string" } },
+              "conf": { "oneOf": [{ "$ref": "common.schema.json#/$defs/conf" }, { "type": "null" }] },
+              "minutes": { "type": "number" },
+              "current": { "type": "object", "additionalProperties": { "type": ["number", "null"] } },
+              "entities": {
+                "description": "Model IDs the item measures, so the detail panel can link to it.",
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

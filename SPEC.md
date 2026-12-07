@@ -1,6 +1,6 @@
-# Interior Design Studio: SPEC v1.3 (draft)
+# Interior Design Studio: SPEC v1.4 (draft)
 
-**Status:** v1.3 draft (zones; planhaus fit-test result). Merging its PR is the owner's approval. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
+**Status:** v1.4 draft (viewer layout from the mockup review; scan review, CAP-52). Merging its PR is the owner's approval. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -173,7 +173,7 @@ engine (public)                      data (private)
 ```
 
 ## 6. Capability backlog
-Releases after the MVP were re-sequenced in v1.1 so that no release carries too much (§13). Rows marked ★ were added in v1.1.
+Releases after the MVP were re-sequenced in v1.1 so that no release carries too much (§13). Rows marked ★ were added in v1.1, and ◆ in v1.4.
 
 | ID | Capability | Release |
 |---|---|---|
@@ -194,6 +194,7 @@ Releases after the MVP were re-sequenced in v1.1 so that no release carries too 
 | CAP-15 | Interview protocol (question cards) | MVP |
 | CAP-16 | Privacy guard | MVP |
 | CAP-37 ★ | Capture checklists | MVP |
+| CAP-52 ◆ | Scan review against building practice and other scans (§6.2) | MVP |
 | CAP-17 | Whole-house capture + stitching floors together | R2 |
 | CAP-18 | Exterior, lot, footprint closure check against the assessor sketch | R2 |
 | CAP-21 | Systems & maintenance watchlist | R2 |
@@ -283,6 +284,25 @@ Releases after the MVP were re-sequenced in v1.1 so that no release carries too 
   - Big A-vs-B choices (e.g. countertop materials) reuse the decision-helper skill already in the owner's Claude account instead of building a new one.
 - **Declined (v1.1):** weekly digest. The owner passed on it, so don't propose it again unless asked.
 
+### 6.2 Scan review (CAP-52, added in v1.4) [D] scope · [DEF] details
+The owner asked for it on 2026-12-07, after spotting cabinets that looked crooked in the viewer mockups. A mesh scan of the same room showed they weren't.
+- **What it does.** After every scan import, the studio checks the scan against normal building practice and against the other scans of the same space. When something looks off, it asks the owner to confirm it: a fact question on a question card, a tape item on the capture checklist, or a request to rescan part of the room, with instructions for how.
+- **Why.** RoomPlan-based scans can force every wall square, and they fit cabinet and appliance boxes on their own, so a scan can look tidy and still be wrong, or look crooked when the house is fine. Mesh scans (e.g. Polycam) measure the real surfaces but label nothing. The two catch each other's mistakes.
+- **Checks v0 [DEF]** (thresholds are defaults the owner can change):
+
+| ID | Check | Flag when |
+|---|---|---|
+| SCAN-01 | Corners are square. RoomPlan-based exports can square every wall, so this is judged from a mesh scan or a 3-4-5 tape check. | A corner is more than 0.5° off 90° |
+| SCAN-02 | Built-ins run parallel to the wall they sit on | More than 0.5° off |
+| SCAN-03 | Built-ins sit against their wall | Base cabinets and appliances more than 1 in off the wall; wall cabinets more than 0.5 in |
+| SCAN-04 | Sizes are in the normal range for their kind | E.g. counter height outside 34–38 in, base depth outside 23–27 in, wall-cabinet depth outside 11–15 in, door width outside 24–36 in, ceiling outside 90–110 in |
+| SCAN-05 | Labels fit the house | E.g. a "window" where the house has a chimney, an item running through a wall |
+| SCAN-06 | Scans of the same space agree | Two scans differ by more than the ±1 in tolerance (§4.4) |
+
+- **What happens to a flag.** Each one becomes a finding (`SEVERITY SCAN-ID: detail`). A single doubtful number becomes a tape item. A whole area in doubt becomes a rescan request. A question about what something is becomes a fact question. Nothing in the model changes until the owner answers.
+- **Owner corrections survive re-imports.** A correction such as "that window is a TV" is logged in the lessons file (§10, L4), and re-applied after the next import of the same space, so a rescan can't quietly bring the old mistake back.
+- **Phase:** MVP Phase 2b, after the viewer and before the kitchen rules (§12), because the rules need numbers the owner can trust.
+
 ## 7. Interaction design
 
 ### 7.1 Interview protocol [D]
@@ -309,6 +329,12 @@ Releases after the MVP were re-sequenced in v1.1 so that no release carries too 
   - Feedback: thumbs and chips on proposals.
 - Phone-first, tested on iPhone. Private to the owner.
 - **Sync [DEF]:** Claude republishes the snapshot after every model commit. It pulls feedback at the start of every studio session and whenever the owner says "sync".
+- **Layout [D]** (owner's mockup review, 2026-12-07):
+  - Bottom tabs: **Plan · 3D · Capture · Review**. Review holds the findings list and feedback, and turns on in Phase 3.
+  - The plan opens colored by zone. A Confidence layer recolors it by how sure each value is, and a Dimensions layer toggles wall lengths.
+  - Capture shows the current capture checklist (CAP-37) as a list the owner ticks off. Ticks stay on that phone. Tape values go to Claude in chat, which keeps the model's single writer (P1).
+  - Units: feet and inches on the plan; decimal inches (with feet and inches beside them) in the detail panel.
+- **Snapshot [DEF]:** `scripts/build_snapshot.py` turns the model into one JSON snapshot (schema `viewer-snapshot.schema.json`): geometry the viewer only has to draw, every value with its resolved source, date and confidence, island clearances, and the capture checklist. A taped value more than ±1 in from the model keeps the model's value beside it as a conflict, which the page flags (§4.4). The page carries it inline, so the house data lives only in the private published page, never in the engine repo.
 
 ## 8. Rules engine
 
@@ -421,6 +447,7 @@ Adapted from planhaus and converted to inches:
 | GT-08 | Privacy: a commit to the engine repo containing a photo, a scan or a private string is blocked |
 | GT-09 | Question format: a generated question card follows §7.1 (judged against a rubric) |
 | GT-10 | Capture checklist: targets the missing or lowest-confidence values that block the next step; at most 10 items |
+| GT-15 | Scan review: a synthetic cabinet run tilted 1.5° and set 2.5 in off its wall gets SCAN-02 and SCAN-03 flags and a tape or rescan request; a square, flush run gets none |
 
 **Tests added with later releases [DEF]:**
 - GT-11 (R2): "Ask the house" answers with source and date, and says "not recorded yet" instead of guessing.
@@ -442,7 +469,8 @@ Synthetic tests use `sample-house/`. Tests on the real house run only in the dat
 |---|---|---|---|
 | **0 Foundations** | Repos (created after the owner approves), SPEC.md, schema v1, SKILL.md, privacy guard, golden test harness, sample house, planhaus fit test | One session (about 60 min): scan the kitchen with 2–3 RoomPlan apps, take 6+ tape measurements, shoot the kitchen photo set | Scanner chosen on error data; fit-test verdict recorded |
 | **1 Capture + import** | Scan parser (non-right-angle walls supported), photo and document extraction, merge rules, validation scripts, capture-checklist generator | Answer one question card on conflicts; work through one capture checklist (about 15 min) | GT-01, GT-02, GT-06, GT-10 pass |
-| **2 Viewer** | Hosted page: plan, 3D, detail panel | Phone test (about 20 min) | Exit criterion 2 |
+| **2 Viewer** | Hosted page: plan, 3D, detail panel, capture tab; snapshot builder | Phone test (about 20 min) | Exit criterion 2 |
+| **2b Scan review** | Scan review (CAP-52, §6.2), owner corrections re-applied after re-import | Rescan the kitchen; answer one question card | GT-15 passes; flags on the kitchen resolved |
 | **3 Scenario + rules** | Proposed-layout branch (test scenario: beverage bar on the opposite kitchen wall), rules table, checker, automatic re-check after edits, reviewer | Review the proposal and its findings | GT-03 to GT-05 pass; exit criterion 3 |
 | **4 Feedback loop** | Thumbs and chips in the viewer, sync, decision log, applying feedback | Give feedback on 2 rounds of suggestions | GT-07 passes; exit criterion 4 |
 | **MVP review** | Retrospective, lessons promoted into SKILL.md and rules | Answer one retrospective card | R2 scope confirmed |
@@ -508,6 +536,8 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 12. How the v1.1 capabilities work (§6.1), especially that maintenance reminders go to the owner's phone.
 13. New entities (§5.2) and data repo folders (§5.4).
 14. Golden tests GT-10 (MVP) and GT-11 to GT-14 (later releases).
+15. Scan review checks and thresholds SCAN-01 to SCAN-06 (§6.2), and GT-15.
+16. The viewer snapshot (§7.3): built by a script, inlined in the private page, conflicts shown rather than resolved.
 
 ## 17. Risks
 | Risk | Mitigation |
@@ -519,7 +549,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 | House data leaking into the public repo | Pre-commit guard plus CI scan |
 | planhaus has no tests | Adapt its logic into tested modules; never copy the script in wholesale |
 | Project docs and repo drifting apart | The repo is canonical; the project mirror is regenerated from it |
-| Scope creep: 51 capabilities against 1–2 hours a week | MVP scope is frozen (adds only CAP-37). Each release opens with a cut/defer card. |
+| Scope creep: 52 capabilities against 1–2 hours a week | MVP scope is frozen (adds only CAP-37 and, at the owner's request, CAP-52). Each release opens with a cut/defer card. |
 | Stale prices, rebates or rules | Looked up when needed, with source and date; never stated from memory |
 
 ## 18. Change log
@@ -541,3 +571,8 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 - **v1.3 draft** (2026-12-07):
   - §5.2: new `zone` entity, for open-plan rooms (owner decision, 2026-12-06).
   - §15: planhaus fit test done. Its ideas are adopted and its code is not (`docs/planhaus-fit-test.md`).
+- **v1.3 approved** (2026-12-07): merged as PR #8.
+- **v1.4 draft** (2026-12-07):
+  - §7.3: viewer layout from the owner's mockup review: bottom tabs (Plan · 3D · Capture · Review), plan colored by zone, a read-only capture checklist, feet and inches on the plan. Snapshot builder named.
+  - §6.2 and §6: new CAP-52, scan review, in the MVP as Phase 2b (§12), with checks SCAN-01 to SCAN-06 and golden test GT-15 (§11.1). The owner asked for it after spotting cabinets that looked crooked in the viewer mockups; a mesh scan of the same room showed they weren't.
+  - §16: defaults 15 (scan review) and 16 (viewer snapshot). §17: the scope-creep row counts CAP-52.

@@ -276,3 +276,16 @@ def test_member_outside_its_zone_warns(house):
     warns = [f for f in validate(house).warnings if f.code == "VAL-ZONE"]
     assert any("kitchen-stool-1" in f.detail for f in warns)
 
+
+
+def test_thin_zone_sliver_is_not_an_overlap(house):
+    # the seating pocket nudged half an inch into the cooking area: drawing noise, not an overlap
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: d["zones"][1].update(polygon=[[42, 0], [102, 0], [102, 42.5], [42, 42.5]]))
+    assert not [f for f in validate(house).findings if f.code == "VAL-ZONE"]
+
+
+def test_wall_mounted_member_outside_its_zone_warns(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["fixtures"][0].update(zone="kitchen-eat"))
+    warns = [f for f in validate(house).warnings if f.code == "VAL-ZONE"]
+    assert any("kitchen-base-n1" in f.detail for f in warns)

@@ -18,7 +18,7 @@ Shared definitions (IDs, dates, provenance, measured values) are in `common.sche
 - **Units:** inches (decimal). **Frame:** x = plan east, y = plan north. Room outlines are lists of points, not closed.
 - **Provenance:** every file has a `prov` block (source, date, confidence and, for tape/scan/photo/doc, an evidence `ref`). Anything inside inherits it. Any single value can override it by being written as `{v, src, ref, date, conf}`.
 - **Walls** run from `from` to `to`, along one edge of the room outline (either direction, any order). Split an edge into two walls by adding a corner to the outline. Openings and wall-mounted fixtures are placed by `offset` from the wall's start point. Freestanding fixtures (islands) use `position` (center) and `rotation`.
-- **Zones** split one room outline into named areas when there are no walls between them (an open kitchen, nook and living area). Each zone has a `kind` (kitchen, dining, living...) and its own outline. Fixtures and objects can name their `zone`. Zones should stay inside the room and not overlap; sharing an edge is fine.
+- **Zones** split one room outline into named areas when there are no walls between them (e.g. an open kitchen and dining area). Each zone has a `kind` (kitchen, dining, living...) and its own outline. Fixtures and objects can name their `zone`. Zones should stay inside the room and not overlap; sharing an edge is fine.
 
 ## Validator codes
 

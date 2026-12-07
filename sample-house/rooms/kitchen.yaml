@@ -7,18 +7,18 @@ prov: {src: scan, ref: ev-scan-sample, date: 2026-01-10, conf: M}
 ceiling_height: {v: 96.25, src: tape, ref: ev-tape-sample, date: 2026-01-10, conf: H}
 polygon: [[0, 0], [168, 0], [168, 144], [0, 144]]
 
-# Zones split one outline into named areas (SPEC §5.2). Here: a cooking area and a
-# seating strip along the south wall, the way an open-plan room would be zoned.
+# Zones split one outline into named areas (SPEC §5.2). Here: the cooking area wraps
+# around an island-seating pocket south of the island, the way an open plan would be zoned.
 zones:
   - id: kitchen-cook
     name: Cooking area
     kind: kitchen
-    polygon: [[0, 42], [168, 42], [168, 144], [0, 144]]
+    polygon: [[0, 0], [42, 0], [42, 42], [102, 42], [102, 0], [168, 0], [168, 144], [0, 144]]
     prov: {src: assumed, date: 2026-01-10, conf: L, note: Boundary drawn along the island's seating edge}
   - id: kitchen-eat
     name: Island seating
     kind: dining
-    polygon: [[0, 0], [168, 0], [168, 42], [0, 42]]
+    polygon: [[42, 0], [102, 0], [102, 42], [42, 42]]
     prov: {src: assumed, date: 2026-01-10, conf: L}
 
 walls:

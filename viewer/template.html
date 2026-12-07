@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>House viewer</title>
+<meta name="claude:search" content="A private, phone-first viewer for one house model. It shows the floor plan, a 3D cutaway, the size and source of everything in it, and a tape-measure checklist.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+/*@CSS*/
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="titles">
+      <p class="eyebrow" id="eyebrow">Loading the house…</p>
+      <h1><button type="button" class="title-btn" id="title" disabled>House viewer</button></h1>
+    </div>
+    <button type="button" class="scenario" disabled title="Proposed layouts arrive in Phase 3"
+            aria-label="Scenario: as-built. Proposed layouts arrive in Phase 3">As-built
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <section class="view" id="view-plan" aria-label="Plan">
+      <div class="toolbar" role="toolbar" aria-label="Plan layers">
+        <div class="seg" role="group" aria-label="Color the plan by">
+          <button type="button" class="chip" data-mode="zones" aria-pressed="true">Zones</button>
+          <button type="button" class="chip" data-mode="conf" aria-pressed="false">Confidence</button>
+        </div>
+        <button type="button" class="chip" id="dims-toggle" aria-pressed="true">Dimensions</button>
+        <div class="floors" id="plan-floors" role="group" aria-label="Floor"></div>
+      </div>
+      <div class="fig" id="plan-fig">
+        <svg id="plan" role="img" aria-label="Floor plan"></svg>
+        <button type="button" class="fab" id="plan-fit" aria-label="Fit the plan to the screen" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
+      </div>
+      <div class="legend" id="plan-legend"></div>
+    </section>
+
+    <section class="view" id="view-3d" aria-label="3D view" hidden>
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Walls">
+          <button type="button" class="chip" data-walls="cut" aria-pressed="true">Cutaway</button>
+          <button type="button" class="chip" data-walls="full" aria-pressed="false">Full walls</button>
+        </div>
+        <div class="floors" id="three-floors" role="group" aria-label="Floor"></div>
+      </div>
+      <div class="fig three" id="three-fig">
+        <p class="loading" id="three-status">Loading the 3D view…</p>
+        <div class="fabs">
+          <button type="button" class="fab" id="three-reset" aria-label="Reset the view">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/></svg>
+          </button>
+          <button type="button" class="fab" id="three-top" aria-label="Look straight down">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 12h16M12 4v16"/></svg>
+          </button>
+        </div>
+      </div>
+      <p class="hint">Drag to orbit · pinch to zoom · tap anything for details</p>
+    </section>
+
+    <section class="view" id="view-capture" aria-label="Capture checklist" hidden>
+      <div id="capture"></div>
+    </section>
+  </main>
+
+  <nav class="tabs" aria-label="Viewer sections">
+    <a href="#plan" data-tab="plan">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h9v9M12 3v5"/></svg>Plan</a>
+    <a href="#3d" data-tab="3d">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 3.5 7v10l8.5 4.5 8.5-4.5V7z"/><path d="m3.5 7 8.5 4.5L20.5 7M12 11.5v10"/></svg>3D</a>
+    <a href="#capture" data-tab="capture">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5 2.5-2.5M3.5 18l1.5 1.5 2.5-2.5"/></svg>Capture<span class="badge" id="capture-badge" hidden></span></a>
+    <span class="off" aria-disabled="true" title="Arrives in Phase 3">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6v3H9z"/><path d="M15 5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3"/><path d="m9 14 2 2 4-4"/></svg>Review<small>Phase 3</small></span>
+  </nav>
+</div>
+
+<section class="sheet" id="sheet" role="dialog" aria-modal="false" aria-labelledby="sheet-title" hidden>
+  <div class="grab" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <div>
+      <h2 id="sheet-title"></h2>
+      <p id="sheet-sub"></p>
+    </div>
+    <button type="button" class="close" id="sheet-close" aria-label="Close details">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body" id="sheet-body"></div>
+</section>
+
+<script type="application/json" id="snapshot">/*@SNAPSHOT*/</script>
+<script>
+/*@JS*/
+</script>
+</body>
+</html>

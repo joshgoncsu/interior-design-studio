@@ -154,3 +154,27 @@ def test_writes_to_a_file_outside_the_engine(house, tmp_path):
     data = json.loads(out.read_text())
     assert data["snapshot"] == 1 and data["built"] == "2026-01-12"
     assert data["tape"] == {"sessions": 1, "checks": 6}
+
+
+def test_refuses_to_write_a_snapshot_that_breaks_its_schema(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(bs, "check_snapshot", lambda snap: ["ERROR SNAP-SCHEMA: floors: broken"])
+    out = tmp_path / "snap.json"
+    assert bs.main([str(SAMPLE), "--out", str(out)]) == 3
+    assert not out.exists() and "SNAP-SCHEMA" in capsys.readouterr().err
+
+
+def test_the_real_check_accepts_the_sample_and_names_a_broken_field():
+    s = snap()
+    assert bs.check_snapshot(s) == []
+    s["floors"][0]["rooms"][0]["walls"][0].pop("out")
+    assert any("'out' is a required property" in line for line in bs.check_snapshot(s))
+
+
+def test_other_kind_items_are_named_by_their_label(house):
+    def add(d):
+        d["fixtures"].append({"id": "kitchen-tv", "kind": "other", "label": "TV", "wall": "kitchen-w4", "offset": 90,
+                              "width": 40, "depth": 3, "height": 24, "mount_height": 60})
+    edit_yaml(house / "rooms/kitchen.yaml", add)
+    tv = item(room(snap(house), "kitchen"), "kitchen-tv")
+    assert tv["name"] == "TV" and tv["mount_known"] and (tv["z0"], tv["z1"]) == (60.0, 84.0)
+

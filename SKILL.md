@@ -52,6 +52,10 @@ The owner has 1–2 hours a week, mostly on a phone. Every question must be easy
 - Record each as `{id, target, verdict, chips[], note?, user, date, scenario}` in `decisions/log.yaml`.
 - **Every new suggestion set says which past decisions shaped it**, e.g. "Leaving out glossy white because you passed on X as 'too modern'."
 
+## Importing a scan (Phase 1)
+
+RoomTrace (RoomPlan) scans import with `scripts/import_roomtrace.py SCAN.json --usdz SCAN.usdz --out rooms/<id>.yaml --room-id <id> --room-name "<name>" --evidence <ev-id> --date <scan date>`. It squares the plan to the house frame (plan north = the wall axis nearest the compass), drops RoomPlan stub walls, types cabinets from RoomPlan's boxes, carries zones over from the existing room file (or `--zones-from`), and exits 2 if the outline's area is more than 1% off the scan (GT-01). Re-import instead of hand-editing geometry; tape checks override single values.
+
 ## Changing the model
 
 1. Helper models return JSON proposals (see `agents/`). Validate each against its output schema in `schema/agents/`. The layout-drafter's schema arrives in Phase 3 with the rules checker.

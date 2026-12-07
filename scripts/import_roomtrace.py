@@ -552,11 +552,16 @@ def reconcile(previous: dict, room: dict, notes: list[str], have_boxes: bool) ->
         for i, item in enumerate(new):
             if i in renamed:
                 item["id"] = renamed[i]
+        for i, item in enumerate(new):
+            if i in renamed or item["id"] not in used:
+                used.add(item["id"])
                 continue
-            base, k = item["id"], 2
-            while item["id"] in used:
-                item["id"] = f"{base}-{k}"
+            # a new item whose numbered ID is taken gets the next free number of its kind
+            stem = re.sub(r"-\d+$", "", item["id"])
+            k = 1
+            while f"{stem}-{k}" in used:
                 k += 1
+            item["id"] = f"{stem}-{k}"
             used.add(item["id"])
         gone = [o["id"] for o in old_scanned if o["id"] not in taken]
         if gone:

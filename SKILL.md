@@ -82,7 +82,7 @@ If a Haiku result fails its contract or comes back with low confidence, retry it
 |---|---|---|
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
-| `capture` | Produce the next capture checklist (≤10 items, about 15 min) | Phase 1 |
+| `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id>` | Phase 1 |
 | `check <scenario>` | Run validation and the rules checker on a scenario | Phase 3 |
 | `propose <room>` | Draft layout options, run checks, send to the reviewer, then present | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |

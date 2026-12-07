@@ -285,14 +285,14 @@ Releases after the MVP were re-sequenced in v1.1 so that no release carries too 
 - **Declined (v1.1):** weekly digest. The owner passed on it, so don't propose it again unless asked.
 
 ### 6.2 Scan review (CAP-52, added in v1.4) [D] scope · [DEF] details
-The owner asked for it on 2026-12-07, after spotting kitchen cabinets that looked crooked in the viewer mockups.
+The owner asked for it on 2026-12-07, after spotting cabinets that looked crooked in the viewer mockups. A mesh scan of the same room showed they weren't.
 - **What it does.** After every scan import, the studio checks the scan against normal building practice and against the other scans of the same space. When something looks off, it asks the owner to confirm it: a fact question on a question card, a tape item on the capture checklist, or a request to rescan part of the room, with instructions for how.
-- **Why.** A RoomPlan-based scan squares every wall and fits cabinet and appliance boxes on its own, so a scan can look tidy and still be wrong, or look crooked when the house is fine. Mesh scans (e.g. Polycam) measure the real surfaces but label nothing. The two catch each other's mistakes.
+- **Why.** RoomPlan-based scans can force every wall square, and they fit cabinet and appliance boxes on their own, so a scan can look tidy and still be wrong, or look crooked when the house is fine. Mesh scans (e.g. Polycam) measure the real surfaces but label nothing. The two catch each other's mistakes.
 - **Checks v0 [DEF]** (thresholds are defaults the owner can change):
 
 | ID | Check | Flag when |
 |---|---|---|
-| SCAN-01 | Corners are square. RoomPlan output is always square, so this is judged from a mesh scan or a 3-4-5 tape check. | A corner is more than 0.5° off 90° |
+| SCAN-01 | Corners are square. RoomPlan-based exports can square every wall, so this is judged from a mesh scan or a 3-4-5 tape check. | A corner is more than 0.5° off 90° |
 | SCAN-02 | Built-ins run parallel to the wall they sit on | More than 0.5° off |
 | SCAN-03 | Built-ins sit against their wall | Base cabinets and appliances more than 1 in off the wall; wall cabinets more than 0.5 in |
 | SCAN-04 | Sizes are in the normal range for their kind | E.g. counter height outside 34–38 in, base depth outside 23–27 in, wall-cabinet depth outside 11–15 in, door width outside 24–36 in, ceiling outside 90–110 in |
@@ -334,7 +334,7 @@ The owner asked for it on 2026-12-07, after spotting kitchen cabinets that looke
   - The plan opens colored by zone. A Confidence layer recolors it by how sure each value is, and a Dimensions layer toggles wall lengths.
   - Capture shows the current capture checklist (CAP-37) as a list the owner ticks off. Ticks stay on that phone. Tape values go to Claude in chat, which keeps the model's single writer (P1).
   - Units: feet and inches on the plan; decimal inches (with feet and inches beside them) in the detail panel.
-- **Snapshot [DEF]:** `scripts/build_snapshot.py` turns the model into one JSON snapshot (schema `viewer-snapshot.schema.json`): geometry the viewer only has to draw, every value with its resolved source, date and confidence, island clearances, and the capture checklist. The page carries it inline, so the house data lives only in the private published page, never in the engine repo.
+- **Snapshot [DEF]:** `scripts/build_snapshot.py` turns the model into one JSON snapshot (schema `viewer-snapshot.schema.json`): geometry the viewer only has to draw, every value with its resolved source, date and confidence, island clearances, and the capture checklist. A taped value more than ±1 in from the model keeps the model's value beside it as a conflict, which the page flags (§4.4). The page carries it inline, so the house data lives only in the private published page, never in the engine repo.
 
 ## 8. Rules engine
 
@@ -537,6 +537,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 13. New entities (§5.2) and data repo folders (§5.4).
 14. Golden tests GT-10 (MVP) and GT-11 to GT-14 (later releases).
 15. Scan review checks and thresholds SCAN-01 to SCAN-06 (§6.2), and GT-15.
+16. The viewer snapshot (§7.3): built by a script, inlined in the private page, conflicts shown rather than resolved.
 
 ## 17. Risks
 | Risk | Mitigation |
@@ -573,4 +574,5 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 - **v1.3 approved** (2026-12-07): merged as PR #8.
 - **v1.4 draft** (2026-12-07):
   - §7.3: viewer layout from the owner's mockup review: bottom tabs (Plan · 3D · Capture · Review), plan colored by zone, a read-only capture checklist, feet and inches on the plan. Snapshot builder named.
-  - §6.2 and §6: new CAP-52, scan review, in the MVP as Phase 2b (§12), with checks SCAN-01 to SCAN-06 and golden test GT-15. The owner asked for it after the RoomTrace scan showed kitchen cabinets tilted and set off their walls, which the Polycam mesh didn't confirm.
+  - §6.2 and §6: new CAP-52, scan review, in the MVP as Phase 2b (§12), with checks SCAN-01 to SCAN-06 and golden test GT-15 (§11.1). The owner asked for it after spotting cabinets that looked crooked in the viewer mockups; a mesh scan of the same room showed they weren't.
+  - §16: defaults 15 (scan review) and 16 (viewer snapshot). §17: the scope-creep row counts CAP-52.

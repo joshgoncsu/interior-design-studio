@@ -73,7 +73,21 @@
         "ref": { "type": ["string", "null"] },
         "date": { "type": ["string", "null"] },
         "conf": { "$ref": "common.schema.json#/$defs/conf" },
-        "note": { "type": "string" }
+        "note": { "type": "string" },
+        "conflict": {
+          "description": "A taped value more than ±1 in from the model's value (SPEC §4.4): the model's value, its provenance and the difference (tape minus model).",
+          "type": "object",
+          "required": ["v", "src", "conf", "delta"],
+          "properties": {
+            "v": { "type": "number" },
+            "src": { "$ref": "common.schema.json#/$defs/src" },
+            "ref": { "type": ["string", "null"] },
+            "date": { "type": ["string", "null"] },
+            "conf": { "$ref": "common.schema.json#/$defs/conf" },
+            "delta": { "type": "number" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },
@@ -124,7 +138,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "a", "b", "length", "conf"],
+            "required": ["id", "a", "b", "out", "length", "conf"],
             "properties": {
               "id": { "type": "string" },
               "a": { "$ref": "#/$defs/point" },
@@ -167,7 +181,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "cls", "kind", "name", "footprint", "z0", "z1", "dims", "prov", "conf"],
+            "required": ["id", "cls", "kind", "name", "footprint", "z0", "z1", "height_known", "dims", "prov", "conf"],
             "properties": {
               "id": { "type": "string" },
               "cls": { "enum": ["fixture", "object"] },
@@ -180,6 +194,7 @@
               "z0": { "type": "number" },
               "z1": { "type": "number" },
               "height_known": { "type": "boolean" },
+              "mount_known": { "description": "False when a wall-mounted item is drawn at a default height off the floor.", "type": "boolean" },
               "dims": {
                 "type": "object",
                 "required": ["width", "depth", "height"],

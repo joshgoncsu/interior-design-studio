@@ -1,7 +1,7 @@
 # Golden tests (SPEC §11.1). Every golden test from the spec is listed here with its status.
 # status: implemented | pending. Implemented tests must name the file that runs them.
 golden:
-  - {id: GT-01, release: MVP, phase: 1, status: pending, check: "Kitchen outline closes; computed area matches the scan within 1%"}
+  - {id: GT-01, release: MVP, phase: 1, status: implemented, file: tests/golden/test_gt01_closure.py, check: "Kitchen outline closes; computed area matches the scan within 1%"}
   - {id: GT-02, release: MVP, phase: 1, status: pending, check: ">= 6 tape checks all within ±1 in of the model"}
   - {id: GT-03, release: MVP, phase: 3, status: pending, check: "Synthetic 40 in aisle gives KIT-01 WARN; 34 in gives ERROR"}
   - {id: GT-04, release: MVP, phase: 3, status: pending, check: "No appliance door data gives KIT-13 SKIP, never ERROR"}

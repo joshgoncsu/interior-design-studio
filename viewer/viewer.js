@@ -47,8 +47,9 @@ for (const fl of SNAP.floors) for (const r of fl.rooms) {
   for (const it of r.items) byId.set(it.id, {type: 'item', room: r, obj: it});
 }
 const checklistFor = (id) => {
-  for (const [rid, cl] of Object.entries(SNAP.checklists)) for (const it of cl.items) if (it.entities.includes(id)) return {rid, it};
-  return null;
+  const found = [];
+  for (const [rid, cl] of Object.entries(SNAP.checklists)) for (const it of cl.items) if (it.entities.includes(id)) found.push({rid, it});
+  return found;
 };
 
 const state = {floor: SNAP.floors[0]?.id, mode: 'zones', dims: true, sel: null, tab: 'plan', walls: 'cut'};
@@ -60,8 +61,15 @@ let flash = null;                                            // checklist item t
 function renderHeader() {
   const fl = floor();
   if (!fl) { $('#eyebrow').textContent = 'No rooms yet'; return; }
-  if (fl.rooms.length === 1) { $('#eyebrow').textContent = fl.name; $('#title').textContent = fl.rooms[0].name; }
-  else { $('#eyebrow').textContent = SNAP.house.name; $('#title').textContent = fl.name; }
+  const tb = $('#title');
+  if (fl.rooms.length === 1) {
+    const r = fl.rooms[0];
+    $('#eyebrow').textContent = fl.name; tb.textContent = r.name; tb.disabled = false;
+    tb.setAttribute('data-id', r.id); tb.setAttribute('aria-label', `${r.name}: room details`);
+  } else {
+    $('#eyebrow').textContent = SNAP.house.name; tb.textContent = fl.name; tb.disabled = true;
+    tb.removeAttribute('data-id'); tb.removeAttribute('aria-label');
+  }
   document.title = `${$('#title').textContent} · viewer`;
   for (const box of ['#plan-floors', '#three-floors']) {
     $(box).innerHTML = SNAP.floors.length < 2 ? '' : SNAP.floors.map((f) =>
@@ -92,9 +100,9 @@ function drawPlan() {
   const out = [];
   for (const r of fl.rooms) {
     if (r.zones.length) {
-      for (const z of r.zones) out.push(`<path class="zone ${zoneClass(z.kind)}" data-id="${esc(z.id)}" d="${path(z.polygon)}"/>`);
+      for (const z of r.zones) out.push(`<path class="zone ${zoneClass(z.kind)}" data-id="${esc(z.id)}" data-v="${esc(z.id)}" d="${path(z.polygon)}"/>`);
       for (const z of r.zones) out.push(`<path class="zline" d="${path(z.polygon)}"/>`);
-    } else out.push(`<path class="zone z-other" data-id="${esc(r.id)}" d="${path(r.outline)}"/>`);
+    } else out.push(`<path class="zone z-other" data-id="${esc(r.id)}" data-v="${esc(r.id)}" d="${path(r.outline)}"/>`);
   }
   for (const r of fl.rooms) {
     const items = [...r.items].sort((a, c) => (a.z0 >= 40) - (c.z0 >= 40) || (a.cls === 'fixture') - (c.cls === 'fixture'));
@@ -126,6 +134,7 @@ function drawPlan() {
       const [x1, y1] = P(...w.a), [x2, y2] = P(...w.b);
       out.push(`<line class="hit" data-id="${esc(w.id)}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`);
     }
+    for (const it of r.items) if (it.z0 >= 40) out.push(`<path class="hitpoly" data-id="${esc(it.id)}" d="${path(it.footprint)}"/>`);
     out.push(...openHits);
     if (state.dims) for (const w of r.walls) {
       if (w.length.v < 30 || Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) * s < 48) continue;
@@ -179,9 +188,10 @@ function renderLegend() {
 // pan, pinch and tap on the plan
 const pointers = new Map();
 let gesture = null;
+const local = (e) => { const r = svg.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 svg.addEventListener('pointerdown', (e) => {
   svg.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+  pointers.set(e.pointerId, local(e));
   const pts = [...pointers.values()];
   if (pts.length === 1) gesture = {type: 'pan', start: pts[0], v: {...view}, moved: false, target: e.target};
   else if (pts.length === 2) {
@@ -191,7 +201,7 @@ svg.addEventListener('pointerdown', (e) => {
 });
 svg.addEventListener('pointermove', (e) => {
   if (!pointers.has(e.pointerId) || !gesture) return;
-  pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+  pointers.set(e.pointerId, local(e));
   const pts = [...pointers.values()];
   if (gesture.type === 'pan' && pts.length === 1) {
     const dx = pts[0][0] - gesture.start[0], dy = pts[0][1] - gesture.start[1];
@@ -217,12 +227,13 @@ function endPointer(e) {
   else if (pointers.size === 1) { const p = [...pointers.values()][0]; gesture = {type: 'pan', start: p, v: {...view}, moved: true}; }
 }
 svg.addEventListener('pointerup', endPointer);
-svg.addEventListener('pointercancel', endPointer);
+svg.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); if (!pointers.size) gesture = null; });
 svg.addEventListener('wheel', (e) => {
   e.preventDefault();
   const k = Math.min(8, Math.max(1, view.k * Math.exp(-e.deltaY * 0.002)));
-  const cx = (e.offsetX - view.x) / view.k, cy = (e.offsetY - view.y) / view.k;
-  view.k = k; view.x = e.offsetX - cx * k; view.y = e.offsetY - cy * k; applyView();
+  const [ex, ey] = local(e);
+  const cx = (ex - view.x) / view.k, cy = (ey - view.y) / view.k;
+  view.k = k; view.x = ex - cx * k; view.y = ey - cy * k; applyView();
 }, {passive: false});
 $('#plan-fit').addEventListener('click', () => { view.k = 1; view.x = 0; view.y = 0; applyView(); });
 const planObserver = new ResizeObserver(() => drawPlan());
@@ -257,8 +268,10 @@ const sameProv = (a, c) => a && c && a.src === c.src && a.ref === c.ref && a.dat
 function dimCell(label, v, base) {
   if (!v) return `<div class="dim-cell none"><span class="k">${esc(label)}</span><span class="v">Not recorded</span></div>`;
   const extra = sameProv(v, base) ? '' : ` ${confBadge(v)} <span>${esc(sourceName(v))}</span>`;
+  const c = v.conflict;
+  const clash = c ? `<span class="x">Doesn’t match: ${esc(sourceName(c))} says ${f1(c.v)} in (${c.delta > 0 ? '+' : '−'}${f1(Math.abs(c.delta))})</span>` : '';
   return `<div class="dim-cell"><span class="k">${esc(label)}</span><span class="v num">${f1(v.v)} in</span>` +
-    `<span class="f"><span>${ftin(v.v, true)}</span>${extra}</span></div>`;
+    `<span class="f"><span>${ftin(v.v, true)}</span>${extra}</span>${clash}</div>`;
 }
 function provBlock(p) {
   const ev = p.ref && SNAP.evidence[p.ref];
@@ -285,7 +298,7 @@ function openSheet(id) {
     body += `<div class="dims">${dimCell(l1, it.dims.width, it.prov)}${dimCell(l2, it.dims.depth, it.prov)}${dimCell('Height', it.dims.height, it.prov)}` +
       (it.dims.mount_height ? dimCell('Off the floor', it.dims.mount_height, it.prov) : '') + '</div>';
     body += provBlock(it.prov);
-    if (it.label && !it.label.startsWith('RoomPlan')) body += `<p class="note">${esc(it.label)}</p>`;
+    if (it.label && !it.label.startsWith('RoomPlan') && it.label !== it.name) body += `<p class="note">${esc(it.label)}</p>`;
     if (it.notes) body += `<p class="note">${esc(it.notes)}</p>`;
     if (it.clearances && it.clearances.length) {
       body += '<div class="block"><h3>Clearances</h3><div class="rows">' + it.clearances.map((c) =>
@@ -319,22 +332,33 @@ function openSheet(id) {
     body += `<div class="dims"><div class="dim-cell"><span class="k">Area</span><span class="v num">${f1(room.area_sqft)} sq ft</span></div>${dimCell('Ceiling', room.ceiling, room.prov)}</div>`;
     body += provBlock(room.prov);
   }
-  const cl = checklistFor(id);
-  if (cl) body += `<a class="cta" href="#capture" data-flash="${cl.it.n}" data-room="${esc(cl.rid)}">Tape-check it · checklist item ${cl.it.n}</a>`;
+  const links = checklistFor(id).slice(0, 3).map(({rid, it}) =>
+    `<a class="cta" href="#capture" data-flash="${it.n}" data-room="${esc(rid)}">Tape-check it · checklist item ${it.n}</a>`);
+  if (type === 'zone') links.push(`<button type="button" class="cta alt" data-open="${esc(room.id)}">Whole room: ceiling, area, checklist</button>`);
+  if (links.length) body += `<div class="links">${links.join('')}</div>`;
   body += `<p class="note">ID for chat: <span class="num">${esc(id)}</span></p>`;
   $('#sheet-title').textContent = title;
   $('#sheet-sub').textContent = sub;
   $('#sheet-body').innerHTML = body;
+  if ($('#sheet').hidden) returnFocus = document.activeElement;
   $('#sheet').hidden = false;
+  $('#sheet-close').focus({preventScroll: true});
 }
+let returnFocus = null;
 function closeSheet() {
+  const wasOpen = !$('#sheet').hidden;
   $('#sheet').hidden = true;
   state.sel = null;
   markSelected();
+  if (wasOpen && returnFocus && document.contains(returnFocus) && returnFocus !== document.body) returnFocus.focus({preventScroll: true});
+  returnFocus = null;
 }
 $('#sheet-close').addEventListener('click', closeSheet);
+$('#title').addEventListener('click', (e) => { const id = e.currentTarget.getAttribute('data-id'); if (id) openSheet(id); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
 $('#sheet-body').addEventListener('click', (e) => {
+  const open = e.target.closest('[data-open]');
+  if (open) { openSheet(open.getAttribute('data-open')); return; }
   const a = e.target.closest('a[data-flash]');
   if (!a) return;
   flash = {room: a.getAttribute('data-room'), n: Number(a.getAttribute('data-flash'))};
@@ -343,8 +367,18 @@ $('#sheet-body').addEventListener('click', (e) => {
 
 // ------------------------------------------------------------------ capture checklist
 const tickKey = (rid, it) => `ids-capture:${SNAP.source?.model || 'model'}:${rid}:${it.targets.join(',')}`;
-function getTick(k) { try { return localStorage.getItem(k) === '1'; } catch (err) { return false; } }
-function setTick(k, on) { try { on ? localStorage.setItem(k, '1') : localStorage.removeItem(k); } catch (err) { /* storage unavailable */ } }
+const ticks = new Map();   // works without storage; storage only carries ticks across visits
+function getTick(k) {
+  if (ticks.has(k)) return ticks.get(k);
+  let on = false;
+  try { on = localStorage.getItem(k) === '1'; } catch (err) { /* storage unavailable */ }
+  ticks.set(k, on);
+  return on;
+}
+function setTick(k, on) {
+  ticks.set(k, on);
+  try { on ? localStorage.setItem(k, '1') : localStorage.removeItem(k); } catch (err) { /* storage unavailable */ }
+}
 function renderCapture() {
   const lists = Object.entries(SNAP.checklists);
   let open = 0;
@@ -414,7 +448,13 @@ async function startThree() {
     return;
   }
   const T = window.THREE, fig = $('#three-fig');
-  const renderer = new T.WebGLRenderer({antialias: true, alpha: true});
+  let renderer;
+  try {
+    renderer = new T.WebGLRenderer({antialias: true, alpha: true});
+  } catch (err) {
+    $('#three-status').textContent = 'This browser can’t show 3D right now (WebGL is off or unavailable). The plan still works.';
+    return;
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   fig.appendChild(renderer.domElement);
   const scene = new T.Scene();
@@ -456,7 +496,7 @@ async function startThree() {
   };
   tick();
 }
-function buildThree() {
+function buildThree(keepView) {
   const {T, scene} = three, fl = floor();
   if (three.group) { scene.remove(three.group); three.group.traverse((o) => { o.geometry && o.geometry.dispose(); }); }
   const g = new T.Group();
@@ -529,8 +569,11 @@ function buildThree() {
   const corners = [];
   for (const x of [b[0], b[2]]) for (const y of [b[1], b[3]]) for (const z of [0, top]) corners.push(new T.Vector3(x, z, -y));
   three.home = {target: [cx, 24, -cy], dir: [-0.45, 0.78, 0.62], R, D, corners};
-  three.fitted = false;
-  if (three.sized) { setCamera('home'); three.fitted = true; }
+  if (!keepView) {
+    three.fitted = false;
+    if (three.sized) { setCamera('home'); three.fitted = true; }
+  }
+  three.needs = true;
   three.highlight && three.highlight(state.sel);
 }
 function setCamera(which) {
@@ -608,6 +651,10 @@ function route() {
   if (state.tab === 'capture') { closeSheet(); renderCapture(); flashItem(); }
 }
 window.addEventListener('hashchange', route);
+const retheme = () => { if (three.ready) buildThree(true); };
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
+const themeObserver = new MutationObserver(retheme);
+themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
 
 renderHeader();
 renderLegend();

@@ -8,6 +8,8 @@ Checks (SPEC §5, §11):
   * room geometry: the outline is a valid simple shape, every wall runs along an
     outline edge so the walls close the room (GT-01), measured wall lengths agree
     with geometry, and openings and fixtures fit their walls
+  * zones (open-plan rooms): each zone is a valid shape inside the room outline,
+    zones don't overlap, and items assigned to a zone sit inside it
 
 Semantic checks run only on files that pass their schema, so malformed input is
 reported, never crashes the validator.
@@ -33,7 +35,7 @@ from typing import Any, Iterator
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.validation import explain_validity
 
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
@@ -149,6 +151,7 @@ def entity_fields() -> dict[str, set[str]]:
         "opening": set(room["$defs"]["opening"]["properties"]),
         "fixture": set(room["$defs"]["fixture"]["properties"]),
         "object": set(room["$defs"]["object"]["properties"]),
+        "zone": set(room["$defs"]["zone"]["properties"]),
         "system": set(s["system.schema.json"]["properties"]),
     }
 
@@ -272,7 +275,7 @@ def iter_refs(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
 
 # --------------------------------------------------------------------------- semantic checks
 
-ROOM_COLLECTIONS = {"walls": "wall", "openings": "opening", "fixtures": "fixture", "objects": "object"}
+ROOM_COLLECTIONS = {"zones": "zone", "walls": "wall", "openings": "opening", "fixtures": "fixture", "objects": "object"}
 
 
 def collect_ids(docs: list[Doc], report: Report) -> dict[str, Entity]:
@@ -328,6 +331,12 @@ def check_references(docs: list[Doc], ids: dict[str, Entity], report: Report) ->
                     if "wall" in item and item["wall"] not in wall_ids:
                         report.add("ERROR", "VAL-REF", f"{doc.path}#{coll}[{i}]",
                                    f"wall '{item['wall']}' is not a wall of this room")
+            zone_ids = {z["id"] for z in d.get("zones", [])}
+            for coll in ("fixtures", "objects"):
+                for i, item in enumerate(d.get(coll, [])):
+                    if "zone" in item and item["zone"] not in zone_ids:
+                        report.add("ERROR", "VAL-REF", f"{doc.path}#{coll}[{i}]",
+                                   f"zone '{item['zone']}' is not a zone of this room")
             for i, op in enumerate(d.get("openings", [])):
                 if "to" in op and op["to"] != "exterior" and op["to"] not in rooms:
                     report.add("ERROR", "VAL-REF", f"{doc.path}#openings[{i}]", f"room '{op['to']}' does not exist")
@@ -416,7 +425,45 @@ def check_room_geometry(doc: Doc, tolerance: float, report: Report) -> dict[str,
         if off + width > L + GEOM_EPS_IN:
             report.add("ERROR", "VAL-FIX", f"{doc.path}#fixtures[{i}]",
                        f"'{fx['id']}' runs to {off + width:g} in but wall '{fx['wall']}' is {L:.2f} in long")
+
+    zones = d.get("zones", [])
+    if zones:
+        out["zones"] = len(zones)
+        check_zones(doc, None if problem else Polygon(poly), tolerance, report)
     return out
+
+
+def check_zones(doc: Doc, room_poly: Polygon | None, tolerance: float, report: Report) -> None:
+    """Zones: valid shapes, inside the room outline, not overlapping, and members inside them."""
+    d = doc.data
+    shapes: dict[str, Polygon] = {}
+    for i, z in enumerate(d["zones"]):
+        where = f"{doc.path}#zones[{i}]"
+        problem = outline_problem(z["polygon"])
+        if problem:
+            report.add("ERROR", "VAL-ZONE", where, f"zone '{z['id']}': {problem}")
+            continue
+        shape = Polygon(z["polygon"])
+        shapes[z["id"]] = shape
+        if room_poly is not None and not shape.within(room_poly.buffer(tolerance)):
+            outside = shape.difference(room_poly).area
+            report.add("WARN", "VAL-ZONE", where,
+                       f"zone '{z['id']}' extends {outside:.0f} sq in outside the room outline")
+    ids = list(shapes)
+    for a_i, a in enumerate(ids):
+        for b in ids[a_i + 1:]:
+            overlap = shapes[a].intersection(shapes[b]).area
+            if overlap > tolerance * tolerance:
+                report.add("WARN", "VAL-ZONE", doc.path, f"zones '{a}' and '{b}' overlap by {overlap:.0f} sq in")
+    for coll in ("fixtures", "objects"):
+        for i, item in enumerate(d.get(coll, [])):
+            shape = shapes.get(item.get("zone", ""))
+            if shape is None or "position" not in item:
+                continue
+            x, y = item["position"]
+            if not shape.buffer(tolerance).contains(Point(x, y)):
+                report.add("WARN", "VAL-ZONE", f"{doc.path}#{coll}[{i}]",
+                           f"'{item['id']}' is assigned to zone '{item['zone']}' but its center sits outside it")
 
 
 # --------------------------------------------------------------------------- entry points

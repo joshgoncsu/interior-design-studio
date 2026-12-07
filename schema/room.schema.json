@@ -16,6 +16,11 @@
       "items": { "$ref": "common.schema.json#/$defs/point2" },
       "minItems": 3
     },
+    "zones": {
+      "description": "Named areas inside the room, for open-plan spaces (e.g. kitchen, nook and living area under one outline). Optional. Zones should stay inside the outline and not overlap.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/zone" }
+    },
     "walls": { "type": "array", "items": { "$ref": "#/$defs/wall" } },
     "openings": { "type": "array", "items": { "$ref": "#/$defs/opening" } },
     "fixtures": { "type": "array", "items": { "$ref": "#/$defs/fixture" } },
@@ -24,6 +29,28 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "zone": {
+      "description": "A named area of the room. Rules can be scoped by zone kind (e.g. kitchen rules apply in kitchen zones).",
+      "type": "object",
+      "required": ["id", "name", "kind", "polygon"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "name": { "type": "string" },
+        "kind": {
+          "$ref": "common.schema.json#/$defs/id",
+          "description": "What the area is used for, e.g. kitchen, dining, living."
+        },
+        "polygon": {
+          "description": "Zone outline as house-frame points in inches, in order, not closed.",
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/point2" },
+          "minItems": 3
+        },
+        "prov": { "$ref": "common.schema.json#/$defs/prov" },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "wall": {
       "type": "object",
       "required": ["id", "from", "to"],
@@ -122,6 +149,7 @@
           },
           "additionalProperties": false
         },
+        "zone": { "$ref": "common.schema.json#/$defs/id", "description": "Zone of this room the item belongs to (optional)." },
         "prov": { "$ref": "common.schema.json#/$defs/prov" },
         "notes": { "type": "string" }
       },
@@ -144,6 +172,7 @@
         "width": { "$ref": "common.schema.json#/$defs/length" },
         "depth": { "$ref": "common.schema.json#/$defs/length" },
         "height": { "$ref": "common.schema.json#/$defs/length" },
+        "zone": { "$ref": "common.schema.json#/$defs/id", "description": "Zone of this room the item belongs to (optional)." },
         "prov": { "$ref": "common.schema.json#/$defs/prov" },
         "notes": { "type": "string" }
       },

@@ -226,3 +226,53 @@ def test_malformed_top_level_shapes(house):
     (house / "rooms/dining.yaml").write_text("just text\n")
     report = validate(house)
     assert "VAL-SCHEMA" in report.codes("ERROR")
+
+
+# --------------------------------------------------------------------------- zones (open-plan rooms)
+
+def test_sample_zones_are_counted():
+    rooms = {r["id"]: r for r in validate(SAMPLE).summary["rooms"]}
+    assert rooms["kitchen"]["zones"] == 2
+
+
+def test_zone_reference_must_exist(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["fixtures"][-1].update(zone="kitchen-pantry"))
+    errors = [f for f in validate(house).errors if f.code == "VAL-REF"]
+    assert any("kitchen-pantry" in f.detail for f in errors)
+
+
+def test_zone_ids_are_unique_across_the_house(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["zones"][1].update(id="kitchen-w1"))
+    assert "VAL-ID-DUP" in validate(house).codes("ERROR")
+
+
+def test_invalid_zone_shape_is_an_error(house):
+    bowtie = [[0, 0], [168, 42], [168, 0], [0, 42]]
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["zones"][1].update(polygon=bowtie))
+    assert "VAL-ZONE" in validate(house).codes("ERROR")
+
+
+def test_zone_outside_the_room_warns(house):
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: d["zones"][1].update(polygon=[[0, -30], [168, -30], [168, 42], [0, 42]]))
+    report = validate(house)
+    assert report.errors == [], [f.line() for f in report.errors]
+    assert any(f.code == "VAL-ZONE" and "outside the room" in f.detail for f in report.warnings)
+
+
+def test_overlapping_zones_warn(house):
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: d["zones"][1].update(polygon=[[0, 0], [168, 0], [168, 60], [0, 60]]))
+    assert any(f.code == "VAL-ZONE" and "overlap" in f.detail for f in validate(house).warnings)
+
+
+def test_zones_sharing_an_edge_are_fine(house):
+    report = validate(house)
+    assert not [f for f in report.findings if f.code == "VAL-ZONE"]
+
+
+def test_member_outside_its_zone_warns(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["objects"][0].update(zone="kitchen-cook"))
+    warns = [f for f in validate(house).warnings if f.code == "VAL-ZONE"]
+    assert any("kitchen-stool-1" in f.detail for f in warns)
+

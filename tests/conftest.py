@@ -21,3 +21,11 @@ def edit_yaml(path: Path, change) -> None:
     data = yaml.safe_load(path.read_text())
     change(data)
     path.write_text(yaml.safe_dump(data, sort_keys=False))
+
+
+TAPE = "tape"  # provenance source for synthetic tape values written by tests
+
+
+def measured(value: float, *, ref: str = "ev-tape-sample", date: str = "2026-01-11", conf: str = "H") -> dict:
+    """A synthetic measured value ({v, src, ref, date, conf}), as a tape check would record it."""
+    return {"v": value, "src": TAPE, "ref": ref, "date": date, "conf": conf}

@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 import import_roomtrace as imp
+from conftest import measured
 from synthetic_scan import D, W, make_scan, make_usdz
 from validate import validate
 
@@ -139,3 +140,18 @@ def test_zones_are_carried_over_and_assigned(house, scan_files, tmp_path):
     # a re-import without --zones-from keeps the zones already in the room file
     again = run(house, *scan_files)
     assert [z["id"] for z in again["zones"]] == ["scanned-cook", "scanned-rest"]
+
+
+def test_reimport_keeps_hand_added_notes_and_tape_values(house, scan_files):
+    out = house / "rooms/scanned.yaml"
+    run(house, *scan_files)
+    room = yaml.safe_load(out.read_text())
+    door = next(o for o in room["openings"] if o["id"] == "scanned-w1-door1")
+    door["notes"] = "Leads to the garage"
+    door["width"] = measured(31.5)
+    out.write_text(yaml.safe_dump(room, sort_keys=False))
+    again = by_id(run(house, *scan_files)["openings"])["scanned-w1-door1"]
+    assert again["notes"] == "Leads to the garage"
+    assert again["width"]["v"] == 31.5 and again["width"]["conf"] == "H"
+    report = validate(house)
+    assert report.errors == [], [f.line() for f in report.errors]

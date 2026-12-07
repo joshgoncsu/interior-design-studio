@@ -1,6 +1,6 @@
 # Interior Design Studio: SPEC v1.2
 
-**Status:** v1.1 APPROVED by the owner · 2026-12-05. All [DEF] defaults were accepted at approval. v1.2 changes (§18) are pending owner approval in their PR. Changes from here on go through the change log.
+**Status:** v1.2 approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -529,7 +529,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - New goals G6 and G7, new entities, PATH rules and golden tests GT-10 to GT-14.
   - Declined: weekly digest.
 - **v1.1 approved** (2026-12-05): approved by the owner with all defaults accepted. Phase 0 starts once the two repos exist.
-- **v1.2** (2026-12-05, pending owner approval):
+- **v1.2** (2026-12-05; owner approved in chat 2026-12-06, merged as PR #6):
   - Default 9 changed: evidence is stored as regular Git files, because Git LFS uploads are blocked from Claude's build environment.
   - §7.1: fact questions carry no recommendation (clarification from the Phase 0 review).
   - §4.4: owner statements rank with dated documents; derived values take the lowest confidence of their inputs (new default).

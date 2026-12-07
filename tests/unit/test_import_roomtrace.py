@@ -227,3 +227,16 @@ def test_window_without_height_and_opening_on_a_stub_wall(house, tmp_path):
     assert "head" not in ops["scanned-w2-window1"]
     assert ops["scanned-w3-door1"]["wall"] == "scanned-w3"           # moved from the stub to its host wall
     assert validate(house).errors == []
+
+
+def test_reimport_never_gives_an_old_id_to_a_different_item(house, scan_files):
+    out = house / "rooms/scanned.yaml"
+    run(house, *scan_files)
+    room = yaml.safe_load(out.read_text())
+    base = next(f for f in room["fixtures"] if f["id"] == "scanned-base")
+    base["position"] = [base["position"][0], base["position"][1] + 50]   # "moved": no longer matches
+    base["notes"] = "Belongs to the old cabinet"
+    out.write_text(yaml.safe_dump(room, sort_keys=False))
+    again = by_id(run(house, *scan_files)["fixtures"])
+    assert "scanned-base" not in again and "scanned-base-1" in again
+    assert "notes" not in again["scanned-base-1"]

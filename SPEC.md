@@ -1,6 +1,6 @@
-# Interior Design Studio: SPEC v1.1
+# Interior Design Studio: SPEC v1.2
 
-**Status:** APPROVED by the owner · 2026-12-05. All [DEF] defaults were accepted at approval. Changes from here on go through the change log (§18).
+**Status:** v1.2 approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -54,7 +54,7 @@ Interior Design Studio is a system run by Claude. It keeps an accurate, living m
 | Component | What it is | Status |
 |---|---|---|
 | Engine repo (public) | SKILL.md, agents, schema, rules, scripts, tests, viewer source, synthetic sample house | [D] public · [DEF] name `interior-design-studio` |
-| Data repo (private) | House model YAML, scenarios (as branches), decision log, evidence index, photos and scans (Git LFS) | [D] private · [DEF] name `interior-design-studio-data` |
+| Data repo (private) | House model YAML, scenarios (as branches), decision log, evidence index, photos and scans (regular Git files; see §16.9) | [D] private · [DEF] name `interior-design-studio-data` |
 | Orchestrator | Opus, running in the owner's Claude Project with both repos attached | [D] |
 | Helper models | Haiku / Sonnet / Opus reviewer, assigned per §4.3 | [D] |
 | Viewer | Claude-hosted page: SVG 2D plan plus three.js 3D view. Reads a model snapshot published with the page; feedback is stored in the page's database. | [D] shape · [DEF] tech |
@@ -84,7 +84,7 @@ capture (scan · photos · tape · documents)
 
 ### 4.4 Write and merge rules [DEF]
 - Only the orchestrator commits to the data repo's `main`. Workers return patches.
-- **Precedence:** tape (H) > scan (starts at M; promoted to H if the bake-off shows it is within tolerance) > dated document > photo estimate (L) > assumed.
+- **Precedence:** tape (H) > scan (starts at M; promoted to H if the bake-off shows it is within tolerance) > dated document > photo estimate (L) > assumed. Owner statements rank with dated documents. A derived value takes the lowest confidence of its inputs.
 - A conflict larger than the tolerance (default ±1 in) is flagged and goes to the owner as a question card. It is never silently overwritten.
 - Every commit message states what changed and lists the evidence IDs behind it.
 
@@ -146,7 +146,7 @@ fixtures:
     offset: 60
     width: 30
     depth: 26
-    prov: {src: doc, ref: ev-doc-1, date: 2019-11-01, conf: M}
+    prov: {src: doc, ref: ev-doc-1, date: 2021-05-01, conf: M}
 ```
 
 ### 5.4 Repo layouts [DEF]
@@ -155,14 +155,14 @@ engine (public)                      data (private)
 ├─ SPEC.md                           ├─ house.yaml  site.yaml
 ├─ SKILL.md                          ├─ floors/  rooms/  systems/
 ├─ THIRD_PARTY_NOTICES.md            ├─ evidence/index.yaml
-├─ agents/                           ├─ evidence/photos/  evidence/scans/  (LFS)
+├─ agents/                           ├─ evidence/photos/  evidence/scans/
 ├─ schema/                           ├─ measurements/
 ├─ rules/  (kitchen.yaml, general.yaml)  ├─ scenarios/  (briefs; one branch each)
 ├─ scripts/                          ├─ decisions/log.yaml
 │                                    ├─ library/  (finishes, assets, manuals)
 │                                    ├─ infrastructure/
 │                                    ├─ ideas/   household.yaml   roadmap.yaml
-│                                    └─ journal/  (LFS photos)
+│                                    └─ journal/  (photos)
 ├─ viewer/
 ├─ tests/  (golden/, unit/)
 ├─ sample-house/  (synthetic only)
@@ -284,7 +284,7 @@ Releases after the MVP were re-sequenced in v1.1 so that no release carries too 
 
 ### 7.1 Interview protocol [D]
 - Multiple choice wherever it applies.
-- 2–4 options. The recommended option comes first, labeled "(Recommended)". "Other" is always available.
+- 2–4 options. For a decision, the recommended option comes first, labeled "(Recommended)". A fact question (e.g. "How many floors?") carries no recommendation. "Other" is always available.
 - Each question makes sense on its own. At most 4 questions per card, batched per review.
 - Never re-ask something already in the model; check the model first.
 
@@ -473,10 +473,11 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 ## 14. Privacy and security [DEF]
 - The house address, photos, scans, documents and model data live only in the private data repo.
 - The engine repo holds only the synthetic sample house.
-- **Guard:** a pre-commit hook plus a CI scan block:
-  - images, scans and LFS pointers;
-  - files containing provenance blocks;
-  - a denylist of private strings, which is kept outside the engine repo.
+- **Guard:** pre-commit and commit-msg hooks plus a CI scan block:
+  - images, scans, documents and archives (by extension or file signature), other binaries and LFS pointers;
+  - data files outside the sample house, and files with real-capture provenance;
+  - street addresses, coordinates, and a denylist of private strings, which is kept outside the engine repo.
+- CI scans every commit in the range, including commit messages, and fails until the `PRIVACY_DENYLIST` secret is set. Its output never shows what matched.
 - Private to the data repo only: the household profile (CAP-43), utility bills (CAP-50), the house location used for the sun study (CAP-45), library receipts and warranties, and journal photos.
 - The Drive drop folder is read by the owner's own Drive connector. Files are copied into the private data repo, never the engine repo.
 - The viewer page is private to the owner. The owner shares it with the spouse in R3.
@@ -498,7 +499,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 6. Spouse joins in R3 via the shared viewer, with feedback tagged by person.
 7. Chip vocabulary v0 (§7.2).
 8. Python with minimal dependencies; three.js viewer.
-9. Git LFS for photos and scans in the data repo.
+9. Photos and scans stored as regular Git files in the data repo (changed in v1.2: Git LFS uploads are blocked from Claude's build environment). Revisit if the repo nears ~1 GB or a single file nears GitHub's 100 MB limit.
 10. Merge precedence and the ±1 in conflict tolerance (§4.4).
 11. Release re-sequencing to six releases (§13). Spouse moves to R3 with the taste profiles.
 12. How the v1.1 capabilities work (§6.1), especially that maintenance reminders go to the owner's phone.
@@ -528,3 +529,9 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - New goals G6 and G7, new entities, PATH rules and golden tests GT-10 to GT-14.
   - Declined: weekly digest.
 - **v1.1 approved** (2026-12-05): approved by the owner with all defaults accepted. Phase 0 starts once the two repos exist.
+- **v1.2** (2026-12-05; owner approved in chat 2026-12-06, merged as PR #6):
+  - Default 9 changed: evidence is stored as regular Git files, because Git LFS uploads are blocked from Claude's build environment.
+  - §7.1: fact questions carry no recommendation (clarification from the Phase 0 review).
+  - §4.4: owner statements rank with dated documents; derived values take the lowest confidence of their inputs (new default).
+  - §14: the guard also covers commit messages, full history, file signatures, data files and coordinates; CI requires the denylist secret.
+  - §5.3: the example date no longer matches any real document.

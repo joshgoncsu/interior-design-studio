@@ -6,7 +6,7 @@ This repo is the **engine**: specification, schema, rules, scripts, agent defini
 
 ## Status
 
-- **Spec:** [SPEC.md](SPEC.md), v1.1, approved.
+- **Spec:** [SPEC.md](SPEC.md), v1.2 (approved by the owner 2026-12-06).
 - **Current phase:** MVP Phase 0 (foundations). See SPEC §12.
 
 ## How it works (short version)

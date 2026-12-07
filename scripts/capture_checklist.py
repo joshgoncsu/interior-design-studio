@@ -5,7 +5,7 @@ Builds the next tape-measure session from the model: the values the kitchen rule
 (SPEC §8.2) need that are missing or least certain. At most 10 items, about
 15 minutes, each saying exactly what to measure and where.
 
-What counts as blocking (Phase 3 kitchen rules), in priority order:
+What counts as blocking (Phase 3 kitchen rules), by kind:
   1. aisles between an island and the counters or appliances it faces (KIT-01/02/03)
      and a missing sink (KIT-07/08/09 can't run without it)
   2. doorway clear widths in the kitchen (KIT-04)
@@ -13,8 +13,10 @@ What counts as blocking (Phase 3 kitchen rules), in priority order:
   4. island size and height (KIT-01, KIT-12)
   5. the two longest kitchen walls (geometry; GT-02 needs two walls)
   6. kitchen windows: width and sill (WIN-01)
-Within that, missing values come first, then confidence L, then M. Values at
-confidence H (tape, or a scanner promoted by the bake-off) never appear.
+Items sort by confidence first (missing, then L, then M), then by the kind order above,
+then tightest aisle first. Values at confidence H (tape, or a scanner promoted by the
+bake-off) never appear, and neither does any target already checked in a tape session
+under measurements/ (SPEC §7.1: never re-ask).
 
 Each item names the measurement target(s) its answer fills, in the form
 measurements/<id>.yaml expects (`<entity-id>.<field>` or `<room-id>:<label>`).
@@ -201,8 +203,10 @@ def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly)
                 continue
             gap, f = best
             side = compass(nx, ny)
-            conf = lowest(conf_of(isl.get("width"), isl.get("prov"), room["prov"]),
-                          conf_of(f.get("width"), f.get("prov"), room["prov"]))
+            # the gap depends on where both items sit and how deep they are, not only their widths
+            conf = lowest(*(conf_of_geometry(item.get(k), item.get("prov"), room["prov"])
+                            for item in (isl, f) for k in ("position", "offset", "width", "depth")
+                            if k in item or k in ("width", "depth")))
             target = f"{room['id']}:{isl['id'].removeprefix(room['id'] + '-')}-{side}-aisle"
             items.append(Item(
                 targets=[target],
@@ -293,7 +297,7 @@ def zone_walls(room, zone_poly, walls, fixtures, openings, shapes) -> list[Item]
     cands = []
     for w in walls.values():
         line = LineString([w["from"], w["to"]])
-        if not zone_poly.buffer(1).covers(line) or line.length < 60:
+        if line.intersection(zone_poly.buffer(1)).length < 60:
             continue
         conf = conf_of_geometry(w.get("length"), w.get("prov"), room["prov"])
         if conf == "H":
@@ -321,8 +325,10 @@ def windows(room, zone_poly, openings, walls) -> list[Item]:
     for o in openings:
         if o["kind"] != "window" or o["wall"] not in walls:
             continue
-        line = LineString([walls[o["wall"]]["from"], walls[o["wall"]]["to"]])
-        if not zone_poly.buffer(6).intersects(line):
+        (ax, ay), (bx, by) = walls[o["wall"]]["from"], walls[o["wall"]]["to"]
+        L = math.hypot(bx - ax, by - ay)
+        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
+        if not zone_poly.buffer(6).covers(Point(ax + (bx - ax) * t, ay + (by - ay) * t)):
             continue
         steps = {"width": "width inside the trim", "sill": "floor to the bottom of the window"}
         need = {k: conf_of(o.get(k), o.get("prov"), room["prov"]) for k in steps}
@@ -337,9 +343,21 @@ def windows(room, zone_poly, openings, walls) -> list[Item]:
     return items
 
 
+def measured_targets(model_dir: Path) -> set[str]:
+    """Every target already checked in a tape or laser session."""
+    done: set[str] = set()
+    for path in sorted((Path(model_dir) / "measurements").glob("*.yaml")):
+        data = load_yaml(path) or {}
+        for chk in data.get("checks") or []:
+            if isinstance(chk, dict) and isinstance(chk.get("target"), str):
+                done.add(chk["target"])
+    return done
+
+
 def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS) -> dict:
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
+    done = measured_targets(model_dir)
     room_poly = Polygon(room["polygon"])
     walls = {w["id"]: w for w in room.get("walls", [])}
     openings = room.get("openings", [])
@@ -370,13 +388,18 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
 
     fixtures = [f for f in all_fx if in_zone(f)]
     items = (island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly)
-             + missing_sink(room, fixtures)
+             + missing_sink(room, all_fx)
              + doorways(room, zone_poly, openings, walls, all_fx)
              + ceiling(room, zone_name)
              + island_size(room, fixtures)
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
              + windows(room, zone_poly, openings, walls))
+    # a target already taped is settled; an item whose targets are all settled drops out
+    for it in items:
+        it.targets = [t for t in it.targets if t not in done]
+        it.current = {t: v for t, v in it.current.items() if t in it.targets}
+    items = [it for it in items if it.targets and it.conf != "H"]
     items.sort(key=Item.key)
     items = items[:max_items]
     return {

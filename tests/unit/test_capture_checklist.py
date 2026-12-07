@@ -21,8 +21,9 @@ def test_targets_fit_the_measurement_schema():
         assert it["targets"] and all(TARGET.match(t) for t in it["targets"]), it
 
 
-def test_island_aisles_measure_to_the_facing_fixture():
-    items = items_by_what(SAMPLE)
+def test_island_aisles_measure_to_the_facing_fixture(house):
+    (house / "measurements/tape-sample-1.yaml").unlink()   # nothing taped yet
+    items = items_by_what(house)
     east = items["Island east side to range"]
     assert east["current"] == {"kitchen:island-east-aisle": 40.0}  # the sample's deliberate 40 in aisle
     assert "oven door face" in east["where"]
@@ -30,8 +31,17 @@ def test_island_aisles_measure_to_the_facing_fixture():
     assert north["current"]["kitchen:island-north-aisle"] == pytest.approx(42.0)
 
 
-def test_doorway_widths_are_listed_for_the_zone():
-    passage = next(it for it in cc.build(SAMPLE, "kitchen")["items"] if it["what"].startswith("Open passage on wall W4"))
+def test_taped_targets_are_not_asked_again():
+    # the sample's tape session already has the north aisle (c6) and the passage width (c4)
+    targets = {t for it in cc.build(SAMPLE, "kitchen")["items"] for t in it["targets"]}
+    assert "kitchen:island-north-aisle" not in targets
+    assert "kitchen-w4-door1.width" not in targets
+    assert "kitchen:island-east-aisle" in targets
+
+
+def test_doorway_widths_are_listed_for_the_zone(house):
+    (house / "measurements/tape-sample-1.yaml").unlink()
+    passage = next(it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Open passage on wall W4"))
     assert passage["targets"] == ["kitchen-w4-door1.width"]
     assert passage["rules"] == ["KIT-04"]
     assert "next to the wall behind the sink" in passage["what"]  # a landmark on the neighbouring wall
@@ -77,7 +87,29 @@ def test_cli_formats(capsys):
 
 
 def test_doorway_note_is_shown_briefly(house):
+    (house / "measurements/tape-sample-1.yaml").unlink()
     edit_yaml(house / "rooms/kitchen.yaml",
               lambda d: d["openings"][1].update(notes="Leads to the garage (owner, 2026-01-11). Self-closer is broken."))
     passage = next(it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Open passage"))
     assert passage["what"].endswith(": leads to the garage")
+
+
+def test_sink_elsewhere_in_the_room_is_not_missing(house):
+    # focus on the seating pocket: the sink is outside it but in the room, so it isn't "missing"
+    assert not any("Sink location" in w for w in items_by_what(house, zone_id="kitchen-eat"))
+
+
+def test_aisle_confidence_follows_position_and_depth(house):
+    (house / "measurements/tape-sample-1.yaml").unlink()
+    def tape_widths_only(d):
+        for f in d["fixtures"]:
+            if f["id"] in ("kitchen-island", "kitchen-range"):
+                f["width"] = measured(f["width"])
+    edit_yaml(house / "rooms/kitchen.yaml", tape_widths_only)
+    east = items_by_what(house)["Island east side to range"]
+    assert east["conf"] == "M"      # widths are taped, but where the island sits still comes from the scan
+
+
+def test_wall_running_past_the_zone_is_offered(house):
+    walls = [it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Wall")]
+    assert len(walls) == 2          # GT-02 needs two; W2 runs past the cooking zone but counts

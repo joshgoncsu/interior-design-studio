@@ -44,3 +44,13 @@ def test_gt10_caps_a_long_list_at_ten(house):
     edit_yaml(house / "rooms/kitchen.yaml", many_doors)
     items = cc.build(house, "kitchen")["items"]
     assert len(items) == 10
+
+
+def test_gt10_never_reasks_a_taped_target(house):
+    # SPEC §7.1: a value already in a tape session never comes back, even before the room file is updated
+    before = {t for it in cc.build(house, "kitchen")["items"] for t in it["targets"]}
+    assert "kitchen:island-north-aisle" not in before        # taped in the sample session (c6)
+    edit_yaml(house / "measurements/tape-sample-1.yaml",
+              lambda d: d["checks"].append({"id": "c7", "target": "kitchen:island-east-aisle", "value": 40.5}))
+    after = {t for it in cc.build(house, "kitchen")["items"] for t in it["targets"]}
+    assert "kitchen:island-east-aisle" in before and "kitchen:island-east-aisle" not in after

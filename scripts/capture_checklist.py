@@ -266,12 +266,12 @@ def ceiling(room, zone_name) -> list[Item]:
                  current={target: num(value)} if value is not None else {})]
 
 
-def island_size(room, fixtures) -> list[Item]:
+def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
     items = []
     steps = {"width": "countertop length", "depth": "countertop width", "height": "floor to the top of the countertop"}
     for isl in (f for f in fixtures if f["kind"] in ("island", "peninsula")):
         need = {k: conf_of(isl.get(k), isl.get("prov"), room["prov"]) for k in steps}
-        need = {k: c for k, c in need.items() if c != "H"}
+        need = {k: c for k, c in need.items() if c != "H" and f"{isl['id']}.{k}" not in done}
         if not need:
             continue
         targets = [f"{isl['id']}.{k}" for k in need]
@@ -320,7 +320,7 @@ def zone_walls(room, zone_poly, walls, fixtures, openings, shapes) -> list[Item]
     return items
 
 
-def windows(room, zone_poly, openings, walls) -> list[Item]:
+def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> list[Item]:
     items = []
     for o in openings:
         if o["kind"] != "window" or o["wall"] not in walls:
@@ -332,7 +332,7 @@ def windows(room, zone_poly, openings, walls) -> list[Item]:
             continue
         steps = {"width": "width inside the trim", "sill": "floor to the bottom of the window"}
         need = {k: conf_of(o.get(k), o.get("prov"), room["prov"]) for k in steps}
-        need = {k: c for k, c in need.items() if c != "H"}
+        need = {k: c for k, c in need.items() if c != "H" and f"{o['id']}.{k}" not in done}
         if not need:
             continue
         targets = [f"{o['id']}.{k}" for k in need]
@@ -391,11 +391,12 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + missing_sink(room, all_fx)
              + doorways(room, zone_poly, openings, walls, all_fx)
              + ceiling(room, zone_name)
-             + island_size(room, fixtures)
+             + island_size(room, fixtures, done)
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
-             + windows(room, zone_poly, openings, walls))
+             + windows(room, zone_poly, openings, walls, done))
     # a target already taped is settled; an item whose targets are all settled drops out
+    # (multi-part items already left their taped parts out of the instructions)
     for it in items:
         it.targets = [t for t in it.targets if t not in done]
         it.current = {t: v for t, v in it.current.items() if t in it.targets}

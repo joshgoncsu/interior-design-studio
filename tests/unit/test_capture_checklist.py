@@ -111,5 +111,18 @@ def test_aisle_confidence_follows_position_and_depth(house):
 
 
 def test_wall_running_past_the_zone_is_offered(house):
+    # shrink the cooking zone so it stops 24 in short of the north wall: W2 and W4 now run past it
+    (house / "measurements/tape-sample-1.yaml").unlink()   # W2 is taped in the sample session
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["zones"][0].update(
+        polygon=[[0, 0], [42, 0], [42, 42], [102, 42], [102, 0], [168, 0], [168, 120], [0, 120]]))
     walls = [it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Wall")]
-    assert len(walls) == 2          # GT-02 needs two; W2 runs past the cooking zone but counts
+    assert {w["targets"][0] for w in walls} == {"kitchen-w2.length", "kitchen-w4.length"}  # GT-02 needs two
+
+
+def test_partly_taped_item_only_asks_for_the_rest(house):
+    edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].extend([
+        {"id": "c8", "target": "kitchen-island.width", "value": 60.25},
+        {"id": "c9", "target": "kitchen-island.depth", "value": 36}]))
+    isl = items_by_what(house)["Island size and height"]
+    assert isl["targets"] == ["kitchen-island.height"]
+    assert isl["where"] == "Floor to the top of the countertop."

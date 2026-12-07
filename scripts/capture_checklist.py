@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Capture checklist (SPEC §6.1 CAP-37, GT-10).
+
+Builds the next tape-measure session from the model: the values the kitchen rules
+(SPEC §8.2) need that are missing or least certain. At most 10 items, about
+15 minutes, each saying exactly what to measure and where.
+
+What counts as blocking (Phase 3 kitchen rules), by kind:
+  1. aisles between an island and the counters or appliances it faces (KIT-01/02/03)
+     and a missing sink (KIT-07/08/09 can't run without it)
+  2. doorway clear widths in the kitchen (KIT-04)
+  3. ceiling height
+  4. island size and height (KIT-01, KIT-12)
+  5. the two longest kitchen walls (geometry; GT-02 needs two walls)
+  6. kitchen windows: width and sill (WIN-01)
+Items sort by confidence first (missing, then L, then M), then by the kind order above,
+then tightest aisle first. Values at confidence H (tape, or a scanner promoted by the
+bake-off) never appear, and neither does any target already checked in a tape session
+under measurements/ (SPEC §7.1: never re-ask).
+
+Each item names the measurement target(s) its answer fills, in the form
+measurements/<id>.yaml expects (`<entity-id>.<field>` or `<room-id>:<label>`).
+
+Usage:
+  python scripts/capture_checklist.py MODEL_DIR --room ROOM_ID [--zone ZONE_ID] [--max 10]
+                                      [--format md|json|yaml]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+from shapely.affinity import rotate, translate
+from shapely.geometry import LineString, Point, Polygon, box
+
+from validate import load_yaml, num
+
+MAX_ITEMS = 10
+CONF_RANK = {None: 0, "L": 1, "M": 2, "H": 3}   # None = missing
+TIGHT_GAP_IN = 60.0                             # gaps wider than this aren't an aisle question
+FLOOR_KINDS = {
+    "base-cabinet", "tall-cabinet", "pantry", "counter", "island", "peninsula", "sink", "range", "cooktop",
+    "wall-oven", "refrigerator", "dishwasher", "wine-cooler", "freezer",
+}
+PLAIN = {"base-cabinet": "counter", "refrigerator": "fridge", "range": "range", "dishwasher": "dishwasher",
+         "sink": "sink", "tall-cabinet": "tall cabinet", "pantry": "pantry", "wall-oven": "wall oven",
+         "wine-cooler": "wine cooler", "freezer": "freezer", "counter": "counter", "cooktop": "cooktop",
+         "island": "island", "peninsula": "peninsula"}
+FACE = {"refrigerator": "the fridge door face (not the handle)", "range": "the oven door face",
+        "dishwasher": "the dishwasher door face", "wall-oven": "the oven door face"}
+
+
+@dataclass
+class Item:
+    targets: list[str]
+    what: str
+    where: str
+    rules: list[str]
+    conf: str | None          # lowest confidence among the values it checks; None = missing
+    priority: int
+    minutes: float
+    current: dict[str, float] = field(default_factory=dict)   # model value per target, if any
+    tightness: float = 0.0    # smaller = tighter (aisles), for ordering inside a priority
+
+    def key(self) -> tuple:
+        return (CONF_RANK[self.conf], self.priority, self.tightness)
+
+
+# --------------------------------------------------------------------------- model helpers
+
+def conf_of(value: Any, *provs: dict | None) -> str | None:
+    """Confidence of a value: its own measured block, else the nearest enclosing prov."""
+    if value is None:
+        return None
+    if isinstance(value, dict) and "conf" in value:
+        return value["conf"]
+    for p in provs:
+        if isinstance(p, dict) and p.get("conf"):
+            return p["conf"]
+    return None
+
+
+def conf_of_geometry(value: Any, *provs: dict | None) -> str | None:
+    """Confidence of a value the geometry always has (a wall's length): never 'missing'."""
+    return conf_of(value if value is not None else 0, *provs)
+
+
+def lowest(*confs: str | None) -> str | None:
+    return min(confs, key=lambda c: CONF_RANK[c])
+
+
+def compass(dx: float, dy: float) -> str:
+    a = math.degrees(math.atan2(dy, dx)) % 360
+    return ["east", "north", "west", "south"][int(((a + 45) % 360) // 90)]
+
+
+def wall_label(wall_id: str) -> str:
+    tail = wall_id.rsplit("-", 1)[-1]
+    return tail.upper() if tail.startswith("w") else wall_id
+
+
+def _landmark(wall_id: str, fixtures: list[dict], openings: list[dict]) -> str:
+    for kind, phrase in (("range", "behind the range"), ("sink", "behind the sink"),
+                         ("refrigerator", "behind the fridge")):
+        if any(f["kind"] == kind and f.get("wall") == wall_id for f in fixtures):
+            return phrase
+    if any(o["wall"] == wall_id and o["kind"] == "window" for o in openings):
+        return "with the window"
+    return ""
+
+
+def wall_hint(wall_id: str, fixtures: list[dict], openings: list[dict], walls: dict[str, dict] | None = None) -> str:
+    """A landmark that tells the owner which wall this is, or one next to it."""
+    mark = _landmark(wall_id, fixtures, openings)
+    if mark:
+        return f" ({mark})" if mark.startswith("behind") else f" (the one {mark})"
+    if walls and wall_id in walls:
+        ends = (walls[wall_id]["from"], walls[wall_id]["to"])
+        for other in walls.values():
+            if other["id"] == wall_id:
+                continue
+            if any(math.dist(e, o) < 1 for e in ends for o in (other["from"], other["to"])):
+                mark = _landmark(other["id"], fixtures, openings)
+                if mark:
+                    return f" (next to the wall {mark})"
+    return ""
+
+
+def footprint(fx: dict, walls: dict[str, dict], room_poly: Polygon) -> Polygon | None:
+    w, d = num(fx.get("width")), num(fx.get("depth"))
+    if not w or not d:
+        return None
+    if "position" in fx:
+        x, y = fx["position"]
+        shape = box(-w / 2, -d / 2, w / 2, d / 2)
+        return translate(rotate(shape, fx.get("rotation", 0) or 0, origin=(0, 0)), x, y)
+    wall = walls.get(fx.get("wall", ""))
+    if wall is None or "offset" not in fx:
+        return None
+    (ax, ay), (bx, by) = wall["from"], wall["to"]
+    L = math.hypot(bx - ax, by - ay)
+    ux, uy = (bx - ax) / L, (by - ay) / L
+    nx, ny = -uy, ux
+    mid = (ax + ux * L / 2 + nx * 2, ay + uy * L / 2 + ny * 2)
+    if not room_poly.contains(Point(mid)):
+        nx, ny = -nx, -ny
+    o = num(fx["offset"]) or 0.0
+    p0 = (ax + ux * o, ay + uy * o)
+    p1 = (p0[0] + ux * w, p0[1] + uy * w)
+    return Polygon([p0, p1, (p1[0] + nx * d, p1[1] + ny * d), (p0[0] + nx * d, p0[1] + ny * d)])
+
+
+def describe(fx: dict, walls: dict[str, dict], openings: list[dict]) -> str:
+    kind = fx["kind"]
+    if kind in FACE:
+        return FACE[kind]
+    name = PLAIN.get(kind, kind.replace("-", " "))
+    wall = fx.get("wall")
+    if not wall:
+        return f"the {name} edge"
+    has_window = any(o["wall"] == wall and o["kind"] == "window" for o in openings)
+    return f"the {name} edge along wall {wall_label(wall)}" + (" (the wall with the window)" if has_window else "")
+
+
+# --------------------------------------------------------------------------- items
+
+def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly) -> list[Item]:
+    items: list[Item] = []
+    islands = [f for f in fixtures if f["kind"] in ("island", "peninsula") and shapes.get(f["id"]) is not None]
+    others = [f for f in fixtures if f["kind"] in FLOOR_KINDS and f["kind"] not in ("island", "peninsula")
+              and shapes.get(f["id"]) is not None]
+    for isl in islands:
+        poly = shapes[isl["id"]]
+        cx, cy = poly.centroid.x, poly.centroid.y
+        coords = list(poly.exterior.coords)[:-1]
+        for a, b in zip(coords, coords[1:] + coords[:1]):
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            span = math.hypot(ex, ey)
+            ux, uy = ex / span, ey / span
+            nx, ny = -uy, ux
+            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            if (mx - cx) * nx + (my - cy) * ny < 0:
+                nx, ny = -nx, -ny
+            best = None
+            for f in others:
+                pts = list(shapes[f["id"]].exterior.coords)
+                along = [(p[0] - a[0]) * ux + (p[1] - a[1]) * uy for p in pts]
+                ahead = [(p[0] - a[0]) * nx + (p[1] - a[1]) * ny for p in pts]
+                if max(along) <= 1 or min(along) >= span - 1 or max(ahead) <= 0.5:
+                    continue
+                gap = max(0.0, min(ahead))
+                if best is None or gap < best[0]:
+                    best = (gap, f)
+            if best is None or best[0] > TIGHT_GAP_IN:
+                continue
+            gap, f = best
+            side = compass(nx, ny)
+            # the gap depends on where both items sit and how deep they are, not only their widths
+            conf = lowest(*(conf_of_geometry(item.get(k), item.get("prov"), room["prov"])
+                            for item in (isl, f) for k in ("position", "offset", "width", "depth")
+                            if k in item or k in ("width", "depth")))
+            target = f"{room['id']}:{isl['id'].removeprefix(room['id'] + '-')}-{side}-aisle"
+            items.append(Item(
+                targets=[target],
+                what=f"Island {side} side to {PLAIN.get(f['kind'], f['kind'])}",
+                where=f"From the island's {side} countertop edge straight across to {describe(f, walls, openings)}.",
+                rules=["KIT-01", "KIT-02", "KIT-03"] + (["KIT-13"] if f["kind"] in FACE else []),
+                conf=conf, priority=1, minutes=1, current={target: round(gap, 1)}, tightness=gap))
+    return items
+
+
+def missing_sink(room, fixtures) -> list[Item]:
+    if any(f["kind"] == "sink" for f in fixtures):
+        return []
+    target = f"{room['id']}:sink-center-offset"
+    return [Item(targets=[target], what="Sink location (the scan didn't find a sink)",
+                 where="Along the counter from the nearest corner to the center of the sink; note which wall it's on.",
+                 rules=["KIT-07", "KIT-08", "KIT-09", "KIT-10"], conf=None, priority=1, minutes=1)]
+
+
+def doorways(room, zone_poly, openings, walls, fixtures) -> list[Item]:
+    items = []
+    for o in openings:
+        if o["kind"] not in ("door", "passage"):
+            continue
+        wall = walls.get(o["wall"])
+        if wall is None:
+            continue
+        (ax, ay), (bx, by) = wall["from"], wall["to"]
+        L = math.hypot(bx - ax, by - ay)
+        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
+        mid = Point(ax + (bx - ax) * t, ay + (by - ay) * t)
+        if zone_poly.buffer(6).covers(mid) is False:
+            continue
+        conf = conf_of(o.get("width"), o.get("prov"), room["prov"])
+        if conf == "H":
+            continue
+        target = f"{o['id']}.width"
+        kind = "Open passage" if o["kind"] == "passage" else "Doorway"
+        first = re.sub(r"\s*\([^)]*\)", "", o.get("notes", "")).split(".")[0].strip()
+        lead = f": {first[0].lower()}{first[1:]}" if first else ""
+        items.append(Item(targets=[target],
+                          what=f"{kind} on wall {wall_label(o['wall'])}{wall_hint(o['wall'], fixtures, openings, walls)}{lead}",
+                          where="Clear width inside the frame, jamb to jamb.", rules=["KIT-04"], conf=conf,
+                          priority=2, minutes=1, current={target: num(o["width"])}))
+    return items
+
+
+def ceiling(room, zone_name) -> list[Item]:
+    value = room.get("ceiling_height")
+    conf = conf_of(value, room["prov"])
+    if conf == "H":
+        return []
+    target = f"{room['id']}.ceiling_height"
+    return [Item(targets=[target], what="Ceiling height",
+                 where=f"Floor to ceiling in the middle of the {zone_name}, away from any soffit.",
+                 rules=["geometry"], conf=conf, priority=3, minutes=1,
+                 current={target: num(value)} if value is not None else {})]
+
+
+def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
+    items = []
+    steps = {"width": "countertop length", "depth": "countertop width", "height": "floor to the top of the countertop"}
+    for isl in (f for f in fixtures if f["kind"] in ("island", "peninsula")):
+        need = {k: conf_of(isl.get(k), isl.get("prov"), room["prov"]) for k in steps}
+        need = {k: c for k, c in need.items() if c != "H" and f"{isl['id']}.{k}" not in done}
+        if not need:
+            continue
+        targets = [f"{isl['id']}.{k}" for k in need]
+        where = ", then ".join(steps[k] for k in need)
+        items.append(Item(targets=targets, what="Island size and height",
+                          where=where[0].upper() + where[1:] + ".",
+                          rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
+                          current={t: num(isl.get(k)) for t, k in zip(targets, need)}))
+    return items
+
+
+TALL_IN = 60.0   # a fixture or object this tall against a wall blocks a tape run along it
+
+
+def zone_walls(room, zone_poly, walls, fixtures, openings, shapes) -> list[Item]:
+    """The two longest kitchen walls, preferring ones a tape can run along without a tall item in the way."""
+    tall = []
+    for item in fixtures + room.get("objects", []):
+        h = num(item.get("height"))
+        shape = shapes.get(item["id"])
+        if h and h >= TALL_IN and shape is not None:
+            tall.append((item, shape))
+    cands = []
+    for w in walls.values():
+        line = LineString([w["from"], w["to"]])
+        if line.intersection(zone_poly.buffer(1)).length < 60:
+            continue
+        conf = conf_of_geometry(w.get("length"), w.get("prov"), room["prov"])
+        if conf == "H":
+            continue
+        blocker = next((item for item, shape in tall if shape.distance(line) < 6), None)
+        cands.append((blocker is not None, -line.length, w, conf, blocker))
+    cands.sort(key=lambda c: (c[0], c[1]))
+    items = []
+    for blocked, neg_len, w, conf, blocker in cands[:2]:
+        target = f"{w['id']}.length"
+        where = "Corner to corner along the wall, above the baseboard or along the backsplash."
+        if blocked:
+            name = PLAIN.get(blocker["kind"], blocker.get("label") or blocker["kind"]).replace("-", " ")
+            where = (f"Corner to corner. The {name} is in the way lower down, so run the tape just below the "
+                     "ceiling or use a laser measure.")
+        items.append(Item(targets=[target],
+                          what=f"Wall {wall_label(w['id'])}{wall_hint(w['id'], fixtures, openings, walls)} length",
+                          where=where, rules=["geometry", "GT-02"], conf=conf, priority=5, minutes=2,
+                          current={target: round(-neg_len, 1)}))
+    return items
+
+
+def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> list[Item]:
+    items = []
+    for o in openings:
+        if o["kind"] != "window" or o["wall"] not in walls:
+            continue
+        (ax, ay), (bx, by) = walls[o["wall"]]["from"], walls[o["wall"]]["to"]
+        L = math.hypot(bx - ax, by - ay)
+        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
+        if not zone_poly.buffer(6).covers(Point(ax + (bx - ax) * t, ay + (by - ay) * t)):
+            continue
+        steps = {"width": "width inside the trim", "sill": "floor to the bottom of the window"}
+        need = {k: conf_of(o.get(k), o.get("prov"), room["prov"]) for k in steps}
+        need = {k: c for k, c in need.items() if c != "H" and f"{o['id']}.{k}" not in done}
+        if not need:
+            continue
+        targets = [f"{o['id']}.{k}" for k in need]
+        where = ", then ".join(steps[k] for k in need)
+        items.append(Item(targets=targets, what=f"Window on wall {wall_label(o['wall'])}",
+                          where=where[0].upper() + where[1:] + ".", rules=["WIN-01"], conf=lowest(*need.values()),
+                          priority=6, minutes=1.5, current={t: num(o.get(k)) for t, k in zip(targets, need)}))
+    return items
+
+
+def measured_targets(model_dir: Path) -> set[str]:
+    """Every target already checked in a tape or laser session."""
+    done: set[str] = set()
+    for path in sorted((Path(model_dir) / "measurements").glob("*.yaml")):
+        data = load_yaml(path) or {}
+        for chk in data.get("checks") or []:
+            if isinstance(chk, dict) and isinstance(chk.get("target"), str):
+                done.add(chk["target"])
+    return done
+
+
+def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS) -> dict:
+    path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
+    room = load_yaml(path)
+    done = measured_targets(model_dir)
+    room_poly = Polygon(room["polygon"])
+    walls = {w["id"]: w for w in room.get("walls", [])}
+    openings = room.get("openings", [])
+    zones = {z["id"]: z for z in room.get("zones", [])}
+    if zone_id:
+        if zone_id not in zones:
+            raise SystemExit(f"zone '{zone_id}' is not a zone of {room_id}")
+        focus = [zones[zone_id]]
+    else:
+        focus = [z for z in zones.values() if z.get("kind") == "kitchen"]
+    if focus:
+        zone_poly = Polygon(focus[0]["polygon"])
+        for z in focus[1:]:
+            zone_poly = zone_poly.union(Polygon(z["polygon"]))
+        zone_name = focus[0]["name"].lower() if len(focus) == 1 else "kitchen"
+        zone_ids = {z["id"] for z in focus}
+    else:
+        zone_poly, zone_name, zone_ids = room_poly, room["name"].lower(), set()
+
+    all_fx = room.get("fixtures", [])
+    shapes = {f["id"]: footprint(f, walls, room_poly) for f in all_fx}
+
+    def in_zone(f: dict) -> bool:
+        if f.get("zone"):
+            return f["zone"] in zone_ids or not zone_ids
+        s = shapes.get(f["id"])
+        return s is not None and zone_poly.buffer(1).covers(s.centroid)
+
+    fixtures = [f for f in all_fx if in_zone(f)]
+    items = (island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly)
+             + missing_sink(room, all_fx)
+             + doorways(room, zone_poly, openings, walls, all_fx)
+             + ceiling(room, zone_name)
+             + island_size(room, fixtures, done)
+             + zone_walls(room, zone_poly, walls, all_fx, openings,
+                          {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
+             + windows(room, zone_poly, openings, walls, done))
+    # a target already taped is settled; an item whose targets are all settled drops out
+    # (multi-part items already left their taped parts out of the instructions)
+    for it in items:
+        it.targets = [t for t in it.targets if t not in done]
+        it.current = {t: v for t, v in it.current.items() if t in it.targets}
+    items = [it for it in items if it.targets and it.conf != "H"]
+    items.sort(key=Item.key)
+    items = items[:max_items]
+    return {
+        "room": room_id,
+        "zone": sorted(zone_ids) or None,
+        "minutes": sum(i.minutes for i in items),
+        "items": [{"n": n, **{k: v for k, v in asdict(i).items() if k not in ("priority", "tightness")}}
+                  for n, i in enumerate(items, start=1)],
+    }
+
+
+def to_markdown(checklist: dict) -> str:
+    lines = [f"Capture checklist: {len(checklist['items'])} items, about {checklist['minutes']:.0f} min"]
+    for it in checklist["items"]:
+        now = ", ".join(f"{v:g} in" for v in it["current"].values() if v is not None)
+        conf = it["conf"] or "missing"
+        lines.append(f"{it['n']}. **{it['what']}.** {it['where']}"
+                     + (f" (model: {now}, confidence {conf})" if now else f" (model: {conf})"))
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Build the next capture checklist from the house model.")
+    ap.add_argument("model_dir", type=Path)
+    ap.add_argument("--room", required=True)
+    ap.add_argument("--zone", help="focus zone (default: the room's kitchen zones, else the whole room)")
+    ap.add_argument("--max", type=int, default=MAX_ITEMS, dest="max_items")
+    ap.add_argument("--format", choices=("md", "json", "yaml"), default="md")
+    args = ap.parse_args(argv)
+    if not 1 <= args.max_items <= MAX_ITEMS:
+        ap.error(f"--max must be 1..{MAX_ITEMS} (SPEC §6.1)")
+    checklist = build(args.model_dir, args.room, args.zone, args.max_items)
+    if args.format == "json":
+        print(json.dumps(checklist, indent=2))
+    elif args.format == "yaml":
+        print(yaml.safe_dump(checklist, sort_keys=False, width=110), end="")
+    else:
+        print(to_markdown(checklist), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

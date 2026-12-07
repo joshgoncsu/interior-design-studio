@@ -20,6 +20,7 @@ button{font:inherit;color:inherit}
 h1{margin:0;font-size:20px;line-height:1.25;font-weight:700;text-wrap:balance}
 .title-btn{all:unset;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
 .title-btn:disabled{cursor:default}
+.title-btn:not(:disabled)::after{content:'';flex:none;width:8px;height:8px;margin-left:10px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(-45deg)}
 .title-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .scenario{display:flex;align-items:center;gap:4px;height:44px;padding:0 12px;border-radius:18px;border:1px solid var(--line);
   background:var(--card);font-size:13px;font-weight:600;flex:none}
@@ -59,6 +60,7 @@ main{position:relative;overflow:hidden}
 .conf .it.cH{stroke:var(--c-H)}.conf .it.cM{stroke:var(--c-M);fill:var(--b-M)}.conf .it.cL{stroke:var(--c-L);stroke-dasharray:4 3}
 .wall{stroke:var(--ink);stroke-width:4;stroke-linecap:square;fill:none}
 .conf .wall.cM{stroke:var(--c-M)}.conf .wall.cL{stroke:var(--c-L);stroke-dasharray:6 4}
+.wall.cX{stroke:var(--c-L);stroke-dasharray:3 3}.conf .it.cX{stroke:var(--c-L);stroke-width:2;fill:var(--card)}
 .gap{stroke:var(--bg);stroke-width:7;stroke-linecap:butt}
 .jamb{stroke:var(--ink);stroke-width:1.5}.glass{stroke:var(--ink);stroke-width:1}
 .conf .jamb,.conf .glass{stroke:var(--c-M)}
@@ -87,6 +89,7 @@ main{position:relative;overflow:hidden}
 .cb.M{background:var(--b-M);color:var(--t-M);border-color:color-mix(in srgb,var(--c-M) 45%,transparent)}
 .cb.L{background:transparent;color:var(--t-L);border:1px dashed var(--c-L)}
 .cb.miss{background:transparent;color:var(--t-L);border:1px dashed var(--c-L)}
+.cb.X{background:transparent;color:var(--t-L);border:2px solid var(--c-L)}
 
 /* detail sheet */
 .sheet{position:fixed;left:0;right:0;bottom:0;max-width:720px;margin:0 auto;max-height:72dvh;overflow:auto;background:var(--card);
@@ -105,7 +108,7 @@ main{position:relative;overflow:hidden}
 .dim-cell .v{font-size:16px;font-weight:500;white-space:nowrap}
 .dim-cell .f{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .dim-cell.none .v{color:var(--muted);font-family:inherit;font-size:14px}
-.dim-cell .x{font-size:12px;color:var(--t-L);font-weight:600}
+.x{font-size:12px;color:var(--t-L);font-weight:600}
 .links{display:flex;flex-direction:column;gap:8px}
 .cta.alt{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 .prov{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:7px 12px;font-size:13px}

@@ -56,6 +56,13 @@ def test_three_js_is_pinned_with_integrity_hashes():
         assert url.startswith("https://cdn.jsdelivr.net/npm/three@0.147.0/")
 
 
+def test_refuses_a_snapshot_that_breaks_its_schema(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(bv, "check_snapshot", lambda snap: ["ERROR SNAP-SCHEMA: floors: broken"])
+    out = tmp_path / "v.html"
+    assert bv.main([str(SAMPLE), "--out", str(out)]) == 3
+    assert not out.exists() and "SNAP-SCHEMA" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_viewer_script_parses():
     res = subprocess.run(["node", "--check", str(ENGINE_ROOT / "viewer/viewer.js")], capture_output=True, text=True)

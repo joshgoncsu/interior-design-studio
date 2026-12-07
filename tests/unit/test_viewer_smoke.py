@@ -1,8 +1,8 @@
 """Headless smoke test of the viewer page on the sample house, at iPhone size.
 
-Runs only where Playwright and a Chromium-family browser are installed (skipped in CI,
-which installs neither). No network: fonts and three.js requests are blocked, so the 3D
-tab must show its fallback message.
+Runs where Playwright and a Chromium-family browser are installed: CI installs Playwright
+(requirements-dev.txt) and uses the runner's Google Chrome; elsewhere it skips. No network:
+fonts and three.js requests are blocked, so the 3D tab must show its fallback message.
 """
 
 import shutil
@@ -79,3 +79,20 @@ def test_ticks_work_when_storage_throws(browser, page_url):
     page.wait_for_timeout(100)
     assert page.locator(".cap-list input[type=checkbox]").first.is_checked()
     assert errors == []
+
+
+def tap_center(page, selector):
+    b = page.locator(selector).bounding_box()
+    page.touchscreen.tap(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.wait_for_timeout(200)
+
+
+def test_base_cabinet_under_a_wall_cabinet_keeps_its_tap(browser, page_url):
+    page, errors = open_page(browser, page_url)
+    tap_center(page, "#plan path.it[data-id='kitchen-base-n2']")
+    assert page.locator("#sheet-title").text_content() == "Base cabinet"
+    page.click("#sheet-body [data-open='kitchen-wall-n2']")
+    page.wait_for_timeout(100)
+    assert page.locator("#sheet-title").text_content() == "Wall cabinet"
+    assert errors == []
+

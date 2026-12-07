@@ -20,7 +20,7 @@ import json
 import sys
 from pathlib import Path
 
-from build_snapshot import SAMPLE_HOUSE, build as build_snapshot, inside
+from build_snapshot import SAMPLE_HOUSE, build as build_snapshot, check_snapshot, inside
 from validate import ENGINE_ROOT, validate
 
 VIEWER = ENGINE_ROOT / "viewer"
@@ -63,7 +63,13 @@ def main(argv: list[str] | None = None) -> int:
     if inside(args.out, ENGINE_ROOT) and not inside(args.model_dir, SAMPLE_HOUSE):
         print("viewer not built: a real house's page can't be written inside the engine repo (SPEC §14)", file=sys.stderr)
         return 2
-    html = render(build_snapshot(args.model_dir, args.built))
+    snapshot = build_snapshot(args.model_dir, args.built)
+    problems = check_snapshot(snapshot)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        print("viewer not built: the snapshot doesn't match schema/viewer-snapshot.schema.json", file=sys.stderr)
+        return 3
+    html = render(snapshot)
     args.out.write_text(html, encoding="utf-8")
     print(f"wrote {args.out} ({len(html) / 1024:.0f} KB)")
     return 0

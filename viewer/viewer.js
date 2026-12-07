@@ -33,6 +33,10 @@ function ftin(inches, half) {
   const frac = i - whole >= 0.5 ? '½' : '';
   return `${ft}′ ${whole}${frac}″`;
 }
+const hasConflict = (vals) => vals.some((v) => v && v.conflict);
+const itemConflict = (it) => hasConflict(Object.values(it.dims)) || hasConflict((it.clearances || []).map((c) => c.value));
+const box = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+const overlaps = (a, c) => { const A = box(a), C = box(c); return A[0] < C[2] - 1 && C[0] < A[2] - 1 && A[1] < C[3] - 1 && C[1] < A[3] - 1; };
 const zoneClass = (kind) => 'z-' + (ZONE_KINDS.has(kind) ? kind : 'other');
 const area = (pts) => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
 const centroid = (pts) => [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
@@ -108,7 +112,7 @@ function drawPlan() {
     const items = [...r.items].sort((a, c) => (a.z0 >= 40) - (c.z0 >= 40) || (a.cls === 'fixture') - (c.cls === 'fixture'));
     for (const it of items) {
       const cls = it.z0 >= 40 ? 'upper' : it.cls === 'object' ? 'object' : APPLIANCES.has(it.kind) ? 'appl' : 'fixture';
-      out.push(`<path class="it ${cls} c${it.conf}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
     }
     for (const it of r.items) {
       const lab = LABELS[it.kind];
@@ -119,7 +123,7 @@ function drawPlan() {
       const dark = APPLIANCES.has(it.kind) && state.mode === 'zones' ? ' on-dark' : '';
       out.push(`<text class="lab${dark}" x="${cx.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="middle">${lab}</text>`);
     }
-    for (const w of r.walls) out.push(`<line class="wall c${w.conf}" data-v="${esc(w.id)}" x1="${P(...w.a)[0].toFixed(1)}" y1="${P(...w.a)[1].toFixed(1)}" x2="${P(...w.b)[0].toFixed(1)}" y2="${P(...w.b)[1].toFixed(1)}"/>`);
+    for (const w of r.walls) out.push(`<line class="wall c${w.length.conflict ? 'X' : w.conf}" data-v="${esc(w.id)}" x1="${P(...w.a)[0].toFixed(1)}" y1="${P(...w.a)[1].toFixed(1)}" x2="${P(...w.b)[0].toFixed(1)}" y2="${P(...w.b)[1].toFixed(1)}"/>`);
     const openHits = [];
     for (const o of r.openings) {
       const [x1, y1] = P(...o.a), [x2, y2] = P(...o.b);
@@ -134,7 +138,11 @@ function drawPlan() {
       const [x1, y1] = P(...w.a), [x2, y2] = P(...w.b);
       out.push(`<line class="hit" data-id="${esc(w.id)}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`);
     }
-    for (const it of r.items) if (it.z0 >= 40) out.push(`<path class="hitpoly" data-id="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+    const uppers = r.items.filter((it) => it.z0 >= 40);
+    for (const it of uppers) out.push(`<path class="hitpoly" data-id="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+    for (const it of r.items) {   // a cabinet or appliance under a wall cabinet keeps its own taps
+      if (it.z0 < 40 && uppers.some((u) => overlaps(u.footprint, it.footprint))) out.push(`<path class="hitpoly" data-id="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+    }
     out.push(...openHits);
     if (state.dims) for (const w of r.walls) {
       if (w.length.v < 30 || Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) * s < 48) continue;
@@ -148,7 +156,7 @@ function drawPlan() {
         `<line x1="${(ax - tx).toFixed(1)}" y1="${(ay - ty).toFixed(1)}" x2="${(ax + tx).toFixed(1)}" y2="${(ay + ty).toFixed(1)}"/>` +
         `<line x1="${(bx - tx).toFixed(1)}" y1="${(by - ty).toFixed(1)}" x2="${(bx + tx).toFixed(1)}" y2="${(by + ty).toFixed(1)}"/>` +
         `<g transform="translate(${mx.toFixed(1)} ${my.toFixed(1)}) rotate(${ang.toFixed(1)})"><rect x="-22" y="-7" width="44" height="14" rx="3"/>` +
-        `<text y="3.5" text-anchor="middle">${ftin(w.length.v)}</text></g></g>`);
+        `<text y="3.5" text-anchor="middle">${w.length.conflict ? '≠ ' : ''}${ftin(w.length.v)}</text></g></g>`);
     }
   }
   const north = `<g class="north" aria-hidden="true" transform="translate(${W - 20} 18)"><path d="M0,-10 L6,6 L0,2 L-6,6 Z"/><text y="18" text-anchor="middle">N</text></g>`;
@@ -168,6 +176,8 @@ function renderLegend() {
     for (const [name, cls] of seen) parts.push(`<span><i class="sw" style="background:var(--${cls})"></i>${esc(name)}</span>`);
   } else {
     parts.push(`<span class="cb H">High · taped</span><span class="cb M">Medium · scan</span><span class="cb L">Low · assumed</span>`);
+    const clashes = fl.rooms.reduce((n, r) => n + r.walls.filter((w) => w.length.conflict).length + r.items.filter(itemConflict).length, 0);
+    if (clashes) parts.push(`<span class="cb X">${clashes === 1 ? '1 taped value doesn’t' : `${clashes} taped values don’t`} match the model</span>`);
   }
   // where most sizes come from
   const tally = new Map();
@@ -227,7 +237,11 @@ function endPointer(e) {
   else if (pointers.size === 1) { const p = [...pointers.values()][0]; gesture = {type: 'pan', start: p, v: {...view}, moved: true}; }
 }
 svg.addEventListener('pointerup', endPointer);
-svg.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); if (!pointers.size) gesture = null; });
+svg.addEventListener('pointercancel', (e) => {
+  pointers.delete(e.pointerId);
+  if (!pointers.size) gesture = null;
+  else if (pointers.size === 1) { const q = [...pointers.values()][0]; gesture = {type: 'pan', start: q, v: {...view}, moved: true}; }
+});
 svg.addEventListener('wheel', (e) => {
   e.preventDefault();
   const k = Math.min(8, Math.max(1, view.k * Math.exp(-e.deltaY * 0.002)));
@@ -296,13 +310,15 @@ function openSheet(id) {
     sub = [zoneName(room, it.zone) && `${zoneName(room, it.zone)} zone`, it.cls === 'fixture' ? 'built-in' : 'movable'].filter(Boolean).join(' · ');
     const [l1, l2] = it.kind === 'island' || it.kind === 'peninsula' ? ['Length', 'Width'] : ['Width', 'Depth'];
     body += `<div class="dims">${dimCell(l1, it.dims.width, it.prov)}${dimCell(l2, it.dims.depth, it.prov)}${dimCell('Height', it.dims.height, it.prov)}` +
-      (it.dims.mount_height ? dimCell('Off the floor', it.dims.mount_height, it.prov) : '') + '</div>';
+      (it.dims.mount_height ? dimCell('Off the floor', it.dims.mount_height, it.prov)
+        : it.mount_known === false ? `<div class="dim-cell none"><span class="k">Off the floor</span><span class="v">Not recorded</span><span class="f">Drawn at ${f1(it.z0)} in</span></div>` : '') + '</div>';
     body += provBlock(it.prov);
     if (it.label && !it.label.startsWith('RoomPlan') && it.label !== it.name) body += `<p class="note">${esc(it.label)}</p>`;
     if (it.notes) body += `<p class="note">${esc(it.notes)}</p>`;
     if (it.clearances && it.clearances.length) {
       body += '<div class="block"><h3>Clearances</h3><div class="rows">' + it.clearances.map((c) =>
-        `<div><span>${esc(c.label)}</span><span><span class="num">${f1(c.value.v)} in</span> ${confBadge(c.value)}</span></div>`).join('') +
+        `<div><span>${esc(c.label)}</span><span><span class="num">${f1(c.value.v)} in</span> ${confBadge(c.value)}</span></div>` +
+        (c.value.conflict ? `<div><span class="x">Doesn’t match: computed ${f1(c.value.conflict.v)} in (${c.value.conflict.delta > 0 ? '+' : '−'}${f1(Math.abs(c.value.conflict.delta))})</span></div>` : '')).join('') +
         '</div><p class="note" style="margin-top:6px">Gaps are computed from the two items’ positions until they’re taped.</p></div>';
     }
   } else if (type === 'wall') {
@@ -334,6 +350,11 @@ function openSheet(id) {
   }
   const links = checklistFor(id).slice(0, 3).map(({rid, it}) =>
     `<a class="cta" href="#capture" data-flash="${it.n}" data-room="${esc(rid)}">Tape-check it · checklist item ${it.n}</a>`);
+  if (type === 'item' && obj.z0 < 40) {
+    for (const u of room.items.filter((x) => x.z0 >= 40 && overlaps(x.footprint, obj.footprint))) {
+      links.push(`<button type="button" class="cta alt" data-open="${esc(u.id)}">Above it: ${esc(u.name)}</button>`);
+    }
+  }
   if (type === 'zone') links.push(`<button type="button" class="cta alt" data-open="${esc(room.id)}">Whole room: ceiling, area, checklist</button>`);
   if (links.length) body += `<div class="links">${links.join('')}</div>`;
   body += `<p class="note">ID for chat: <span class="num">${esc(id)}</span></p>`;

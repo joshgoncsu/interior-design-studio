@@ -35,3 +35,7 @@ Shared definitions (IDs, dates, provenance, measured values) are in `common.sche
 | VAL-LEN | WARN | A measured wall length disagrees with the geometry by more than the tolerance (default ±1 in) |
 | VAL-OPEN | ERROR / WARN | An opening doesn't fit its wall, or its sill/head heights don't make sense |
 | VAL-FIX | ERROR | A wall-mounted fixture runs past the end of its wall |
+
+## Agent output schemas
+
+`schema/agents/` holds the JSON contracts for helper-model output (SPEC §9): `photo-extractor`, `doc-extractor` and `reviewer`. The orchestrator validates every agent result against these before merging anything. `tests/unit/test_agent_contracts.py` checks that each agent's documented example passes its schema. The `layout-drafter` schema arrives in Phase 3 with the rules checker.

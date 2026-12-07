@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/agents/photo-extractor.output.schema.json",
+  "title": "photo-extractor output (agents/photo-extractor.md)",
+  "type": "object",
+  "required": ["evidence", "items"],
+  "properties": {
+    "evidence": { "$ref": "../common.schema.json#/$defs/id" },
+    "room_id_guess": { "$ref": "../common.schema.json#/$defs/id" },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "conf"],
+        "properties": {
+          "kind": { "$ref": "../common.schema.json#/$defs/id" },
+          "matches_id": { "$ref": "../common.schema.json#/$defs/id" },
+          "finish": { "type": "string" },
+          "color": { "type": "string" },
+          "est_dims_in": {
+            "type": "object",
+            "properties": {
+              "width": { "type": "number", "minimum": 0 },
+              "depth": { "type": "number", "minimum": 0 },
+              "height": { "type": "number", "minimum": 0 }
+            },
+            "additionalProperties": false
+          },
+          "conf": { "$ref": "../common.schema.json#/$defs/conf" },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false,
+        "if": { "required": ["est_dims_in"] },
+        "then": { "properties": { "conf": { "const": "L" } } }
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "conf"],
+        "properties": {
+          "kind": { "$ref": "../common.schema.json#/$defs/id" },
+          "wall_guess": { "$ref": "../common.schema.json#/$defs/id" },
+          "note": { "type": "string" },
+          "conf": { "$ref": "../common.schema.json#/$defs/conf" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["note", "conf"],
+        "properties": {
+          "note": { "type": "string" },
+          "conf": { "$ref": "../common.schema.json#/$defs/conf" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "questions": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": false
+}

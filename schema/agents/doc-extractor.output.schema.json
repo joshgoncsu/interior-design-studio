@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/agents/doc-extractor.output.schema.json",
+  "title": "doc-extractor output (agents/doc-extractor.md, SPEC §9)",
+  "type": "object",
+  "required": ["evidence", "facts"],
+  "properties": {
+    "evidence": { "$ref": "../common.schema.json#/$defs/id" },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "value", "unit", "page", "doc_date", "conf"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "value": { "type": ["string", "number", "boolean"] },
+          "unit": { "type": ["string", "null"] },
+          "page": { "type": "integer", "minimum": 1 },
+          "doc_date": { "$ref": "../common.schema.json#/$defs/date" },
+          "conf": { "$ref": "../common.schema.json#/$defs/conf" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "questions": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": false
+}

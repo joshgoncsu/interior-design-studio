@@ -83,7 +83,7 @@ def make_usdz(path, floor_m=-0.9):
         "Refrigerator/Refrigerator0": usda("Refrigerator", "Refrigerator0", (160, D - 15, 0), 0, (36, 70, 30), floor_m),
         "Storage/Storage1": usda("Storage", "Storage1", (60, D - 6.5, 54), 0, (48, 30, 13), floor_m),
         # freestanding island, long side along y
-        "Storage/Storage2": usda("Storage", "Storage2", (100, 90, 0), 90, (60, 36, 36), floor_m),
+        "Storage/Storage2": usda("Storage", "Storage2", (100, 80, 0), 90, (60, 36, 36), floor_m),
         # tall cabinet against wall 1 (y = 0): stays a movable object
         "Storage/Storage3": usda("Storage", "Storage3", (200, 12, 0), 0, (40, 76, 24), floor_m),
         "Chair/Chair0": usda("Chair", "Chair0", (100, 60, 0), 0, (18, 38, 20), floor_m),

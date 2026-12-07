@@ -61,7 +61,7 @@ def test_frame_squares_the_room_and_puts_compass_north_up(house, scan_files):
     xs = [p[0] for p in room["polygon"]]
     ys = [p[1] for p in room["polygon"]]
     assert (max(xs) - min(xs), max(ys) - min(ys)) == pytest.approx((D, W), abs=0.01)
-    assert "+0.0° clockwise" in room["notes"]
+    assert "true north is +0.0° clockwise" in room["notes"]
 
 
 def test_compass_picks_the_nearest_axis(tmp_path, house):
@@ -73,7 +73,8 @@ def test_compass_picks_the_nearest_axis(tmp_path, house):
     w2 = by_id(room["walls"])["scanned-w2"]
     dx, dy = w2["to"][0] - w2["from"][0], w2["to"][1] - w2["from"][1]
     assert abs(dx) < 0.01 and dy > 0
-    assert "30.0° clockwise" in room["notes"] or "-30.0° clockwise" in room["notes"]
+    # true north sits 30° counterclockwise of plan north, i.e. -30° clockwise
+    assert "true north is -30.0° clockwise" in room["notes"]
 
 
 def test_rotation_override(house, scan_files):
@@ -119,22 +120,23 @@ def test_boxes_become_fixtures_and_objects(house, scan_files):
 
 def test_fixture_positions_land_in_the_house_frame(house, scan_files):
     fx = by_id(run(house, *scan_files)["fixtures"])
-    # synthetic (x, y-down) -> house frame (D - y, x) for this compass setting
-    assert fx["scanned-island"]["position"] == pytest.approx([D - 90, 100], abs=0.02)
+    # synthetic (x, y-down) -> house frame (y, x) for this compass setting; the island sits at synthetic
+    # (100, 80), off-center so that a swapped or mirrored axis would land somewhere else
+    assert fx["scanned-island"]["position"] == pytest.approx([80, 100], abs=0.02)
     assert abs(fx["scanned-island"]["rotation"]) == pytest.approx(0, abs=0.02)  # long side runs east-west
 
 
 def test_zones_are_carried_over_and_assigned(house, scan_files, tmp_path):
     zones = tmp_path / "zones.yaml"
     zones.write_text(yaml.safe_dump({"zones": [
-        {"id": "scanned-cook", "name": "Cook", "kind": "kitchen", "polygon": [[0, 120], [180, 120], [180, 240], [0, 240]]},
-        {"id": "scanned-rest", "name": "Rest", "kind": "living", "polygon": [[0, 0], [180, 0], [180, 120], [0, 120]]},
+        {"id": "scanned-cook", "name": "Cook", "kind": "kitchen", "polygon": [[70, 0], [180, 0], [180, 240], [70, 240]]},
+        {"id": "scanned-rest", "name": "Rest", "kind": "living", "polygon": [[0, 0], [70, 0], [70, 240], [0, 240]]},
     ]}))
     room = run(house, *scan_files, "--zones-from", str(zones))
     fx = by_id(room["fixtures"])
     assert fx["scanned-fridge"]["zone"] == "scanned-cook"
-    assert fx["scanned-island"]["zone"] == "scanned-rest"  # center at y = 100, south of the 120 line
-    assert by_id(room["objects"])["scanned-chair"]["zone"] == "scanned-rest"
+    assert fx["scanned-island"]["zone"] == "scanned-cook"   # center (80, 100)
+    assert by_id(room["objects"])["scanned-chair"]["zone"] == "scanned-rest"  # center (60, 100)
     report = validate(house)
     assert report.errors == [] and report.warnings == [], [f.line() for f in report.findings]
     # a re-import without --zones-from keeps the zones already in the room file
@@ -155,3 +157,73 @@ def test_reimport_keeps_hand_added_notes_and_tape_values(house, scan_files):
     assert again["width"]["v"] == 31.5 and again["width"]["conf"] == "H"
     report = validate(house)
     assert report.errors == [], [f.line() for f in report.errors]
+
+
+def test_storage_outside_kitchen_zones_stays_furniture(house, scan_files, tmp_path):
+    zones = tmp_path / "zones.yaml"
+    zones.write_text(yaml.safe_dump({"zones": [
+        {"id": "scanned-cook", "name": "Cook", "kind": "kitchen", "polygon": [[140, 0], [180, 0], [180, 240], [140, 240]]},
+        {"id": "scanned-den", "name": "Den", "kind": "living", "polygon": [[0, 0], [140, 0], [140, 240], [0, 240]]},
+    ]}))
+    room = run(house, *scan_files, "--zones-from", str(zones))
+    assert "scanned-island" not in by_id(room["fixtures"])          # a box in the den is furniture
+    assert "scanned-base" in by_id(room["fixtures"])                # cabinets along the kitchen wall still type
+    assert any(o["label"] == "RoomPlan Storage2" and o["kind"] == "storage" for o in room["objects"])
+
+
+def test_reimport_keeps_ids_hand_added_items_and_fixtures_without_usdz(house, scan_files):
+    out = house / "rooms/scanned.yaml"
+    run(house, *scan_files)
+    room = yaml.safe_load(out.read_text())
+    room["fixtures"].append({"id": "scanned-sink", "kind": "sink", "wall": "scanned-w3", "offset": 10,
+                             "width": 30, "depth": 24, "notes": "Added by hand"})
+    out.write_text(yaml.safe_dump(room, sort_keys=False))
+    again = by_id(run(house, *scan_files)["fixtures"])
+    assert "scanned-sink" in again                                   # hand-added: kept
+    no_boxes = run(house, scan_files[0])                             # no --usdz: nothing wiped
+    assert {f["id"] for f in no_boxes["fixtures"]} == set(again)
+    assert validate(house).errors == []
+
+
+def test_reimport_matches_items_by_position_not_order(house, scan_files):
+    out = house / "rooms/scanned.yaml"
+    run(house, *scan_files)
+    room = yaml.safe_load(out.read_text())
+    base = next(f for f in room["fixtures"] if f["kind"] == "base-cabinet")
+    base["id"] = "scanned-base-by-the-range"                         # an ID the numbering would never give
+    base["notes"] = "Drawer slides sticking"
+    out.write_text(yaml.safe_dump(room, sort_keys=False))
+    again = by_id(run(house, *scan_files)["fixtures"])
+    assert again["scanned-base-by-the-range"]["notes"] == "Drawer slides sticking"
+    assert "scanned-base" not in again
+
+
+def test_reimport_of_a_different_capture_stops(house, scan_files, tmp_path):
+    run(house, *scan_files)
+    other = make_scan()
+    for w in other["floorPlan"]["walls"]:          # the same room drawn 40 in wider: a different capture/frame
+        for k in ("startPoint", "endPoint"):
+            w[k]["x"] *= 1.2
+    for p in other["floorPlan"]["floorPolygon"]["points"]:
+        p["x"] *= 1.2
+    scan2 = tmp_path / "other.json"
+    scan2.write_text(json.dumps(other))
+    out = house / "rooms/scanned.yaml"
+    argv = [str(scan2), "--out", str(out), "--room-id", "scanned", "--room-name", "S", "--evidence", "ev-scan-sample"]
+    assert imp.main(argv) == 3
+    assert imp.main(argv + ["--force"]) in (0, 2)
+
+
+def test_window_without_height_and_opening_on_a_stub_wall(house, tmp_path):
+    scan = make_scan()
+    del scan["floorPlan"]["windows"][0]["height"]
+    stub = next(w for w in scan["floorPlan"]["walls"] if w["id"] == "wall-stub")
+    mid = {"x": (stub["startPoint"]["x"] + stub["endPoint"]["x"]) / 2, "y": (stub["startPoint"]["y"] + stub["endPoint"]["y"]) / 2}
+    scan["floorPlan"]["doors"].append({"wallID": "wall-stub", "width": 4.0, "height": 80.0, "offsetFromWallStart": 3.0,
+                                       "centerPoint": mid})
+    (tmp_path / "s.json").write_text(json.dumps(scan))
+    room = run(house, tmp_path / "s.json")
+    ops = by_id(room["openings"])
+    assert "head" not in ops["scanned-w2-window1"]
+    assert ops["scanned-w3-door1"]["wall"] == "scanned-w3"           # moved from the stub to its host wall
+    assert validate(house).errors == []

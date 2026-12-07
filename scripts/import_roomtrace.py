@@ -62,6 +62,8 @@ from typing import Any
 import yaml
 from shapely.geometry import Point, Polygon
 
+from validate import item_center, num
+
 M_TO_IN = 1 / 0.0254
 SCAN = "scan"                # provenance source for everything this script writes
 SCAN_CONF = "M"              # scans start at M until the bake-off promotes an app (SPEC §4.4)
@@ -294,12 +296,19 @@ def import_scan(scan: dict, boxes: list[Box] | None, floor_z: float | None, *, r
         for o in plan.get(key, []):
             wid = scan_wall_id.get(o["wallID"])
             width = o["width"]
-            if wid is None and o["wallID"] in stub_host and "centerPoint" in o:
+            if wid is None and o["wallID"] in stub_host:
                 # on a dropped stub wall: place it on the longer wall it lies along
                 host = stub_host[o["wallID"]]
                 wid = scan_wall_id[host["id"]]
                 a, b = wall_geom[wid]
-                c = frame.point(o["centerPoint"]["x"], o["centerPoint"]["y"])
+                if "centerPoint" in o:
+                    c = frame.point(o["centerPoint"]["x"], o["centerPoint"]["y"])
+                else:   # the center from the stub's start and the offset along it
+                    st = next(w for w in walls_in if w["id"] == o["wallID"])
+                    sx, sy = st["startPoint"]["x"], st["startPoint"]["y"]
+                    ex, ey = st["endPoint"]["x"], st["endPoint"]["y"]
+                    t = o["offsetFromWallStart"] / (math.hypot(ex - sx, ey - sy) or 1)
+                    c = frame.point(sx + (ex - sx) * t, sy + (ey - sy) * t)
                 L = seg_len(a, b)
                 center = ((c[0] - a[0]) * (b[0] - a[0]) + (c[1] - a[1]) * (b[1] - a[1])) / L
                 notes.append(f"a {kind} on a dropped stub wall was moved to {wid}")
@@ -507,7 +516,15 @@ def dump_room(room: dict, header: str) -> str:
     return header + body
 
 
-CARRIED = ("notes", "to", "swing", "fuel", "door", "exterior", "thickness")
+# Hand-added facts that survive a re-import, per collection. Geometry (from/to, position, offset...)
+# always comes from the new scan; measured values ({v, src, ...}) on other fields are kept too.
+CARRIED = {
+    "walls": ("notes", "exterior", "thickness"),
+    "openings": ("notes", "to", "swing", "operable"),
+    "fixtures": ("notes", "fuel", "door"),
+    "objects": ("notes",),
+}
+GEOMETRY = {"id", "kind", "label", "zone", "from", "to", "polygon", "position", "rotation", "wall", "offset"}
 MATCH_IN = 6.0   # same kind within this distance = the same item in a re-import
 
 
@@ -523,12 +540,79 @@ def check_same_frame(previous: dict, room: dict) -> float:
         raise FrameMismatch(
             f"the new outline is up to {gap:.0f} in away from the one in the existing room file. A different "
             "capture sits in a different scan frame, so zones, IDs and tape values would land in the wrong place. "
-            "Line the captures up first, or pass --force to overwrite.")
+            "Line the captures up first, or pass --force to start the room file over.")
     return gap
 
 
+def _next_free(item_id: str, used: set[str]) -> str:
+    stem = re.sub(r"-\d+$", "", item_id)
+    k = 1
+    while f"{stem}-{k}" in used:
+        k += 1
+    return f"{stem}-{k}"
+
+
+def _assign(new: list[dict], pairs: list[tuple[float, int, str]]) -> dict[int, str]:
+    """Greedy closest-first matching of new items (by index) to old IDs."""
+    renamed: dict[int, str] = {}
+    taken: set[str] = set()
+    for d, i, oid in sorted(pairs, key=lambda t: t[0]):
+        if d <= MATCH_IN and i not in renamed and oid not in taken:
+            renamed[i] = oid
+            taken.add(oid)
+    return renamed
+
+
+def _apply_ids(new: list[dict], renamed: dict[int, str], reserved: set[str]) -> dict[str, str]:
+    """Give matched items their old IDs and unmatched ones a free ID. Returns {new id: final id}."""
+    used = set(renamed.values()) | reserved
+    mapping: dict[str, str] = {}
+    for i, item in enumerate(new):
+        if i in renamed:
+            mapping[item["id"]] = renamed[i]
+    for i, item in enumerate(new):
+        if i in renamed:
+            continue
+        final = item["id"] if item["id"] not in used else _next_free(item["id"], used)
+        mapping[item["id"]] = final
+        used.add(final)
+    for i, item in enumerate(new):
+        item["id"] = mapping[item["id"]]
+    return mapping
+
+
+def _ends_match(a: dict, b: dict) -> float:
+    d1 = max(math.dist(a["from"], b["from"]), math.dist(a["to"], b["to"]))
+    d2 = max(math.dist(a["from"], b["to"]), math.dist(a["to"], b["from"]))
+    return min(d1, d2)
+
+
 def reconcile(previous: dict, room: dict, notes: list[str], have_boxes: bool) -> None:
-    """Keep IDs, hand-added items and (without boxes) the old fixtures and objects across a re-import."""
+    """Match the new scan's walls, openings, fixtures and objects to the old file by geometry, so each
+    keeps its old ID (and with it its notes, tape values and measurement targets)."""
+    # walls: both ends within MATCH_IN
+    old_walls = previous.get("walls") or []
+    walls = room.get("walls") or []
+    renamed = _assign(walls, [(_ends_match(n, o), i, o["id"]) for i, n in enumerate(walls) for o in old_walls])
+    wall_map = _apply_ids(walls, renamed, {o["id"] for o in old_walls})
+    for coll in ("openings", "fixtures"):
+        for item in room.get(coll) or []:
+            if item.get("wall") in wall_map:
+                item["wall"] = wall_map[item["wall"]]
+
+    # openings: same kind, same wall, centers within MATCH_IN along it
+    def along(o: dict) -> float:
+        return (num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2
+    old_ops = previous.get("openings") or []
+    ops = room.get("openings") or []
+    _apply_ids(ops, _assign(ops, [(abs(along(n) - along(o)), i, o["id"]) for i, n in enumerate(ops) for o in old_ops
+                                  if o["kind"] == n["kind"] and o.get("wall") == n.get("wall")]),
+               {o["id"] for o in old_ops})
+
+    # fixtures and objects: same kind, centers within MATCH_IN (hand-added items count too, so a
+    # scan that now finds a hand-added sink doesn't create a second one)
+    poly = Polygon(room["polygon"])
+    wall_by_id = {w["id"]: w for w in walls}
     for coll in ("fixtures", "objects"):
         old = previous.get(coll) or []
         if not have_boxes:
@@ -537,53 +621,43 @@ def reconcile(previous: dict, room: dict, notes: list[str], have_boxes: bool) ->
                 notes.append(f"no --usdz given: the existing {coll} were kept as they are")
             continue
         new = room.get(coll) or []
-        taken: set[str] = set()
-        old_scanned = [o for o in old if str(o.get("label", "")).startswith("RoomPlan ") and "position" in o]
-        pairs = sorted(((math.dist(n["position"], o["position"]), i, o["id"])
-                        for i, n in enumerate(new) for o in old_scanned if o["kind"] == n["kind"]),
-                       key=lambda t: t[0])
-        renamed: dict[int, str] = {}
-        for d, i, oid in pairs:
-            if d > MATCH_IN or i in renamed or oid in taken:
-                continue
-            renamed[i] = oid
-            taken.add(oid)
-        used = set(taken) | {o["id"] for o in old}
-        for i, item in enumerate(new):
-            if i in renamed:
-                item["id"] = renamed[i]
-        for i, item in enumerate(new):
-            if i in renamed or item["id"] not in used:
-                used.add(item["id"])
-                continue
-            # a new item whose numbered ID is taken gets the next free number of its kind
-            stem = re.sub(r"-\d+$", "", item["id"])
-            k = 1
-            while f"{stem}-{k}" in used:
-                k += 1
-            item["id"] = f"{stem}-{k}"
-            used.add(item["id"])
-        gone = [o["id"] for o in old_scanned if o["id"] not in taken]
+        centers = {o["id"]: item_center(o, wall_by_id, poly) for o in old}
+        pairs = [(math.dist(n["position"], centers[o["id"]]), i, o["id"])
+                 for i, n in enumerate(new) for o in old if o["kind"] == n["kind"] and centers[o["id"]]]
+        renamed = _assign(new, pairs)
+        _apply_ids(new, renamed, {o["id"] for o in old})
+        matched = set(renamed.values())
+        scanned = [o for o in old if str(o.get("label", "")).startswith("RoomPlan ")]
+        gone = [o["id"] for o in scanned if o["id"] not in matched]
         if gone:
             notes.append(f"no longer in the scan, so removed: {', '.join(gone)}")
-        kept = [o for o in old if not str(o.get("label", "")).startswith("RoomPlan ")]
+        kept = [o for o in old if o not in scanned and o["id"] not in matched]
         if kept:
             new.extend(kept)
             notes.append(f"kept {coll} added by hand: {', '.join(o['id'] for o in kept)}")
         room[coll] = new
 
 
-def carry_annotations(previous: dict, room: dict) -> None:
-    """Keep hand-added annotations and measured values ({v, src, ...}) on items whose ID survives a re-import."""
-    for coll in ("walls", "openings", "fixtures", "objects"):
-        old = {item.get("id"): item for item in previous.get(coll) or []}
-        for item in room.get(coll) or []:
-            before = old.get(item["id"])
-            if not before:
+def carry_annotations(previous: dict, room: dict, notes: list[str]) -> None:
+    """Copy hand-added facts and measured values from old items to the new items with the same ID."""
+    if isinstance(previous.get("ceiling_height"), dict):
+        room["ceiling_height"] = previous["ceiling_height"]
+    lost = []
+    for coll, keys in CARRIED.items():
+        new = {item["id"]: item for item in room.get(coll) or []}
+        for before in previous.get(coll) or []:
+            facts = {k: v for k, v in before.items() if k not in GEOMETRY
+                     and (k in keys or (isinstance(v, dict) and "v" in v and "src" in v))}
+            item = new.get(before.get("id"))
+            if item is None:
+                if facts:
+                    lost.append(before["id"])
                 continue
-            for k, v in before.items():
-                if k in CARRIED or (isinstance(v, dict) and "v" in v and "src" in v):
-                    item[k] = v
+            if item is before:
+                continue    # kept as is (hand-added, or no --usdz)
+            item.update(facts)
+    if lost:
+        notes.append("notes or tape values on items that are gone were not carried: " + ", ".join(lost))
 
 
 def _plain(value: Any) -> Any:
@@ -618,6 +692,10 @@ def main(argv: list[str] | None = None) -> int:
 
     zones = None
     previous = yaml.safe_load(args.out.read_text(encoding="utf-8")) if args.out.exists() else None
+    if previous and args.force:
+        print("WARN: --force starts the room file over: zones, IDs, notes, tape values and hand-added items in "
+              f"{args.out} are not carried over (they belong to the old frame)", file=sys.stderr)
+        previous = None
     zones_src = yaml.safe_load(args.zones_from.read_text(encoding="utf-8")) if args.zones_from else previous
     if zones_src:
         zones = zones_src.get("zones")
@@ -628,16 +706,16 @@ def main(argv: list[str] | None = None) -> int:
     res = import_scan(scan, boxes, floor_z, room_id=args.room_id, room_name=args.room_name, floor=args.floor,
                       evidence=args.evidence, date=date, origin_wall=args.origin_wall, rotation=args.rotation,
                       zones=_plain(zones) if zones else None)
-    if previous and not args.force:
+    if previous:
         try:
             check_same_frame(previous, res.room)
         except FrameMismatch as exc:
             print(f"STOP: {exc}", file=sys.stderr)
             return 3
-    if previous and not args.force:
         before = len(res.notes)
-        reconcile(_plain(previous), res.room, res.notes, bool(boxes))
-        carry_annotations(_plain(previous), res.room)
+        old = _plain(previous)
+        reconcile(old, res.room, res.notes, bool(boxes))
+        carry_annotations(old, res.room, res.notes)
         if len(res.notes) > before:
             res.room["notes"] += " Re-import: " + " ".join(n[0].upper() + n[1:] + "." for n in res.notes[before:])
     header = (f"# Generated by scripts/import_roomtrace.py from {args.evidence}. Re-import rather than hand-edit\n"
@@ -662,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
           f"wrote {args.out}: {summary['walls']} walls, {summary['openings']} openings, "
           f"{summary['fixtures']} fixtures, {summary['objects']} objects; rotation {summary['rotation_deg']}°; "
           f"area {summary['area_sqft']} sq ft ({summary['area_vs_scan_pct']}% vs the scan)")
-    if res.scan_area_in2 is None:
+    if not res.scan_area_in2:
         print("WARN: the scan reports no floor area, so the GT-01 area check was skipped", file=sys.stderr)
     if res.area_diff_pct is not None and abs(res.area_diff_pct) > 1:
         print("WARN: the imported outline's area is more than 1% off the scan's area (GT-01)", file=sys.stderr)

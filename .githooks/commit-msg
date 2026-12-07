@@ -1,0 +1,4 @@
+#!/bin/sh
+# Privacy guard on commit messages (SPEC §14). Enabled with: git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)"
+exec python3 "$root/scripts/privacy_guard.py" --commit-msg "$1"

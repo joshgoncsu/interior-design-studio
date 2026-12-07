@@ -34,6 +34,17 @@ This repo is the **engine**: specification, schema, rules, scripts, agent defini
 
 Real house data (address, measurements, photos, scans, documents) never goes in this repo. See SPEC §14.
 
+`scripts/privacy_guard.py` enforces this. It blocks:
+
+- photos, scans, documents and archives, by extension or by file signature
+- other binaries, Git LFS pointers, and data files outside `sample-house/`
+- real-capture model data, street addresses, coordinates, and any string on the private denylist
+
+It never prints what it matched. It runs:
+
+- **On every commit and commit message**, once enabled in a clone: `git config core.hooksPath .githooks`. It reads the denylist from the private data repo when that repo is cloned next to this one.
+- **In CI** on every push and PR, over the current files and every commit in the range. CI **fails until the repo secret `PRIVACY_DENYLIST` is set** (one private string per line). On PRs it uses the base branch's copy of the guard.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Third-party credits are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

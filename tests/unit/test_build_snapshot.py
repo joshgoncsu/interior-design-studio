@@ -86,14 +86,53 @@ def test_missing_height_is_drawn_with_a_default_but_flagged(house):
 def test_checklist_only_for_rooms_with_a_kitchen_zone_and_links_to_model_ids():
     s = snap()
     assert set(s["checklists"]) == {"kitchen"}
-    k = room(s, "kitchen")
-    known = {"kitchen"} | {e["id"] for key in ("walls", "openings", "items", "zones") for e in k[key]}
     items = s["checklists"]["kitchen"]["items"]
     assert 1 <= len(items) <= 10
     for it in items:
-        assert it["entities"] and set(it["entities"]) <= known
+        # an entity-field target names its entity; only room-level targets fall back to the room
+        expected = {t.split(".", 1)[0] for t in it["targets"] if "." in t}
+        if expected:
+            assert set(it["entities"]) == expected, it
+        else:
+            assert it["entities"], it
     aisle = next(it for it in items if it["targets"][0].endswith("-aisle"))
-    assert aisle["entities"] == ["kitchen-island"]
+    assert aisle["entities"] == ["kitchen-island", "kitchen-range"]
+
+
+def test_island_ids_without_the_room_prefix_keep_their_clearances(house):
+    def rename(d):
+        for f in d["fixtures"]:
+            if f["id"] == "kitchen-island":
+                f["id"] = "island-1"
+    edit_yaml(house / "rooms/kitchen.yaml", rename)
+    s = snap(house)
+    isl = item(room(s, "kitchen"), "island-1")
+    assert isl["clearances"] and all(c["target"].startswith("kitchen:island-1-") for c in isl["clearances"])
+    aisle = next(it for it in s["checklists"]["kitchen"]["items"] if it["targets"][0].endswith("-aisle"))
+    assert aisle["entities"][0] == "island-1"
+
+
+def test_rotated_freestanding_footprint(house):
+    def turn(d):
+        next(f for f in d["fixtures"] if f["id"] == "kitchen-island")["rotation"] = 90
+    edit_yaml(house / "rooms/kitchen.yaml", turn)
+    fp = item(room(snap(house), "kitchen"), "kitchen-island")["footprint"]
+    xs, ys = [p[0] for p in fp], [p[1] for p in fp]
+    assert (round(max(xs) - min(xs), 2), round(max(ys) - min(ys), 2)) == (36.0, 60.0)
+    assert (round(sum(xs) / 4, 2), round(sum(ys) / 4, 2)) == (72.0, 60.0)
+
+
+def test_tape_that_disagrees_with_the_model_keeps_the_model_value_as_a_conflict(house):
+    (house / "measurements/tape-sample-2.yaml").write_text(yaml.safe_dump({
+        "id": "tape-sample-2", "date": "2026-01-11", "method": "tape", "evidence": "ev-tape-sample",
+        "checks": [{"id": "c1", "target": "kitchen-w4.length", "value": 150},
+                   {"id": "c2", "target": "kitchen-w3.length", "value": 168.5}]}))
+    k = room(snap(house), "kitchen")
+    w4 = next(w for w in k["walls"] if w["id"] == "kitchen-w4")["length"]
+    assert (w4["v"], w4["src"]) == (150.0, bs.TAPE)
+    assert (w4["conflict"]["v"], w4["conflict"]["delta"], w4["conflict"]["conf"]) == (144.0, 6.0, "M")
+    w3 = next(w for w in k["walls"] if w["id"] == "kitchen-w3")["length"]
+    assert w3["v"] == 168.5 and "conflict" not in w3          # within the ±1 in tolerance
 
 
 def test_refuses_a_model_with_validation_errors(house, capsys):

@@ -69,6 +69,7 @@ class Item:
     minutes: float
     current: dict[str, float] = field(default_factory=dict)   # model value per target, if any
     tightness: float = 0.0    # smaller = tighter (aisles), for ordering inside a priority
+    entities: list[str] = field(default_factory=list)   # model IDs the item measures (viewer links)
 
     def key(self) -> tuple:
         return (CONF_RANK[self.conf], self.priority, self.tightness)
@@ -213,7 +214,8 @@ def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly)
                 what=f"Island {side} side to {PLAIN.get(f['kind'], f['kind'])}",
                 where=f"From the island's {side} countertop edge straight across to {describe(f, walls, openings)}.",
                 rules=["KIT-01", "KIT-02", "KIT-03"] + (["KIT-13"] if f["kind"] in FACE else []),
-                conf=conf, priority=1, minutes=1, current={target: round(gap, 1)}, tightness=gap))
+                conf=conf, priority=1, minutes=1, current={target: round(gap, 1)}, tightness=gap,
+                entities=[isl["id"], f["id"]]))
     return items
 
 
@@ -223,7 +225,8 @@ def missing_sink(room, fixtures) -> list[Item]:
     target = f"{room['id']}:sink-center-offset"
     return [Item(targets=[target], what="Sink location (the scan didn't find a sink)",
                  where="Along the counter from the nearest corner to the center of the sink; note which wall it's on.",
-                 rules=["KIT-07", "KIT-08", "KIT-09", "KIT-10"], conf=None, priority=1, minutes=1)]
+                 rules=["KIT-07", "KIT-08", "KIT-09", "KIT-10"], conf=None, priority=1, minutes=1,
+                 entities=[room["id"]])]
 
 
 def doorways(room, zone_poly, openings, walls, fixtures) -> list[Item]:
@@ -250,7 +253,7 @@ def doorways(room, zone_poly, openings, walls, fixtures) -> list[Item]:
         items.append(Item(targets=[target],
                           what=f"{kind} on wall {wall_label(o['wall'])}{wall_hint(o['wall'], fixtures, openings, walls)}{lead}",
                           where="Clear width inside the frame, jamb to jamb.", rules=["KIT-04"], conf=conf,
-                          priority=2, minutes=1, current={target: num(o["width"])}))
+                          priority=2, minutes=1, current={target: num(o["width"])}, entities=[o["id"]]))
     return items
 
 
@@ -263,7 +266,7 @@ def ceiling(room, zone_name) -> list[Item]:
     return [Item(targets=[target], what="Ceiling height",
                  where=f"Floor to ceiling in the middle of the {zone_name}, away from any soffit.",
                  rules=["geometry"], conf=conf, priority=3, minutes=1,
-                 current={target: num(value)} if value is not None else {})]
+                 current={target: num(value)} if value is not None else {}, entities=[room["id"]])]
 
 
 def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
@@ -279,7 +282,7 @@ def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
         items.append(Item(targets=targets, what="Island size and height",
                           where=where[0].upper() + where[1:] + ".",
                           rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
-                          current={t: num(isl.get(k)) for t, k in zip(targets, need)}))
+                          current={t: num(isl.get(k)) for t, k in zip(targets, need)}, entities=[isl["id"]]))
     return items
 
 
@@ -316,7 +319,7 @@ def zone_walls(room, zone_poly, walls, fixtures, openings, shapes) -> list[Item]
         items.append(Item(targets=[target],
                           what=f"Wall {wall_label(w['id'])}{wall_hint(w['id'], fixtures, openings, walls)} length",
                           where=where, rules=["geometry", "GT-02"], conf=conf, priority=5, minutes=2,
-                          current={target: round(-neg_len, 1)}))
+                          current={target: round(-neg_len, 1)}, entities=[w["id"]]))
     return items
 
 
@@ -339,7 +342,8 @@ def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> l
         where = ", then ".join(steps[k] for k in need)
         items.append(Item(targets=targets, what=f"Window on wall {wall_label(o['wall'])}",
                           where=where[0].upper() + where[1:] + ".", rules=["WIN-01"], conf=lowest(*need.values()),
-                          priority=6, minutes=1.5, current={t: num(o.get(k)) for t, k in zip(targets, need)}))
+                          priority=6, minutes=1.5, current={t: num(o.get(k)) for t, k in zip(targets, need)},
+                          entities=[o["id"]]))
     return items
 
 

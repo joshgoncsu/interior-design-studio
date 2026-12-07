@@ -10,6 +10,9 @@ The snapshot holds the house model's geometry in a form the page only has to dra
     nearest enclosing `prov`), so the detail panel can show source, date and confidence;
   * island clearances (the aisle gaps the capture checklist computes), replaced by the
     taped value once a tape session has measured them;
+  * a taped value that differs from the model by more than the ±1 in tolerance (SPEC §4.4)
+    keeps the model's value beside it as a `conflict`, so the page can flag it instead of
+    quietly showing only one number;
   * the capture checklist (CAP-37) for every room with a kitchen zone.
 
 It refuses to build from a model that has validation errors, and it won't write a real
@@ -34,7 +37,7 @@ from typing import Any
 from shapely.geometry import Point, Polygon
 
 from capture_checklist import CONF_RANK, build as build_checklist, footprint, island_aisles
-from validate import ENGINE_ROOT, load_yaml, num, polygon_area, validate
+from validate import DEFAULT_TOLERANCE_IN, ENGINE_ROOT, build_validators, load_yaml, num, polygon_area, validate
 
 SNAPSHOT_VERSION = 1
 TAPE = "tape"          # provenance source for values taken from tape or laser sessions
@@ -85,6 +88,18 @@ def value(raw: Any, *provs: dict | None) -> dict | None:
     return {"v": r2(v), **resolve(*provs)}
 
 
+def with_tape(key: str, model: dict | None, taped: dict[str, dict]) -> dict | None:
+    """The taped value for a target if there is one, else the model's. A taped value more than the
+    tolerance away from a model value from another source carries that value as a conflict."""
+    t = taped.get(key)
+    if t is None:
+        return model
+    if model is not None and model["src"] != TAPE and abs(t["v"] - model["v"]) > DEFAULT_TOLERANCE_IN:
+        t = {**t, "conflict": {"v": model["v"], "src": model["src"], "ref": model.get("ref"),
+                               "date": model.get("date"), "conf": model["conf"], "delta": r2(t["v"] - model["v"])}}
+    return t
+
+
 def lowest_conf(*confs: str | None) -> str:
     known = [c for c in confs if c]
     return min(known, key=lambda c: CONF_RANK[c]) if known else "L"
@@ -133,7 +148,7 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
         "outline": [[r2(x), r2(y)] for x, y in poly],
         "bounds": [r2(min(xs)), r2(min(ys)), r2(max(xs)), r2(max(ys))],
         "area_sqft": r2(polygon_area(poly) / 144.0),
-        "ceiling": taped.get(f"{room['id']}.ceiling_height") or value(room.get("ceiling_height"), rp),
+        "ceiling": with_tape(f"{room['id']}.ceiling_height", value(room.get("ceiling_height"), rp), taped),
         "zones": [], "walls": [], "openings": [], "items": [],
     }
     if room.get("notes"):
@@ -149,8 +164,8 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
     for w in room.get("walls", []):
         geom = math.dist(w["from"], w["to"])
         wp = w.get("prov")
-        length = (taped.get(f"{w['id']}.length") or value(w.get("length"), wp, rp)
-                  or {"v": r2(geom), **resolve(wp, rp)})
+        length = with_tape(f"{w['id']}.length", value(w.get("length"), wp, rp) or {"v": r2(geom), **resolve(wp, rp)},
+                           taped)
         wall = {"id": w["id"], "a": [r2(c) for c in w["from"]], "b": [r2(c) for c in w["to"]],
                 "out": wall_out_normal(w["from"], w["to"], room_poly), "length": length,
                 "height": value(w.get("height"), wp, rp), "thickness": value(w.get("thickness"), wp, rp),
@@ -168,14 +183,14 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
         ux, uy = (bx - ax) / L, (by - ay) / L
         off, width = num(o["offset"]) or 0.0, num(o["width"]) or 0.0
         op = o.get("prov")
-        wv = taped.get(f"{o['id']}.width") or value(o["width"], op, rp)
+        wv = with_tape(f"{o['id']}.width", value(o["width"], op, rp), taped)
         opening = {"id": o["id"], "kind": o["kind"], "wall": o["wall"],
                    "a": [r2(ax + ux * off), r2(ay + uy * off)],
                    "b": [r2(ax + ux * (off + width)), r2(ay + uy * (off + width))],
                    "offset": value(o["offset"], op, rp), "width": wv,
-                   "height": taped.get(f"{o['id']}.height") or value(o.get("height"), op, rp),
-                   "sill": taped.get(f"{o['id']}.sill") or value(o.get("sill"), op, rp),
-                   "head": taped.get(f"{o['id']}.head") or value(o.get("head"), op, rp),
+                   "height": with_tape(f"{o['id']}.height", value(o.get("height"), op, rp), taped),
+                   "sill": with_tape(f"{o['id']}.sill", value(o.get("sill"), op, rp), taped),
+                   "head": with_tape(f"{o['id']}.head", value(o.get("head"), op, rp), taped),
                    "conf": wv["conf"]}
         for key in ("to", "notes"):
             if o.get(key):
@@ -198,7 +213,7 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
 
 def build_item(cls: str, it: dict, shape: Polygon, rp: dict, taped: dict[str, dict], clearances: list) -> dict:
     ip = it.get("prov")
-    dims = {k: taped.get(f"{it['id']}.{k}") or value(it.get(k), ip, rp) for k in ("width", "depth", "height")}
+    dims = {k: with_tape(f"{it['id']}.{k}", value(it.get(k), ip, rp), taped) for k in ("width", "depth", "height")}
     mount = value(it.get("mount_height"), ip, rp) if cls == "fixture" else None
     if mount is not None:
         dims["mount_height"] = mount
@@ -210,10 +225,12 @@ def build_item(cls: str, it: dict, shape: Polygon, rp: dict, taped: dict[str, di
     for k in ("position", "offset"):
         if k in it:
             confs.append(resolve(it[k] if isinstance(it[k], dict) else None, ip, rp)["conf"])
-    item = {"id": it["id"], "cls": cls, "kind": kind, "name": name_of(kind), "zone": it.get("zone"),
+    name = it["label"] if kind == "other" and it.get("label") else name_of(kind)
+    item = {"id": it["id"], "cls": cls, "kind": kind, "name": name, "zone": it.get("zone"),
             "wall": it.get("wall"),
             "footprint": [[r2(x), r2(y)] for x, y in list(shape.exterior.coords)[:4]],
-            "z0": r2(z0), "z1": r2(z0 + h), "height_known": height_known, "dims": dims,
+            "z0": r2(z0), "z1": r2(z0 + h), "height_known": height_known,
+            "mount_known": mount is not None or z0 == 0, "dims": dims,
             "prov": resolve(ip, rp), "conf": lowest_conf(*confs)}
     if it.get("label"):
         item["label"] = it["label"]
@@ -230,11 +247,10 @@ def island_clearances(room, fixtures, shapes, walls, room_poly, taped) -> dict[s
     rp = room["prov"]
     for aisle in island_aisles(room, None, fixtures, shapes, walls, room.get("openings", []), room_poly):
         target = aisle.targets[0]
-        label = target.split(":", 1)[1]
-        island_id = f"{room['id']}-{label.rsplit('-', 2)[0]}"
-        v = taped.get(target) or {"v": r2(aisle.current[target]), "src": DERIVED, "ref": rp.get("ref"),
-                                  "date": rp.get("date"), "conf": aisle.conf or "L",
-                                  "note": "Computed from the positions and depths of the two items"}
+        island_id = aisle.entities[0]
+        computed = {"v": r2(aisle.current[target]), "src": DERIVED, "ref": rp.get("ref"), "date": rp.get("date"),
+                    "conf": aisle.conf or "L", "note": "Computed from the positions and depths of the two items"}
+        v = with_tape(target, computed, taped)
         text = aisle.what.removeprefix("Island ")
         out.setdefault(island_id, []).append({"label": text[:1].upper() + text[1:], "target": target, "value": v})
     return out
@@ -242,25 +258,13 @@ def island_clearances(room, fixtures, shapes, walls, room_poly, taped) -> dict[s
 
 # --------------------------------------------------------------------------- checklist
 
-def checklist_entities(item: dict, room_id: str, known: set[str]) -> list[str]:
-    ids: list[str] = []
-    for t in item["targets"]:
-        if "." in t:
-            eid = t.split(".", 1)[0]
-        else:
-            label = t.split(":", 1)[1]
-            eid = f"{room_id}-{label.rsplit('-', 2)[0]}" if label.endswith("-aisle") else room_id
-        ids.append(eid if eid in known else room_id)
-    return list(dict.fromkeys(ids))
-
-
 def room_checklist(model_dir: Path, room: dict, built: dict) -> dict | None:
     if not any(z.get("kind") == "kitchen" for z in room.get("zones", [])):
         return None
     cl = build_checklist(model_dir, room["id"])
     known = {room["id"]} | {e["id"] for k in ("walls", "openings", "items", "zones") for e in built[k]}
-    for it in cl["items"]:
-        it["entities"] = checklist_entities(it, room["id"], known)
+    for it in cl["items"]:   # the checklist names the model IDs each item measures
+        it["entities"] = [e for e in it.get("entities", []) if e in known] or [room["id"]]
     return cl
 
 
@@ -309,6 +313,12 @@ def build(model_dir: Path, built: str | None = None) -> dict:
     }
 
 
+def check_snapshot(snapshot: dict) -> list[str]:
+    """Schema problems in a built snapshot (the viewer relies on every field it promises)."""
+    v = build_validators()["viewer-snapshot.schema.json"]
+    return [f"ERROR SNAP-SCHEMA: {'/'.join(map(str, e.absolute_path)) or '(top)'}: {e.message}" for e in v.iter_errors(snapshot)]
+
+
 def inside(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
@@ -335,7 +345,13 @@ def main(argv: list[str] | None = None) -> int:
         print("snapshot not built: a real house's snapshot can't be written inside the engine repo (SPEC §14)",
               file=sys.stderr)
         return 2
-    text = json.dumps(build(args.model_dir, args.built), indent=1, ensure_ascii=False)
+    snapshot = build(args.model_dir, args.built)
+    problems = check_snapshot(snapshot)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        print("snapshot not built: it doesn't match schema/viewer-snapshot.schema.json", file=sys.stderr)
+        return 3
+    text = json.dumps(snapshot, indent=1, ensure_ascii=False)
     if args.out:
         args.out.write_text(text + "\n", encoding="utf-8")
     else:

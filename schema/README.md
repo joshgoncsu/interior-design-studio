@@ -13,6 +13,8 @@ The house model is a folder of YAML files (SPEC §5). The validator in `scripts/
 
 Shared definitions (IDs, dates, provenance, measured values) are in `common.schema.json`.
 
+`viewer-snapshot.schema.json` isn't part of the model. It describes what `scripts/build_snapshot.py` hands the viewer page (SPEC §7.3): the model's geometry ready to draw, with each value's resolved source, date and confidence. Snapshots of the real house are never written inside this repo.
+
 ## Conventions
 
 - **Units:** inches (decimal). **Frame:** x = plan east, y = plan north. Room outlines are lists of points, not closed.

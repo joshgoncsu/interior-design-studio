@@ -1,0 +1,117 @@
+"""Viewer snapshot builder (SPEC §7.3): geometry ready to draw, provenance on every value."""
+
+import json
+
+import pytest
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+from referencing import Registry, Resource
+from shapely.geometry import Point, Polygon
+
+import build_snapshot as bs
+from conftest import ENGINE_ROOT, SAMPLE, edit_yaml
+
+SCHEMAS = [json.loads(p.read_text()) for p in sorted((ENGINE_ROOT / "schema").glob("*.schema.json"))]
+REGISTRY = Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in SCHEMAS)
+SNAPSHOT_SCHEMA = json.loads((ENGINE_ROOT / "schema/viewer-snapshot.schema.json").read_text())
+
+
+def snap(model=SAMPLE):
+    return bs.build(model, built="2026-01-12")
+
+
+def room(s, rid):
+    return next(r for f in s["floors"] for r in f["rooms"] if r["id"] == rid)
+
+
+def item(r, iid):
+    return next(i for i in r["items"] if i["id"] == iid)
+
+
+def test_sample_snapshot_matches_its_schema():
+    v = Draft202012Validator(SNAPSHOT_SCHEMA, registry=REGISTRY, format_checker=FormatChecker())
+    errors = [f"{list(e.absolute_path)}: {e.message}" for e in v.iter_errors(snap())]
+    assert errors == []
+
+
+def test_taped_values_win_and_others_inherit_the_room_provenance():
+    k = room(snap(), "kitchen")
+    assert k["ceiling"]["src"] == bs.TAPE and k["ceiling"]["conf"] == "H"
+    w1 = next(w for w in k["walls"] if w["id"] == "kitchen-w1")
+    assert (w1["length"]["v"], w1["length"]["conf"]) == (168.12, "H")
+    w2 = next(w for w in k["walls"] if w["id"] == "kitchen-w2")     # taped in the session file only
+    assert (w2["length"]["v"], w2["length"]["src"], w2["length"]["conf"]) == (143.75, bs.TAPE, "H")
+    w4 = next(w for w in k["walls"] if w["id"] == "kitchen-w4")     # never taped: geometry, room provenance
+    assert (w4["length"]["v"], w4["length"]["conf"], w4["length"]["ref"]) == (144.0, "M", "ev-scan-sample")
+    isl = item(k, "kitchen-island")
+    assert isl["dims"]["width"]["ref"] == "ev-scan-sample" and isl["conf"] == "M"
+
+
+def test_island_clearances_use_the_taped_aisle_once_measured():
+    isl = item(room(snap(), "kitchen"), "kitchen-island")
+    by_target = {c["target"]: c["value"] for c in isl["clearances"]}
+    north = by_target["kitchen:island-north-aisle"]
+    assert (north["v"], north["src"], north["conf"]) == (42.0, bs.TAPE, "H")
+    east = by_target["kitchen:island-east-aisle"]
+    assert (east["v"], east["src"]) == (40.0, bs.DERIVED)
+
+
+def test_wall_normals_point_out_of_the_room():
+    for f in snap()["floors"]:
+        for r in f["rooms"]:
+            poly = Polygon(r["outline"])
+            for w in r["walls"]:
+                mx, my = (w["a"][0] + w["b"][0]) / 2, (w["a"][1] + w["b"][1]) / 2
+                assert not poly.contains(Point(mx + 2 * w["out"][0], my + 2 * w["out"][1])), w["id"]
+                assert poly.contains(Point(mx - 2 * w["out"][0], my - 2 * w["out"][1])), w["id"]
+
+
+def test_wall_mounted_fixtures_sit_on_their_wall_inside_the_room():
+    k = room(snap(), "kitchen")
+    sink = item(k, "kitchen-sink")          # wall w3 runs west along y = 144; 24 in deep
+    ys = sorted({p[1] for p in sink["footprint"]})
+    assert ys == [120.0, 144.0]
+    assert Polygon(k["outline"]).buffer(0.01).covers(Polygon(sink["footprint"]))
+    upper = item(k, "kitchen-wall-n2")
+    assert (upper["z0"], upper["z1"]) == (54.0, 84.0)
+
+
+def test_missing_height_is_drawn_with_a_default_but_flagged(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["objects"][0].pop("height"))
+    stool = item(room(snap(house), "kitchen"), "kitchen-stool-1")
+    assert stool["dims"]["height"] is None and stool["height_known"] is False
+    assert stool["z1"] == bs.OBJECT_HEIGHT
+
+
+def test_checklist_only_for_rooms_with_a_kitchen_zone_and_links_to_model_ids():
+    s = snap()
+    assert set(s["checklists"]) == {"kitchen"}
+    k = room(s, "kitchen")
+    known = {"kitchen"} | {e["id"] for key in ("walls", "openings", "items", "zones") for e in k[key]}
+    items = s["checklists"]["kitchen"]["items"]
+    assert 1 <= len(items) <= 10
+    for it in items:
+        assert it["entities"] and set(it["entities"]) <= known
+    aisle = next(it for it in items if it["targets"][0].endswith("-aisle"))
+    assert aisle["entities"] == ["kitchen-island"]
+
+
+def test_refuses_a_model_with_validation_errors(house, capsys):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d.pop("polygon"))
+    assert bs.main([str(house)]) == 1
+    assert "validation error" in capsys.readouterr().err
+
+
+def test_refuses_to_write_a_real_house_snapshot_inside_the_engine_repo(house, capsys):
+    out = ENGINE_ROOT / "snapshot-should-not-exist.json"
+    assert bs.main([str(house), "--out", str(out)]) == 2
+    assert not out.exists()
+    assert "engine repo" in capsys.readouterr().err
+
+
+def test_writes_to_a_file_outside_the_engine(house, tmp_path):
+    out = tmp_path / "snap.json"
+    assert bs.main([str(house), "--out", str(out), "--built", "2026-01-12"]) == 0
+    data = json.loads(out.read_text())
+    assert data["snapshot"] == 1 and data["built"] == "2026-01-12"
+    assert data["tape"] == {"sessions": 1, "checks": 6}

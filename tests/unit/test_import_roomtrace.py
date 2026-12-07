@@ -240,3 +240,79 @@ def test_reimport_never_gives_an_old_id_to_a_different_item(house, scan_files):
     again = by_id(run(house, *scan_files)["fixtures"])
     assert "scanned-base" not in again and "scanned-base-1" in again
     assert "notes" not in again["scanned-base-1"]
+
+
+def _write(tmp_path, scan, name="s.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(scan))
+    return path
+
+
+def test_reimport_of_a_slightly_longer_capture_keeps_the_new_geometry(house, scan_files, tmp_path):
+    room = run(house, *scan_files)
+    out = house / "rooms/scanned.yaml"
+    room["walls"][0]["notes"] = "Exterior wall"
+    out.write_text(yaml.safe_dump(room, sort_keys=False))
+    longer = make_scan()
+    scale = (W + 3) / W                               # the room scanned 3 in bigger (within the 6 in frame check)
+    for p in [w[k] for w in longer["floorPlan"]["walls"] for k in ("startPoint", "endPoint")] + \
+            longer["floorPlan"]["floorPolygon"]["points"]:
+        p["x"], p["y"] = 50 + (p["x"] - 50) * scale, -30 + (p["y"] + 30) * scale
+    for w in longer["floorPlan"]["walls"]:
+        w["length"] *= scale
+    longer["floorPlan"]["area"] *= scale * scale
+    again = run(house, _write(tmp_path, longer))
+    w1 = by_id(again["walls"])["scanned-w1"]
+    assert w1["to"][1] == pytest.approx(W + 3, abs=0.6)   # new end point, not the old one
+    assert w1["notes"] == "Exterior wall"
+    assert validate(house).errors == []
+
+
+def test_wall_and_opening_facts_follow_geometry_not_scan_order(house, scan_files, tmp_path):
+    room = run(house, scan_files[0])
+    out = house / "rooms/scanned.yaml"
+    by_id(room["walls"])["scanned-w1"]["notes"] = "Has the back door"
+    by_id(room["openings"])["scanned-w1-door1"]["notes"] = "Back door"
+    out.write_text(yaml.safe_dump(room, sort_keys=False))
+    reordered = make_scan()
+    w = reordered["floorPlan"]["walls"]
+    reordered["floorPlan"]["walls"] = [w[1], w[2], w[3], w[0], w[4]]   # RoomPlan listed the walls in another order
+    again = run(house, _write(tmp_path, reordered), None, "--origin-wall", "4")   # same corner as before
+    walls, ops = by_id(again["walls"]), by_id(again["openings"])
+    assert walls["scanned-w1"]["notes"] == "Has the back door"          # the same wall, by its ends
+    assert walls["scanned-w1"]["from"] == [0.0, 0.0]
+    assert ops["scanned-w1-door1"]["notes"] == "Back door"
+    assert ops["scanned-w1-door1"]["wall"] == "scanned-w1"
+    assert validate(house).errors == []
+
+
+def test_force_starts_over(house, scan_files, tmp_path, capsys):
+    zones = tmp_path / "zones.yaml"
+    zones.write_text(yaml.safe_dump({"zones": [
+        {"id": "scanned-all", "name": "All", "kind": "kitchen", "polygon": [[0, 0], [180, 0], [180, 240], [0, 240]]}]}))
+    run(house, *scan_files, "--zones-from", str(zones))
+    room = run(house, *scan_files, "--force")
+    assert "zones" not in room
+    assert "starts the room file over" in capsys.readouterr().err
+
+
+def test_scan_finding_a_hand_added_item_doesnt_duplicate_it(house, scan_files):
+    room = run(house, *scan_files)
+    out = house / "rooms/scanned.yaml"
+    isl = by_id(room["fixtures"])["scanned-island"]
+    room["fixtures"] = [f for f in room["fixtures"] if f["id"] != "scanned-island"]
+    room["fixtures"].append({"id": "scanned-kitchen-island", "kind": "island", "position": isl["position"],
+                             "width": 60, "depth": 36, "notes": "Added by hand before the scan saw it"})
+    out.write_text(yaml.safe_dump(room, sort_keys=False))
+    islands = [f for f in run(house, *scan_files)["fixtures"] if f["kind"] == "island"]
+    assert [f["id"] for f in islands] == ["scanned-kitchen-island"]
+    assert islands[0]["notes"] == "Added by hand before the scan saw it"
+    assert islands[0]["label"].startswith("RoomPlan ")                 # geometry now from the scan
+
+
+def test_opening_on_a_stub_wall_without_a_center_point(house, tmp_path):
+    scan = make_scan()
+    scan["floorPlan"]["doors"].append({"wallID": "wall-stub", "width": 4.0, "height": 80.0, "offsetFromWallStart": 3.0})
+    room = run(house, _write(tmp_path, scan))
+    door = by_id(room["openings"])["scanned-w3-door1"]
+    assert door["offset"] == pytest.approx(1.0, abs=0.05)              # 3 in along the stub, from the same corner

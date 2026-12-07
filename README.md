@@ -6,8 +6,8 @@ This repo is the **engine**: specification, schema, rules, scripts, agent defini
 
 ## Status
 
-- **Spec:** [SPEC.md](SPEC.md), v1.2 (approved by the owner 2026-12-06).
-- **Current phase:** MVP Phase 0 (foundations). See SPEC §12.
+- **Spec:** [SPEC.md](SPEC.md), v1.4 draft (v1.3 approved 2026-12-07).
+- **Current phase:** MVP Phase 2 (viewer). See SPEC §12.
 
 ## How it works (short version)
 
@@ -28,7 +28,7 @@ This repo is the **engine**: specification, schema, rules, scripts, agent defini
 | `tests/` | Unit tests and golden tests (SPEC §11) |
 | `agents/`, `SKILL.md` | Agent contracts and the studio skill |
 | `rules/` | Design rule tables (from Phase 3) |
-| `viewer/` | Phone-first 2D/3D viewer (from Phase 2) |
+| `viewer/` | Phone-first viewer page: plan, 3D, details, capture checklist. `scripts/build_viewer.py` builds it with the model's snapshot inlined |
 
 ## Privacy
 

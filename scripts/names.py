@@ -2,11 +2,16 @@
 
 Both the rules checker and the capture checklist use it, so the owner sees one name per thing. Names are built from
 kind words, walls and places, never from a scanner label or an ID. Start: kind plus wall (``the base cabinet on wall
-W3 (behind the sink)``), or just the kind for a freestanding item. When two things share a name:
-  1. add the width: ``the 36-in tall cabinet``
-  2. else the order from a corner (a wall's items, as you face them), or the nearer wall (freestanding things)
-  3. else the nearest other thing that has a name of its own: ``next to the sink``
-  4. else ``(2nd of 3)`` by position, which always tells them apart.
+W3 (behind the sink)``), or just the kind for a freestanding item. When two things share a name, use what someone
+standing in the room can find, in this order:
+  1. width, only when every pair differs by 3 in or more (smaller differences are within scan tolerance), in whole
+     inches: ``the 36-in tall cabinet``
+  2. for things on one wall, their order along it: openings are left or right as you face the wall, fixtures are
+     1st, 2nd... from a corner of the wall
+  3. for free things, the nearest landmark that has a name of its own: ``the chair nearest the door on wall W4``,
+     ``the stool at the island's west end``; else the nearer wall: ``the island nearer wall W2``
+  4. else compass position within the group: ``the north-west chair``; three in a row are ``the southernmost chair``,
+     ``the chair 2nd from the south``, ``the northernmost chair``.
 Rooms are shown by name (``the door to the hall``). A wall hint that repeats the item (``the range ... (behind the
 range)``) is dropped. ``hints=False`` leaves the wall hints out, for short lines.
 """
@@ -14,10 +19,11 @@ range)``) is dropped. ``hints=False`` leaves the wall hints out, for short lines
 from __future__ import annotations
 
 import math
+import re
 
 from shapely.geometry import LineString, Point, Polygon
 
-from capture_checklist import footprint, wall_hint, wall_label
+from capture_checklist import compass, footprint, wall_hint, wall_label
 from validate import num
 
 KIND_WORDS = {"base-cabinet": "base cabinet", "wall-cabinet": "wall cabinet", "refrigerator": "fridge",
@@ -120,29 +126,32 @@ class Namer:
         for b, ids in groups.items():
             if len(ids) > 1:
                 final.update(self._tell_apart(ids, by_id, parts, base))
-        # a last guard: anything still sharing a name gets its place in line
+        # last guard, for things on the very same spot: say which is the second one there
         seen: dict[str, list[str]] = {}
         for i, n in final.items():
             seen.setdefault(n, []).append(i)
         for n, ids in seen.items():
-            if len(ids) > 1:
-                for k, i in enumerate(sorted(ids, key=lambda x: self._key(by_id[x])), 1):
-                    final[i] = f"{n} ({ordinal(k)} of {len(ids)})"
+            for k, i in enumerate(sorted(ids, key=lambda x: self._key(by_id[x]))[1:], 2):
+                final[i] = f"{n}, another one at the same spot" if k == 2 else f"{n}, one more at the same spot"
         self.names = final
 
     def _key(self, item: dict):
         c = self._centre(item) or (0.0, 0.0)
         return (round(c[0], 1), round(c[1], 1), item["id"])
 
+    def _compass8(self, dx: float, dy: float) -> str:
+        a = math.degrees(math.atan2(dy, dx)) % 360
+        return ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"][int(((a + 22.5) % 360) // 45)]
+
     def _tell_apart(self, ids: list[str], by_id: dict, parts: dict, base: dict) -> dict[str, str]:
         items = [by_id[i] for i in ids]
-        # 1. width
-        widths = [round(num(it.get("width")) or 0, 1) for it in items]
-        if len(set(widths)) == len(widths) and all(widths):
-            return {i: f"the {w:g}-in {parts[i][0]}{parts[i][1]}" for i, w in zip(ids, widths)}
-        # 2. order from a corner, or the nearer wall
-        on_wall = [it for it in items if it.get("wall") in self.walls and "wall" in it]
-        if len(on_wall) == len(items) and len({it["wall"] for it in items}) == 1:
+        one_wall = all(it.get("wall") in self.walls for it in items) and len({it["wall"] for it in items}) == 1
+        # 1. width: only when it is findable on site (3 in or more apart)
+        widths = sorted(num(it.get("width")) or 0 for it in items)
+        if all(widths) and all(b - a >= 3 for a, b in zip(widths, widths[1:])):
+            return {i: f"the {round(num(by_id[i].get('width')))}-in {parts[i][0]}{parts[i][1]}" for i in ids}
+        # 2. order along the wall
+        if one_wall:
             if items[0] in self.openings:
                 geo = {it["id"]: self._opening_geo(it) for it in items}
                 if all(geo.values()):
@@ -160,20 +169,56 @@ class Namer:
             end = f"the corner with wall {wall_label(ends[0]['id'])}" if ends else "the start of the wall"
             order = sorted(items, key=lambda it: (self._along(it), it["id"]))
             return {it["id"]: f"{base[it['id']]}, {ordinal(k + 1)} from {end}" for k, it in enumerate(order)}
+        # 3. free things: the nearest landmark, else the nearer wall
+        unique = {i: n for i, n in base.items() if list(base.values()).count(n) == 1 and self._centre(by_id[i])}
+        lm: dict[str, str | None] = {}
+        for it in items:
+            c = self._centre(it)
+            cands = [(math.dist(c, self._centre(by_id[o])), o) for o in unique if c and o != it["id"]]
+            lm[it["id"]] = min(cands)[1] if cands else None
+        if None not in lm.values():
+            named = {i: self._near(parts[i][0], by_id[i], lm[i], by_id, base) for i in ids}
+            if len(set(named.values())) == len(named):
+                return named
         if not any(it.get("wall") in self.walls for it in items):
             near = {it["id"]: self._nearest_wall(it) for it in items}
             if None not in near.values() and len(set(near.values())) == len(items):
                 return {i: f"the {parts[i][0]} nearer wall {wall_label(near[i])}" for i in ids}
-        # 3. the nearest other thing with a name of its own
-        unique = {i: n for i, n in base.items() if list(base.values()).count(n) == 1}
-        nxt = {}
-        for it in items:
-            c = self._centre(it)
-            cands = [(math.dist(c, self._centre(by_id[o])), o) for o in unique if c and self._centre(by_id[o]) and o != it["id"]]
-            nxt[it["id"]] = unique[min(cands)[1]] if cands else None
-        if None not in nxt.values() and len(set(nxt.values())) == len(items):
-            return {i: f"{base[i]} next to {nxt[i]}" for i in ids}
-        return {}                         # step 4 (place in line) is the guard in _build
+        # 4. compass position within the group
+        cs = {it["id"]: self._centre(it) for it in items}
+        if all(cs.values()):
+            mx = sum(c[0] for c in cs.values()) / len(cs)
+            my = sum(c[1] for c in cs.values()) / len(cs)
+            tags = {i: self._compass8(c[0] - mx, c[1] - my) if math.dist(c, (mx, my)) > 0.5 else "middle" for i, c in cs.items()}
+            if len(set(tags.values())) == len(tags):
+                return {i: f"the {tags[i]} {parts[i][0]}" if tags[i] != "middle" else f"the middle {parts[i][0]}" for i in ids}
+            # still alike (three in a row): order them along the direction they are most spread out in
+            spread_y = max(c[1] for c in cs.values()) - min(c[1] for c in cs.values())
+            spread_x = max(c[0] for c in cs.values()) - min(c[0] for c in cs.values())
+            axis, low, high = (1, "south", "north") if spread_y >= spread_x else (0, "west", "east")
+            order = sorted(items, key=lambda it: (round(cs[it["id"]][axis], 1), it["id"]))
+            if len({round(cs[it["id"]][axis], 1) for it in items}) == len(items):
+                out = {}
+                for k, it in enumerate(order):
+                    kw = parts[it["id"]][0]
+                    out[it["id"]] = (f"the {low}ernmost {kw}" if k == 0 else f"the {high}ernmost {kw}" if k == len(order) - 1
+                                     else f"the {kw} {ordinal(k + 1)} from the {low}")
+                return out
+        return {}
+
+    def _near(self, kw: str, item: dict, lm_id: str, by_id: dict, base: dict) -> str:
+        lm = by_id[lm_id]
+        if lm["kind"] in ("island", "peninsula") and lm_id not in self.openings:
+            shape = footprint(lm, self.walls, self.poly)
+            c, ic = self._centre(item), self._centre(lm)
+            if shape is not None and c and ic:
+                x0, y0, x1, y1 = shape.bounds
+                dx, dy = c[0] - ic[0], c[1] - ic[1]
+                long_x = (x1 - x0) >= (y1 - y0)
+                end = abs(dx) / max(x1 - x0, 1e-6) >= abs(dy) / max(y1 - y0, 1e-6)
+                side = compass(dx, dy)
+                return f"the {kw} at the island's {side} {'end' if (end == long_x) else 'side'}"
+        return f"the {kw} nearest {re.sub(r' [(].*?[)]', '', base[lm_id])}"
 
     def name(self, item_id: str) -> str:
         return self.names[item_id]

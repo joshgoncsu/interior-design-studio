@@ -22,8 +22,8 @@ Work aisle or walkway (KIT-01/02 against KIT-03)
   passage in the kitchen: the front of a fixture or island (or the part of one) that has no work fixture facing it,
   and what it meets instead is a wall, a passage opening or a piece of furniture. Nobody works on the far side, so
   KIT-03 applies. One fixture edge can be both: its stretch that faces a counter is a work aisle, and the rest of
-  it is a walkway. Fixture depth is the body depth, so a handle or a door face adds an inch or two a tape reading
-  would include; the capture checklist asks for taped aisles at the door face for that reason.
+  it is a walkway. Aisles are measured face to face: counter edges and appliance or cabinet faces (a scan has no handles, and
+  the capture checklist asks for tape readings the same way, so tape and scan compare).
 
 Heights: items stand at different heights (z). A wall cabinet over a base cabinet, a hood over a range, and a
 microwave over a range overlap in plan but not in space, so z ranges (mount_height to mount_height + height)
@@ -64,8 +64,8 @@ RULE_FILES = ("kitchen.yaml", "general.yaml")   # the rule tables; other files i
 SEVERITIES = ("ERROR", "WARN", "INFO", "SKIP")
 # Defaults for studio values that normally come from the rules files (a rules folder without them still works).
 DEFAULTS = {"ignore_in": 0.25, "as_built_margin_in": 2.0, "facing_cutoff_deg": 10.0, "min_facing_overlap_in": 6.0,
-            "lookahead_in": 72.0}
-MIN_WALKWAY_SPAN_IN = 12.0   # a stretch of front shorter than this isn't a passage
+            "lookahead_in": 72.0, "min_span_in": 12.0, "doorway_strip_in": 3.0, "nested_fraction": 0.9, "low_z_in": 30.0,
+            "mouth_in": 60.0, "seed_in": 30.0, "pinch_group_in": 12.0}
 DEFAULT_DOOR_HEIGHT_IN = 80.0
 SEATING = {"stool", "barstool", "bar-stool", "chair", "bench"}      # tucked under counters and tables: not obstacles
 TABLES = ("table", "desk", "counter")                               # object kinds seating tucks under
@@ -77,8 +77,8 @@ APPLIANCE_DOORS = APPLIANCE_DOOR_KINDS
 # Planned items are proposals (and, later, scenario edits, which use `proposal`); everything else, including
 # assumed and missing, describes the house as built. See Ctx.conflict_severity for how that decides severity.
 PLANNED_SRC = {"proposal"}
+FRONT_SRC = {"owner", "proposal"}      # who may say which way a freestanding appliance faces
 AS_BUILT_SRC = {"scan", "tape", "photo", "doc", "owner", "derived"}
-LOW_Z_IN = 30.0          # items whose underside is higher than this don't stop a person at floor level (default)
 
 
 class DataError(Exception):
@@ -278,10 +278,9 @@ class Ctx:
         return (item.get("prov") or self.room["prov"]).get("src")
 
     def planned(self, item: dict) -> bool:
-        """True for a planned item (PLANNED_SRC): its own prov, its room's, or any one field of it says `proposal`."""
-        if self.src_of(item) in PLANNED_SRC:
-            return True
-        return any(isinstance(v, dict) and v.get("src") in PLANNED_SRC for v in item.values())
+        """True for a planned item (PLANNED_SRC): its own prov, its room's, or any field of it, at any depth,
+        says `proposal`."""
+        return self.src_of(item) in PLANNED_SRC or has_proposal(item)
 
     def value(self, rule_id: str, key: str) -> float:
         rule = self.rules.get(rule_id) or {}
@@ -291,23 +290,34 @@ class Ctx:
     def noise(self) -> float:
         return self.value("GEOM-01", "ignore_in")
 
-    def conflict_severity(self, items: list[dict], overlap_in: float, kind: str, rule_id: str = "") -> str | None:
+    def conflict_severity(self, items: list[dict], overlap_in: float, kind: str, rule_id: str = "",
+                          ctxs: "list[Ctx] | None" = None) -> str | None:
         """The one policy for a geometric conflict. None below the rounding noise. If any item involved is planned:
         ERROR. If all are as-built and the conflict is static (two things in the same space, a fixture in a
         doorway), the model is off: INFO. If all are as-built and it is in use (a door arc, an appliance door, an item
-        over a window), ERROR only when it exceeds the rule's as_built_margin_in (studio value), else INFO."""
+        over a window), ERROR only when it exceeds the rule's as_built_margin_in (studio value), else INFO.
+        `ctxs` (parallel to `items`) names the room each item belongs to, whose provenance judges it."""
         if overlap_in <= self.noise:
             return None
-        if any(self.planned(i) for i in items):
+        ctxs = ctxs or [self] * len(items)
+        if any(c.planned(i) for i, c in zip(items, ctxs)):
             return "ERROR"
         if kind == "static":
             return "INFO"
         return "ERROR" if overlap_in > self.value(rule_id, "as_built_margin_in") else "INFO"
 
-    def off_note(self, items: list[dict]) -> str:
-        """Why an as-built conflict is probably the model's fault, and how to settle it."""
-        who = "the scan" if all(self.src_of(i) == "scan" for i in items) else "the model"
-        taped = all(conf_of_geometry(i.get("width"), i.get("prov"), self.room["prov"]) == "H" for i in items)
+    def off_note(self, items: list[dict], ctxs: "list[Ctx] | None" = None) -> str:
+        """Why an as-built conflict is probably the model's fault, and how to settle it. When an item is in another
+        room (a door swinging into it), that room's own source is named."""
+        ctxs = ctxs or [self] * len(items)
+        foreign = [(i, c) for i, c in zip(items, ctxs) if c is not self]
+        if foreign:
+            i, c = foreign[0]
+            room = c.room.get("name", c.id).lower()
+            who = f"the {room}'s {'scan' if c.src_of(i) == 'scan' else 'model'}"
+        else:
+            who = "the scan" if all(c.src_of(i) == "scan" for i, c in zip(items, ctxs)) else "the model"
+        taped = all(conf_of_geometry(i.get("width"), i.get("prov"), c.room["prov"]) == "H" for i, c in zip(items, ctxs))
         return f"{who} is probably off there" + ("" if taped else "; a tape check would settle it")
 
     @property
@@ -400,8 +410,17 @@ class Ctx:
         target = self.rooms.get(o.get("to", ""))
         return Ctx(target, self.rooms, self.rules, self.house, self.taped, self.tol) if target else None
 
-    def blocks_floor(self, item: dict, limit: float = LOW_Z_IN) -> bool:
-        return z_range(item)[0] < limit
+    def blocks_floor(self, item: dict, limit: float | None = None) -> bool:
+        return z_range(item)[0] < (self.value("GEOM-01", "low_z_in") if limit is None else limit)
+
+
+def has_proposal(v: Any) -> bool:
+    """True when `src: proposal` appears anywhere inside an item (a field's provenance, a nested block, a list)."""
+    if isinstance(v, dict):
+        return v.get("src") in PLANNED_SRC or any(has_proposal(x) for x in v.values())
+    if isinstance(v, list):
+        return any(has_proposal(x) for x in v)
+    return False
 
 
 def overlap(a: Polygon, b: Polygon) -> float:
@@ -417,7 +436,7 @@ def nested(ctx: Ctx, a: dict, b: dict) -> bool:
     for inner, host in ((a, b), (b, a)):
         if host["kind"] in HOSTS and inner["kind"] in APPLIANCE_DOORS | {"cooktop", "sink", "microwave"}:
             si, sh = ctx.shapes.get(inner["id"]), ctx.shapes.get(host["id"])
-            if si is not None and sh is not None and si.area > 0 and si.intersection(sh).area >= 0.9 * si.area:
+            if si is not None and sh is not None and si.area > 0 and si.intersection(sh).area >= ctx.value("GEOM-01", "nested_fraction") * si.area:
                 return True
     return False
 
@@ -490,14 +509,21 @@ def island_target(ctx: Ctx, item: dict, edge: Edge) -> str:
     return f"{ctx.id}:{item['id'].removeprefix(ctx.id + '-')}-{compass(*edge.n)}-aisle"
 
 
-def aisle_finding(ctx: Ctx, rule: dict, one_cook: bool, f: Facing) -> list[Finding]:
+def island_side(ctx: Ctx, f: Facing) -> str | None:
+    """The capture checklist's tape target for the island side this pair is on, or None when no island is in it."""
+    isl = next(((it, e) for it, e in ((f.a, f.ea), (f.b, f.eb)) if it["kind"] in ("island", "peninsula")), None)
+    return island_target(ctx, *isl) if isl else None
+
+
+def aisle_finding(ctx: Ctx, rule: dict, one_cook: bool, f: Facing, tape_applies: bool = True) -> list[Finding]:
     """The work-aisle finding for one pair, plus an INFO when a taped reading and the scan differ by more than the
-    tolerance. A taped island aisle always replaces the scan's value (SPEC §4.4: tape beats scan)."""
+    tolerance. A taped island aisle replaces the scan's value for the pair it was measured for (SPEC §4.4: tape
+    beats scan); `tape_applies` is False for the other runs facing the same island side."""
     gap, conf, taped = f.gap, lowest(ctx.conf(f.a), ctx.conf(f.b)), None
     isl = next(((it, e) for it, e in ((f.a, f.ea), (f.b, f.eb)) if it["kind"] in ("island", "peninsula")), None)
     target = island_target(ctx, *isl) if isl else None
     out: list[Finding] = []
-    if target in ctx.taped:
+    if target in ctx.taped and tape_applies:
         scan_gap, gap, conf, taped = gap, ctx.taped[target], "H", ctx.taped[target]
         if abs(gap - scan_gap) > ctx.tol:
             out.append(Finding("INFO", rule["id"], f"The scan and the tape differ by {fmt(abs(gap - scan_gap))} at the aisle "
@@ -543,8 +569,15 @@ def check_aisles(ctx: Ctx) -> list[Finding]:
             key = tuple(sorted((group_of(f.a), group_of(f.b))))
             if key not in best or f.gap < best[key].gap:
                 best[key] = f
+        # a tape on an island side was measured across to one run: the one whose scanned gap is closest to it
+        sides: dict[str, list[Facing]] = {}
         for f in best.values():
-            out += aisle_finding(ctx, rule, rule["id"] == "KIT-01", f)
+            side = island_side(ctx, f)
+            if side in ctx.taped:
+                sides.setdefault(side, []).append(f)
+        measured = {id(min(fs, key=lambda f: abs(f.gap - ctx.taped[side]))) for side, fs in sides.items()}
+        for f in best.values():
+            out += aisle_finding(ctx, rule, rule["id"] == "KIT-01", f, island_side(ctx, f) not in ctx.taped or id(f) in measured)
     if ctx.rule("KIT-03"):
         out += walkway_findings(ctx, ctx.rule("KIT-03"), work, pairs)
     return out
@@ -578,7 +611,7 @@ def walkway_findings(ctx: Ctx, rule: dict, work: list[dict], pairs: list[Facing]
             covered.sort()
             free, cursor = [], 0.0
             for lo, hi in covered + [(ea.length, ea.length)]:
-                if lo - cursor >= MIN_WALKWAY_SPAN_IN:
+                if lo - cursor >= ctx.value("KIT-03", "min_span_in"):
                     free.append((cursor, lo))
                 cursor = max(cursor, hi)
             for s0, s1 in free:
@@ -678,12 +711,14 @@ def check_doorway_width(ctx: Ctx) -> list[Finding]:
 def appliance_front(ctx: Ctx, item: dict) -> Edge | None:
     """The edge an appliance's door opens from: its front along a wall, else (freestanding) the edge facing
     where `rotation` points it (at rotation 0 the front faces plan south, -y; rotation is counterclockwise).
-    None when it stands free and no rotation is recorded."""
+    None when it stands free and no rotation is recorded by the owner or a proposal (not by a scan)."""
     edges = poly_edges(ctx.shapes[item["id"]])
     if item.get("wall") in ctx.walls:
         return front_edges(ctx, item)[0]
     rot = item.get("rotation")
     if not isinstance(rot, (int, float)) or isinstance(rot, bool):
+        return None
+    if ctx.src_of(item) not in FRONT_SRC:        # a scanner folds rotations into (-90, 90], so it can't tell front from back
         return None
     r = math.radians(rot)
     face = (math.sin(r), -math.cos(r))
@@ -712,6 +747,10 @@ def door_region(ctx: Ctx, item: dict, edge: Edge) -> Polygon | None:
     if kind == "french":
         return unary_union([leaf(right_c, left_c), leaf(left_c, right_c)])
     return None
+
+
+def _depth(cand: dict, a: dict, b: dict) -> float:
+    return cand[frozenset((a["id"], b["id"]))][2]
 
 
 def up(text: str) -> str:
@@ -743,7 +782,7 @@ def check_door_conflicts(ctx: Ctx) -> list[Finding]:
         edge = appliance_front(ctx, f)
         if edge is None:
             out.append(Finding("SKIP", "KIT-13", f"{who} isn't against a wall and which way it faces isn't recorded "
-                               f"(rotation), so its door can't be checked.", [f["id"]], {"missing": "rotation"}, rule["source"]))
+                               f"(a scan can't tell front from back; rotation from the owner or a proposal can), so its door can't be checked.", [f["id"]], {"missing": "rotation"}, rule["source"]))
             continue
         region = door_region(ctx, f, edge)
         if region is not None:
@@ -762,8 +801,15 @@ def check_door_conflicts(ctx: Ctx) -> list[Finding]:
                            rounded({"overlap_in": depth, "as_built_margin_in": ctx.value("KIT-13", "as_built_margin_in")}),
                            rule["source"]))
 
-    hit: set[frozenset] = set()
-    worst: dict[frozenset, tuple[float, dict, dict, str]] = {}      # per pair, the door that reaches further into the other body
+    # Per pair of fixtures: the worse of (a) a door reaching the other unit's body and (b) the two open doors meeting.
+    # Only an ERROR body hit stands in for the door-vs-door check; a body that is merely touched (INFO) doesn't hide it.
+    rank = {"ERROR": 0, "INFO": 1}
+    cand: dict[frozenset, tuple[int, int, float, dict, dict, str, str, str]] = {}
+
+    def offer(key: frozenset, order: int, depth: float, a: dict, b: dict, sev: str, what: str, extra: str) -> None:
+        mine = (rank[sev], order, -depth, a, b, sev, what, extra)
+        if key not in cand or mine[:3] < cand[key][:3]:
+            cand[key] = mine
     for fid, region in regions.items():
         a = ctx.items[fid]
         for b in bodies:
@@ -772,22 +818,17 @@ def check_door_conflicts(ctx: Ctx) -> list[Finding]:
             depth = overlap(region, ctx.shapes[b["id"]])
             sev = ctx.conflict_severity([a, b], depth, "in_use", "KIT-13")
             if sev:
-                key = frozenset((fid, b["id"]))
-                hit.add(key)
-                if key not in worst or depth > worst[key][0]:
-                    worst[key] = (depth, a, b, sev)
-    for depth, a, b, sev in worst.values():
-        report([a, b], a, ctx.nice(b), depth, sev)
+                offer(frozenset((fid, b["id"])), 0, depth, a, b, sev, ctx.nice(b), "")
     ids = list(regions)
     for i, x in enumerate(ids):
         for y in ids[i + 1:]:
-            if frozenset((x, y)) in hit:
-                continue                       # the bodies already collide: that is the finding
             a, b = ctx.items[x], ctx.items[y]
             depth = overlap(regions[x], regions[y])
             sev = ctx.conflict_severity([a, b], depth, "in_use", "KIT-13")
             if sev:
-                report([a, b], a, f"the open door of {ctx.nice(b)}", depth, sev, " when both are open")
+                offer(frozenset((x, y)), 1, depth, a, b, sev, f"the open door of {ctx.nice(b)}", " when both are open")
+    for _, _, _, a, b, sev, what, extra in cand.values():
+        report([a, b], a, what, -_depth(cand, a, b), sev, extra)
     for fid, region in regions.items():
         a = ctx.items[fid]
         for oid, (o, swing) in entry.items():
@@ -831,38 +872,45 @@ def check_door_swings(ctx: Ctx) -> list[Finding]:
         def in_the_way(c: Ctx, it: dict) -> bool:
             z0, z1 = z_range(it)
             return c.shapes.get(it["id"]) is not None and z0 < height and (z1 is None or z1 > 0)
+        # a fixture standing in the doorway blocks the door whichever way it opens (two things in one space), so it is
+        # judged first, as a static conflict, and isn't arc-checked as well
+        near, far, u, n = geo
+        strip = ctx.value("DOOR-01", "doorway_strip_in")
+        threshold = Polygon([near, far, (far[0] + n[0] * strip, far[1] + n[1] * strip), (near[0] + n[0] * strip, near[1] + n[1] * strip)])
+        span = Polygon([near, far, (far[0] + n[0] * 120, far[1] + n[1] * 120), (near[0] + n[0] * 120, near[1] + n[1] * 120)])
+        in_doorway: set[str] = set()
+        for it in ctx.fixtures:
+            if not in_the_way(ctx, it):
+                continue
+            sev = ctx.conflict_severity([o, it], overlap(threshold, ctx.shapes[it["id"]]), "static", "DOOR-01")
+            if not sev:
+                continue
+            in_doorway.add(it["id"])
+            inside = ctx.shapes[it["id"]].intersection(span)
+            reach = max(dot((x - near[0], y - near[1]), n) for x, y in coords_of(inside)) if not inside.is_empty else 0.0
+            values = rounded({"reach_in": reach, "radius_in": num(o["width"])})
+            if sev == "ERROR":
+                out.append(Finding(sev, "DOOR-01", f"{up(name)} is blocked by {ctx.nice(it)} standing in the doorway, "
+                                   f"{fmt(reach)} into it.", [o["id"], it["id"]], values, rule["source"]))
+            else:
+                out.append(Finding(sev, "DOOR-01", f"In the model, {ctx.nice(it)} stands in the doorway of {name}, "
+                                   f"{fmt(reach)} into it; {ctx.off_note([o, it])}.", [o["id"], it["id"]], values, rule["source"]))
         if host is not None:
             where = "" if host is ctx else f" in the {host.room.get('name', host.id).lower()}"
             for it in host.fixtures + host.objects:
-                if in_the_way(host, it):
-                    depth = overlap(region, host.shapes[it["id"]])
-                    sev = ctx.conflict_severity([o, it], depth, "in_use", "DOOR-01")
-                    if sev == "ERROR":
-                        out.append(Finding(sev, "DOOR-01", f"The arc of {name} is blocked by {host.nice(it)}{where}: "
-                                           f"overlap about {fmt(depth)}.", [o["id"], it["id"]],
-                                           rounded({"overlap_in": depth, "radius_in": num(o["width"]), "as_built_margin_in": margin}),
-                                           rule["source"]))
-                    elif sev:
-                        out.append(Finding(sev, "DOOR-01", f"The arc of {name} just reaches {host.nice(it)}{where} "
-                                           f"({fmt(depth)}, within the {fmt(margin)} the model could be off by); "
-                                           f"{ctx.off_note([o, it])}.", [o["id"], it["id"]],
-                                           rounded({"overlap_in": depth, "radius_in": num(o["width"]), "as_built_margin_in": margin}),
-                                           rule["source"]))
-        # a fixture standing in the doorway blocks the door whichever way it opens (two things in one space)
-        near, far, _, n = geo
-        threshold = Polygon([near, far, (far[0] + n[0] * 3, far[1] + n[1] * 3), (near[0] + n[0] * 3, near[1] + n[1] * 3)])
-        for it in ctx.fixtures:
-            if in_the_way(ctx, it) and not any(f.entities == [o["id"], it["id"]] for f in out):
-                depth = overlap(threshold, ctx.shapes[it["id"]])
-                sev = ctx.conflict_severity([o, it], depth, "static", "DOOR-01")
+                if (host is ctx and it["id"] in in_doorway) or not in_the_way(host, it):
+                    continue
+                depth = overlap(region, host.shapes[it["id"]])
+                cs = [ctx, host]
+                sev = ctx.conflict_severity([o, it], depth, "in_use", "DOOR-01", cs)
+                values = rounded({"overlap_in": depth, "radius_in": num(o["width"]), "as_built_margin_in": margin})
                 if sev == "ERROR":
-                    out.append(Finding(sev, "DOOR-01", f"{up(name)} is blocked by {ctx.nice(it)} standing in the doorway: "
-                                       f"overlap about {fmt(depth)}.", [o["id"], it["id"]],
-                                       rounded({"overlap_in": depth, "radius_in": num(o["width"])}), rule["source"]))
+                    out.append(Finding(sev, "DOOR-01", f"The arc of {name} is blocked by {host.nice(it)}{where}: "
+                                       f"overlap about {fmt(depth)}.", [o["id"], it["id"]], values, rule["source"]))
                 elif sev:
-                    out.append(Finding(sev, "DOOR-01", f"In the model, {ctx.nice(it)} stands in the doorway of {name} "
-                                       f"({fmt(depth)} deep); {ctx.off_note([o, it])}.", [o["id"], it["id"]],
-                                       rounded({"overlap_in": depth, "radius_in": num(o["width"])}), rule["source"]))
+                    out.append(Finding(sev, "DOOR-01", f"The arc of {name} just reaches {host.nice(it)}{where} "
+                                       f"({fmt(depth)}, within the {fmt(margin)} the model could be off by); "
+                                       f"{ctx.off_note([o, it], cs)}.", [o["id"], it["id"]], values, rule["source"]))
     return out
 
 
@@ -911,13 +959,19 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
 
 # --------------------------------------------------------------------------- CIRC-01
 
+def half(v: float) -> str:
+    """A width or threshold as shown to the owner: to the nearest half inch."""
+    return fmt(round(v * 2) / 2)
+
+
 def check_circulation(ctx: Ctx) -> list[Finding]:
     """CIRC-01: for each pair of doorways, the widest route between them, found by eroding the free floor and seeding
-    each route in the strip outside its doorway (so a fixture that narrows a doorway from one side counts once). A
-    route as wide as its narrower doorway (less the scan tolerance) is fine: a narrow door is KIT-04's business.
-    When a route is narrower, the finding is the pinch point, once, named by what pinches it; every pair whose route
-    passes through the same pinch (within 12 in) is listed in that one finding. Width-based, so it has no as-built
-    policy: a narrow route is a WARN or, below the minimum, an ERROR."""
+    each route in the strip outside its doorway (so a fixture that narrows a doorway from one side counts once). The
+    strips are clipped so they never re-enter the room or cross another room's outline. A route as wide as its
+    narrower doorway (less the scan tolerance) is fine: a narrow door is KIT-04's business. When a route is narrower,
+    the finding is the pinch point, once, named by what pinches it; every route through the same pinch (within
+    `pinch_group_in`) is in that one finding, graded against the strictest route's expectation. Severity is graded
+    on the unrounded width; only what is shown is rounded (to 0.5 in). Width-based, so it has no as-built policy."""
     rule = ctx.rule("CIRC-01")
     ways = []
     for o in ctx.openings:
@@ -926,16 +980,30 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
             ways.append((o, geo))
     if len(ways) < 2:
         return []
-    limit = rule.get("ignore_above_in", LOW_Z_IN)
+    limit = rule.get("ignore_above_in", ctx.value("GEOM-01", "low_z_in"))
     blockers = [(it, ctx.shapes[it["id"]]) for it in ctx.fixtures + ctx.objects
                 if ctx.shapes.get(it["id"]) is not None and z_range(it)[0] < limit]
     obstacles = unary_union([sh for _, sh in blockers])
-    mouths = []
+    mouth_in, seed_in, group_in = (ctx.value("CIRC-01", k) for k in ("mouth_in", "seed_in", "pinch_group_in"))
+    strips = []
     for o, (near, far, u, n) in ways:
+        strip = Polygon([near, far, (far[0] - n[0] * mouth_in, far[1] - n[1] * mouth_in),
+                         (near[0] - n[0] * mouth_in, near[1] - n[1] * mouth_in)])
+        # outside only: not back in this room, and not through another room (the one the door leads to is fine)
+        others = [Polygon(r["polygon"]) for rid, r in ctx.rooms.items() if rid != ctx.id and rid != o.get("to")]
+        strips.append(strip.difference(unary_union([ctx.poly] + others)))
+    mouths = []
+    for k, (o, (near, far, u, n)) in enumerate(ways):
         width = math.dist(near, far)
         mid = ((near[0] + far[0]) / 2, (near[1] + far[1]) / 2)
-        strip = Polygon([near, far, (far[0] - n[0] * 60, far[1] - n[1] * 60), (near[0] - n[0] * 60, near[1] - n[1] * 60)])
-        mouths.append((strip, Point(mid[0] - n[0] * 30, mid[1] - n[1] * 30), width))      # seed: 30 in out, in the strip
+        # two strips that overlap outside the room (a notch, a corner) must not join up into a route of their own
+        clipped = strips[k].difference(unary_union([x for j, x in enumerate(strips) if j != k] or [Polygon()]))
+        seed = Point(mid[0] - n[0] * seed_in, mid[1] - n[1] * seed_in)
+        if clipped.is_empty:
+            clipped = strips[k] if not strips[k].is_empty else Polygon([near, far, (far[0] - n[0], far[1] - n[1]), (near[0] - n[0], near[1] - n[1])])
+        if not clipped.buffer(0.01).covers(seed):
+            seed = nearest_points(clipped, seed)[0]
+        mouths.append((clipped, seed, width))
     free = unary_union([ctx.poly] + [m[0] for m in mouths]).difference(obstacles)
 
     def part_at(w: float, point: Point):
@@ -974,40 +1042,53 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
                 pinch = Point((p.x + q.x) / 2, (p.y + q.y) / 2)
             else:
                 pinch = Point((mouths[i][1].x + mouths[j][1].x) / 2, (mouths[i][1].y + mouths[j][1].y) / 2)
-            cluster = next((c for c in clusters if c["pinch"].distance(pinch) < 12), None)
+            cluster = next((c for c in clusters if c["pinch"].distance(pinch) < group_in), None)
             if cluster is None:
                 cluster = {"pinch": pinch, "width": width, "eff": eff, "pairs": [], "doors": {}, "capper": capper}
                 clusters.append(cluster)
             cluster["pairs"].append((ways[i][0]["id"], ways[j][0]["id"]))
             cluster["doors"].update({ways[i][0]["id"]: ways[i][0], ways[j][0]["id"]: ways[j][0]})
             if width < cluster["width"] or width == 0.0:
-                cluster.update(pinch=pinch, width=width, eff=eff, capper=capper)
+                cluster.update(pinch=pinch, width=width)
+            if (eff["ideal_in"], eff["min_in"]) > (cluster["eff"]["ideal_in"], cluster["eff"]["min_in"]):
+                cluster.update(eff=eff, capper=capper)       # the strictest route through the pinch sets the expectation
 
     out: list[Finding] = []
     for c in clusters:
-        width, eff = round(c["width"] * 2) / 2, c["eff"]
-        severity = "ERROR" if width < eff["min_in"] else "WARN"
+        raw, eff = c["width"], c["eff"]
+        severity = "ERROR" if raw < eff["min_in"] else "WARN"
         key = "min_in" if severity == "ERROR" else "ideal_in"
+        shown, line = half(raw), half(eff[key])
+        if round(raw * 2) / 2 >= round(eff[key] * 2) / 2:
+            shown = fmt(round(raw * 10) / 10)               # don't print a width that looks like it passes
         near = sorted(sources, key=lambda src: src[3].distance(c["pinch"]))[:2]
         names = [ctx.nice(src[2]) if src[0] == "item" else ctx.wall_ref(src[1]) for src in near]
         between = " and ".join(names)
-        common = set.intersection(*(set(p) for p in c["pairs"]))
-        if common:
-            who = f"Every route from {ctx.opening_name(c['doors'][sorted(common)[0]])} passes here."
+        pairs = c["pairs"]
+        common = set.intersection(*(set(p) for p in pairs))
+        if len(pairs) == 1:
+            who = f"the route between {ctx.opening_name(c['doors'][pairs[0][0]])} and {ctx.opening_name(c['doors'][pairs[0][1]])} passes here"
+        elif common:
+            x = c["doors"][sorted(common)[0]]
+            who = (f"every route from {ctx.opening_name(x)} passes here" if len(pairs) == len(ways) - 1
+                   else f"{len(pairs)} routes from {ctx.opening_name(x)} pass here")
         else:
-            who = "Routes between these doorways pass here: " + "; ".join(
-                ctx.opening_name(o) for o in sorted(c["doors"].values(), key=lambda o: o["id"])) + "."
-        held = (f" (the {fmt(rule[key])} line, held to {ctx.opening_name(c['capper'])}, {fmt(math.dist(*ctx.opening_geometry(c['capper'])[:2]))} "
-                f"wide, less {fmt(tol)})") if eff[key] < rule[key] else ""
-        if width <= 0:
-            what = f"has no way through between {between}"
+            who = f"{len(pairs)} routes between " + "; ".join(
+                ctx.opening_name(o) for o in sorted(c["doors"].values(), key=lambda o: o["id"])) + " pass here"
+        tail = ""
+        if raw <= 0:
+            lead = f"Between {between} there's no way through"
         elif severity == "ERROR":
-            what = f"is blocked between {between}: nothing wider than {fmt(width)} gets through"
+            lead = f"Between {between} only {shown} gets through, below the {line} minimum"
+        elif eff["ideal_in"] < rule["ideal_in"]:
+            lead = f"Between {between} there's {shown} to walk through"
+            tail = (f" The narrowest door they use is {ctx.opening_name(c['capper'])}, which would allow {line} "
+                    f"({half(rule['ideal_in'])} is ideal).")
         else:
-            what = f"narrows to {fmt(width)} between {between}"
-        detail = f"The walking route {what}, below the {fmt(eff[key])} {'minimum' if severity == 'ERROR' else 'ideal'}{held}. {who}"
-        values = {"clear_in": width, "min_in": eff["min_in"], "ideal_in": eff["ideal_in"],
-                  "doorways": sorted(c["doors"]), "routes": [list(p) for p in c["pairs"]]}
+            lead = f"Between {between} there's {shown} to walk through, below the {line} ideal"
+        detail = f"{lead}; {who}.{tail}"
+        values = {"clear_in": round(raw * 2) / 2, "min_in": eff["min_in"], "ideal_in": eff["ideal_in"],
+                  "doorways": sorted(c["doors"]), "routes": [list(p) for p in pairs]}
         entities = sorted(c["doors"]) + [src[1] for src in near if src[0] == "item"]
         out.append(Finding(severity, "CIRC-01", detail, entities, rounded(values), value_source(rule, key)))
     return out
@@ -1061,8 +1142,8 @@ def check_windows(ctx: Ctx) -> list[Finding]:
             vertical = min(z1, head) - max(z0, sill)           # how far up the glass it reaches
             if vertical > ctx.noise and d_near <= rule.get("flush_in", 2.0):
                 covers.append((b - a, vertical, it))            # flush against the wall, in the glass
-            elif vertical > ctx.noise:
-                high.append((a, b, d_near, it))
+            elif ctx.conflict_severity([o, it], vertical, "in_use", "WIN-01") == "ERROR":
+                high.append((a, b, d_near, it))        # tall enough to matter (an as-built item within the margin isn't)
             elif b - a >= min(need, 12.0) and (reach is None or d_far > reach[0]):
                 reach = (d_far, it)
         for it in unknown:

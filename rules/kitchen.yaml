@@ -27,7 +27,7 @@ rules:
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     notes: >
       Clear distance between facing work fixtures (counters, cabinets, appliances, an island or peninsula),
-      measured between their farthest-protruding points. Used when one cook is recorded, or none is.
+      measured face to face: counter edges and appliance or cabinet faces (scans have no handles; tape items measure the same way). Used when one cook is recorded, or none is.
       The facing, overlap and look-ahead values below are studio values that decide which fixtures count as
       facing each other (KIT-01/02) and how far a passage is looked for (KIT-03). Known limit: an island turned
       more than facing_cutoff_deg from the run it faces is read as a walkway, not a work aisle.
@@ -51,6 +51,8 @@ rules:
     name: Walkway (not a work aisle)
     applies: pair
     ideal_in: 36            # below -> WARN (no ERROR line in the table)
+    min_span_in: 12         # a stretch of front shorter than this isn't a passage
+    min_span_in_source: studio
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     notes: >
       A passage in the kitchen that isn't between two facing work fixtures: a fixture or island to a plain wall,

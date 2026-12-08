@@ -256,6 +256,8 @@ class Namer:
             for m in members:
                 self.clusters[m] = members
         self._rep = {m: rep for rep, ms in members_of.items() for m in ms}
+        for m, rep in self._rep.items():
+            self._wall[m] = self._wall[rep]           # a cluster stands on one wall: its middle member's
         # groups of things with the same name; each cluster belongs to its rep's group, as one unit
         groups: dict[str, list[str]] = {}
         for i, _, _ in things:

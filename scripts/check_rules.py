@@ -65,7 +65,7 @@ SEVERITIES = ("ERROR", "WARN", "INFO", "SKIP")
 # Defaults for studio values that normally come from the rules files (a rules folder without them still works).
 DEFAULTS = {"ignore_in": 0.25, "as_built_margin_in": 2.0, "facing_cutoff_deg": 10.0, "min_facing_overlap_in": 6.0,
             "lookahead_in": 72.0, "min_span_in": 12.0, "doorway_strip_in": 3.0, "nested_fraction": 0.9, "low_z_in": 30.0,
-            "mouth_in": 60.0, "seed_in": 30.0, "pinch_group_in": 12.0}
+            "mouth_in": 60.0, "seed_in": 30.0, "pinch_group_in": 12.0, "reach_over_width_in": 12.0}
 DEFAULT_DOOR_HEIGHT_IN = 80.0
 SEATING = {"stool", "barstool", "bar-stool", "chair", "bench"}      # tucked under counters and tables: not obstacles
 TABLES = ("table", "desk", "counter")                               # object kinds seating tucks under
@@ -1214,7 +1214,7 @@ def check_windows(ctx: Ctx) -> list[Finding]:
                 covers.append((b - a, vertical, it))            # flush against the wall, in the glass
             elif ctx.conflict_severity([o, it], vertical, "in_use", "WIN-01") == "ERROR":
                 high.append((a, b, d_near, it))        # tall enough to matter (an as-built item within the margin isn't)
-            elif b - a >= min(need, 12.0) and (reach is None or d_far > reach[0]):
+            elif b - a >= min(need, ctx.value("WIN-01", "reach_over_width_in")) and (reach is None or d_far > reach[0]):
                 reach = (d_far, it)
         for it in unknown:
             out.append(Finding("SKIP", "WIN-01", f"The height of {ctx.nice(it)} isn't recorded, so whether it blocks "

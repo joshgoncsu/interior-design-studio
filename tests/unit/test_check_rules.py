@@ -1572,3 +1572,80 @@ def test_geom01_says_a_scanner_probably_counted_one_unit_twice(house):
     other = [l for l in lines if l.startswith("In the model, the fireplace on wall W3 and one of the two")]
     assert other == ["In the model, the fireplace on wall W3 and one of the two storage units left of the fireplace overlap by 6 in; "
                      "the scan is probably off there; a tape check would settle it."], lines
+
+
+# --------------------------------------------------------------------------- CIRC-01 strips never re-enter the room; DOOR-01 doorway strip
+
+def u_room(slot, prov):
+    """A U-shaped room: two arms joined along the south, a `slot` in wide gap between them, a partition closing the join.
+    A door on the west arm's slot wall and a passage on the east arm's slot wall face each other across the slot."""
+    s, x0 = slot, 1000
+    pts = [[x0, 0], [x0 + 160 + s, 0], [x0 + 160 + s, 200], [x0 + 80 + s, 200], [x0 + 80 + s, 60], [x0 + 80, 60], [x0 + 80, 200], [x0, 200]]
+    walls = [{"id": f"u-w{k + 1}", "from": pts[k], "to": pts[(k + 1) % len(pts)]} for k in range(len(pts))]
+    return {"id": "u", "name": "U room", "floor": "f1", "prov": prov,
+            "polygon": pts, "walls": walls,
+            "openings": [{"id": "u-w6-door1", "kind": "door", "wall": "u-w6", "offset": 60, "width": 32, "height": 80, "to": "pantry",
+                          "swing": {"into": "other-side", "hinge": "left"}},
+                         {"id": "u-w4-p1", "kind": "passage", "wall": "u-w4", "offset": 60, "width": 36, "height": 80, "to": "hall"}],
+            "fixtures": [], "objects": [{"id": "u-block", "kind": "partition", "position": [x0 + 80 + s / 2, 30], "width": s + 20,
+                                         "depth": 60, "height": 80}]}
+
+
+def test_circ01_a_doorway_strip_that_would_reach_back_into_the_room_is_clipped(house):
+    # the slot is 10 in wide; each doorway's 60 in strip would run across it and 50 in into the other arm. Unclipped,
+    # that gives a way round the partition (16 in wide); clipped to the outside, there is none.
+    import yaml as _yaml
+    (house / "rooms/u.yaml").write_text(_yaml.safe_dump(u_room(10, cr.load_model(house)[1]["kitchen"]["prov"]), sort_keys=False))
+    (f,) = hits(run(house, "u"), "CIRC-01")
+    assert f["severity"] == "ERROR" and "there's no way through" in f["detail"] and f["values"]["clear_in"] == 0
+
+
+def test_door01_a_fixture_two_inches_into_a_doorway_strip_is_found_standing_in_it(house):
+    # the doorway strip is 3 in deep (doorway_strip_in). A cabinet 1 in off the wall line has its first 2 in in the
+    # strip, so it stands in the doorway; with a strip of 0.3 in it would be missed.
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(
+        {"id": "kitchen-jamb2", "kind": "base-cabinet", "position": [24, 11], "width": 20, "depth": 20, "height": 36}))
+    found = [f for f in hits(run(house), "DOOR-01") if "kitchen-jamb2" in f["entities"]]
+    assert len(found) == 1 and "stands in the doorway" in found[0]["detail"]
+
+
+def test_door01_a_fixture_in_a_doorway_is_found_even_when_the_swing_is_not_recorded(house):
+    def go(d):
+        next(o for o in d["openings"] if o["id"] == "kitchen-w1-door1").pop("swing")
+        d["fixtures"].append({"id": "kitchen-jamb2", "kind": "base-cabinet", "position": [24, 3], "width": 20, "depth": 6, "height": 36})
+    edit_yaml(house / KITCHEN, go)
+    res = run(house)
+    assert [f for f in hits(res, "DOOR-01") if f["severity"] == "SKIP"]
+    assert [f for f in hits(res, "DOOR-01") if "kitchen-jamb2" in f["entities"] and f["severity"] in ("ERROR", "INFO")]
+
+
+def test_json_values_keep_two_decimals_and_only_the_text_rounds(house):
+    part = lambda d: part_gap(d, 26.8)
+    edit_yaml(house / KITCHEN, part)
+    (f,) = hits(run(house), "CIRC-01")
+    assert f["values"]["clear_in"] == pytest.approx(26.8, abs=0.1) and f["values"]["clear_in"] % 0.5 != 0
+    assert round(f["values"]["clear_in"], 2) == f["values"]["clear_in"]
+
+
+def three_storage(d):
+    clear_room(d)
+    d["objects"] = [{"id": f"kitchen-storage-{i}", "kind": "storage", "position": [60 + i, 134], "width": 40, "depth": 20, "height": 50}
+                    for i in (1, 2, 3)]
+
+
+def test_geom01_three_in_one_place_says_one_unit_three_times_and_asks_to_check_not_tape(house):
+    edit_yaml(house / KITCHEN, three_storage)
+    lines = [f["detail"] for f in hits(run(house), "GEOM-01")]
+    assert len(lines) == 1
+    assert lines[0].startswith("The scan shows three storage units on top of each other ")
+    assert "it probably counted one unit three times; check whether one unit stands there." in lines[0] and "tape" not in lines[0]
+    assert "twice" not in lines[0]
+
+
+def test_every_hint_in_brackets_is_given_once_per_line_for_every_rule(house):
+    edit_yaml(house / KITCHEN, lambda d: d["openings"].append(
+        {"id": "kitchen-w1-door2", "kind": "door", "wall": "kitchen-w1", "offset": 112, "width": 32, "height": 80,
+         "swing": {"into": "this-room", "hinge": "right"}, "to": "exterior"}))
+    for f in run(house)["findings"]:
+        hints = re.findall(r" [(](?:next to |behind |the )[^()]*[)]", f["detail"])
+        assert len(hints) == len(set(hints)), f["detail"]

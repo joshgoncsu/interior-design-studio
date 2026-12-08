@@ -360,9 +360,10 @@ def measured_targets(model_dir: Path) -> set[str]:
 
 def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS,
           scan_review: bool = False) -> dict:
-    """The next capture checklist. With scan_review, the scan review's tape items (CAP-52: corner checks,
-    sizes outside the normal range, built-ins on short runs) come first, minus any whose target is
-    already on the list."""
+    """The next capture checklist. With scan_review, the scan review's tape items for the focus area
+    (CAP-52: corner checks, sizes outside the usual range, built-ins on short runs) join the list.
+    Items sort by confidence, then priority (scan items have the top priority); when two items
+    measure the same target, the one that sorts first keeps it."""
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
     done = measured_targets(model_dir)
@@ -405,8 +406,14 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + windows(room, zone_poly, openings, walls, done))
     if scan_review:
         from scan_review import review   # imported here: scan_review builds on this module
-        taken = {t for it in items for t in it.targets}
-        items = [it for it in review(model_dir, room_id).tape if not set(it.targets) & taken] + items
+        in_zone_ids = {f["id"] for f in fixtures} | {room_id}
+        near = zone_poly.buffer(6)
+        focus_walls = {w["id"] for w in walls.values() if near.intersects(LineString([w["from"], w["to"]]))}
+        focus_openings = {o["id"] for o in openings if o["wall"] in focus_walls}
+
+        def in_focus(it: Item) -> bool:
+            return not zone_ids or any(e in in_zone_ids | focus_walls | focus_openings for e in it.entities)
+        items = [it for it in review(model_dir, room_id).tape if in_focus(it)] + items
     # a target already taped is settled; an item whose targets are all settled drops out
     # (multi-part items already left their taped parts out of the instructions)
     for it in items:
@@ -414,7 +421,17 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
         it.current = {t: v for t, v in it.current.items() if t in it.targets}
     items = [it for it in items if it.targets and it.conf != "H"]
     items.sort(key=Item.key)
-    items = items[:max_items]
+    seen: set[str] = set()
+    kept = []
+    for it in items:
+        if set(it.targets) & seen:     # an earlier item already measures part of this: ask only the rest
+            it.targets = [t for t in it.targets if t not in seen]
+            it.current = {t: v for t, v in it.current.items() if t in it.targets}
+            if not it.targets:
+                continue
+        seen |= set(it.targets)
+        kept.append(it)
+    items = kept[:max_items]
     return {
         "room": room_id,
         "zone": sorted(zone_ids) or None,

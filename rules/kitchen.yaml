@@ -15,7 +15,7 @@ source:
     route distance; aisles moved under circulation clearances), so the IDs here stay this studio's own.
   errata:
     url: https://kb-media.nkba.org/wp-content/uploads/2026/06/Summary-of-Changes-Errata-2.pdf
-    confirms: [KIT-07]      # the only 5th-edition value confirmed so far: sink landing 24 x 18 in
+    confirms: [KIT-07]      # only KIT-07's 24 in side: the errata redraws one side's sink landing area as 24 x 18 in (was 25 x 18)
 
 rules:
   - id: KIT-01
@@ -86,7 +86,7 @@ rules:
     applies: item
     landing_one_side_in: 24
     landing_other_side_in: 18
-    source: NKBA Kitchen Planning Guidelines (older free guide); the 24 x 18 in value is confirmed by the 5th edition errata
+    source: NKBA Kitchen Planning Guidelines (older free guide); the 24 in side is confirmed by the 5th edition errata
     notes: At least 24 in on one side of the sink and at least 18 in on the other.
 
   - id: KIT-08

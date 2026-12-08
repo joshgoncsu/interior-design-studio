@@ -96,6 +96,9 @@ class Finding:
     values: dict[str, Any] = field(default_factory=dict)
     source: str = ""
 
+    def __post_init__(self) -> None:
+        self.detail = once_each_hint(self.detail)           # a wall hint in brackets is given once per line, whatever the rule
+
     def line(self) -> str:
         return f"{self.severity} {self.rule}: {self.detail}"
 
@@ -870,28 +873,20 @@ def check_door_swings(ctx: Ctx) -> list[Finding]:
             continue
         name = ctx.opening_name(o)
         swing = o.get("swing") or {}
-        if swing.get("into") not in ("this-room", "other-side") or swing.get("hinge") not in ("left", "right"):
+        recorded = swing.get("into") in ("this-room", "other-side") and swing.get("hinge") in ("left", "right")
+        if not recorded:
             out.append(Finding("SKIP", "DOOR-01", f"The swing of {name} isn't recorded (which way it opens, which side "
                                f"it's hinged), so its arc can't be checked.", [o["id"]], {"missing": "swing"}, rule["source"]))
-            continue
-        region, geo = ctx.swing_region(o), ctx.opening_geometry(o)
-        if region is None or geo is None:
+        geo = ctx.opening_geometry(o)
+        if geo is None:
             continue
         height = num(o.get("height")) or DEFAULT_DOOR_HEIGHT_IN
-        # whose floor the arc sweeps: this room's, the room on the other side (when it's in the model), or outdoors
-        host: Ctx | None = ctx
-        if swing["into"] == "other-side":
-            to = o.get("to")
-            host = None if not to or to == "exterior" else ctx.other_room(o)
-            if to and to != "exterior" and host is None:
-                out.append(Finding("SKIP", "DOOR-01", f"{up(name)} swings into {to.replace('-', ' ')}, which isn't in the "
-                                   f"model, so its arc can't be checked.", [o["id"]], {"missing": "room"}, rule["source"]))
 
         def in_the_way(c: Ctx, it: dict) -> bool:
             z0, z1 = z_range(it)
             return c.shapes.get(it["id"]) is not None and z0 < height and (z1 is None or z1 > 0)
         # a fixture standing in the doorway blocks the door whichever way it opens (two things in one space), so it is
-        # judged first, as a static conflict, and isn't arc-checked as well
+        # judged first, as a static conflict, and isn't arc-checked as well. It needs no swing, so it runs without one.
         near, far, u, n = geo
         strip = ctx.value("DOOR-01", "doorway_strip_in")
         threshold = Polygon([near, far, (far[0] + n[0] * strip, far[1] + n[1] * strip), (near[0] + n[0] * strip, near[1] + n[1] * strip)])
@@ -913,6 +908,19 @@ def check_door_swings(ctx: Ctx) -> list[Finding]:
             else:
                 out.append(Finding(sev, "DOOR-01", f"In the model, {ctx.nice(it)} stands in the doorway of {name}, "
                                    f"{fmt(reach)} into it; {ctx.off_note([o, it])}.", [o["id"], it["id"]], values, rule["source"]))
+        if not recorded:
+            continue
+        region = ctx.swing_region(o)
+        if region is None:
+            continue
+        # whose floor the arc sweeps: this room's, the room on the other side (when it's in the model), or outdoors
+        host: Ctx | None = ctx
+        if swing["into"] == "other-side":
+            to = o.get("to")
+            host = None if not to or to == "exterior" else ctx.other_room(o)
+            if to and to != "exterior" and host is None:
+                out.append(Finding("SKIP", "DOOR-01", f"{up(name)} swings into {to.replace('-', ' ')}, which isn't in the "
+                                   f"model, so its arc can't be checked.", [o["id"]], {"missing": "room"}, rule["source"]))
         if host is not None:
             where = "" if host is ctx else f" in the {host.room.get('name', host.id).lower()}"
             for it in host.fixtures + host.objects:
@@ -982,11 +990,11 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
                 seen_clusters.add(members[0])
                 count = f"{number_word(len(members))} {plural(kind_word(a['kind']))}"
                 where = ctx.namer.cluster_where[a["id"]]
+                times = "twice" if len(members) == 2 else f"{number_word(len(members))} times"
                 who = "The scan" if all(ctx.src_of(ctx.items[m]) == "scan" for m in members) else "The model"
-                detail = (f"{who} shows {count} at the same spot {where}; it probably counted one unit twice" +
-                          ("" if all(conf_of_geometry(ctx.items[m].get("width"), ctx.items[m].get("prov"), ctx.room["prov"]) == "H"
-                                     for m in members) else "; a tape check would settle it") + ".") if sev != "ERROR" else \
-                    f"{up(count)} overlap at the same spot {where}."
+                detail = (f"{who} shows {count} on top of each other {where}; it probably counted one unit {times}; "
+                          f"check whether one unit stands there.") if sev != "ERROR" else \
+                    f"{up(count)} overlap on top of each other {where}."
             elif sev == "ERROR":
                 detail = f"{up(na)} overlaps {nb} by {fmt(depth)}."
             else:
@@ -1095,14 +1103,15 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
                 pinch = Point((mouths[i][1].x + mouths[j][1].x) / 2, (mouths[i][1].y + mouths[j][1].y) / 2)
             cluster = next((c for c in clusters if c["pinch"].distance(pinch) < group_in), None)
             if cluster is None:
-                cluster = {"pinch": pinch, "width": width, "eff": eff, "pairs": [], "doors": {}, "capper": capper}
+                cluster = {"pinch": pinch, "width": width, "eff": eff, "pairs": [], "doors": {}, "capper": capper,
+                           "strict": (ways[i][0]["id"], ways[j][0]["id"])}
                 clusters.append(cluster)
             cluster["pairs"].append((ways[i][0]["id"], ways[j][0]["id"]))
             cluster["doors"].update({ways[i][0]["id"]: ways[i][0], ways[j][0]["id"]: ways[j][0]})
             if width < cluster["width"] or width == 0.0:
                 cluster.update(pinch=pinch, width=width)
             if (eff["ideal_in"], eff["min_in"]) > (cluster["eff"]["ideal_in"], cluster["eff"]["min_in"]):
-                cluster.update(eff=eff, capper=capper)       # the strictest route through the pinch sets the expectation
+                cluster.update(eff=eff, capper=capper, strict=(ways[i][0]["id"], ways[j][0]["id"]))   # the strictest route sets the expectation
 
     out: list[Finding] = []
     for c in clusters:
@@ -1117,28 +1126,38 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
         between = " and ".join(names)
         pairs = c["pairs"]
         common = set.intersection(*(set(p) for p in pairs))
-        if len(pairs) == 1:
-            who = f"the route between {ctx.opening_name(c['doors'][pairs[0][0]])} and {ctx.opening_name(c['doors'][pairs[0][1]])} passes here"
-        elif common:
-            x = c["doors"][sorted(common)[0]]
-            who = (f"every route from {ctx.opening_name(x)} passes here" if len(pairs) == len(ways) - 1
-                   else f"{len(pairs)} routes from {ctx.opening_name(x)} pass here")
-        else:
-            who = f"{len(pairs)} routes between " + "; ".join(
-                ctx.opening_name(o) for o in sorted(c["doors"].values(), key=lambda o: o["id"])) + " pass here"
-        tail = ""
+        door = lambda oid: ctx.opening_name(c["doors"][oid])
+        sa, sb = c["strict"]
+        capped = eff[key] < rule[key] - 1e-9
+        kind_word_ = "minimum" if severity == "ERROR" else "ideal"
         if raw <= 0:
             lead = f"Between {between} there's no way through"
         elif severity == "ERROR":
-            lead = f"Between {between} only {shown} gets through, below the {line} minimum"
-        elif eff["ideal_in"] < rule["ideal_in"]:
-            lead = f"Between {between} there's {shown} to walk through"
-            tail = (f" The narrowest door they use is {ctx.opening_name(c['capper'])}, which would allow {line} "
-                    f"({half(rule['ideal_in'])} is ideal).")
+            lead = f"Between {between} only {shown} gets through"
         else:
-            lead = f"Between {between} there's {shown} to walk through, below the {line} ideal"
-        detail = once_each_hint(f"{lead}; {who}.{tail}")
-        values = {"clear_in": round(raw * 2) / 2, "min_in": eff["min_in"], "ideal_in": eff["ideal_in"],
+            lead = f"Between {between} there's {shown} to walk through"
+        if raw > 0:
+            if capped:
+                lead += (f", less than the {line} the doors on the route from {door(sa)} to {door(sb)} allow "
+                         f"({half(rule[key])} is {'the minimum' if severity == 'ERROR' else 'ideal'})")
+                widths = [num(c["doors"][d].get("width")) or 0 for d in (sa, sb)]
+                if abs(widths[0] - widths[1]) > 1e-6:       # only when the two doors differ is one of them the narrower
+                    lead += f"; the narrower door is {ctx.opening_name(c['capper'])}"
+            else:
+                lead += f", below the {line} {kind_word_}"
+        from_ = f" from {door(sorted(common)[0])}" if common else ""
+        others = len(pairs) - 1
+        if capped and raw > 0:
+            tail = ("" if not others else
+                    f" {others} other route{'s' if others > 1 else ''}{from_} pass{'' if others > 1 else 'es'} here too.")
+        elif len(pairs) == 1:
+            tail = f" The route between {door(pairs[0][0])} and {door(pairs[0][1])} passes here."
+        elif common and len(pairs) == len(ways) - 1:
+            tail = f" Every route from {door(sorted(common)[0])} passes here."
+        else:
+            tail = f" {len(pairs)} routes{from_} pass here."
+        detail = lead + "." + tail
+        values = {"clear_in": raw, "min_in": eff["min_in"], "ideal_in": eff["ideal_in"],
                   "doorways": sorted(c["doors"]), "routes": [list(p) for p in pairs]}
         entities = sorted(c["doors"]) + [src[1] for src in near if src[0] == "item"]
         out.append(Finding(severity, "CIRC-01", detail, entities, rounded(values), value_source(rule, key)))

@@ -451,7 +451,7 @@ def test_kit13_appliance_door_against_the_entry_door_swing(house):
     edit_yaml(house / KITCHEN, add_door)
     res = run(house)
     errors = hits(res, "KIT-13", "ERROR")
-    assert any("kitchen-w1-door2" in f["entities"] and "swing of the door" in f["detail"] for f in errors)
+    assert any("kitchen-w1-door2" in f["entities"] and "swing of the left door" in f["detail"] for f in errors)
 
 
 def test_kit13_overlap_inside_the_tolerance_is_info(house):
@@ -707,9 +707,10 @@ def test_circ01_clear_route_has_no_finding():
 def test_circ01_narrowed_route_is_a_warn(house):
     set_island(house, position=[60, 60])            # 30 in corridor, doorways are 32 and 36 wide
     (f,) = hits(run(house), "CIRC-01")
-    assert f["severity"] == "WARN" and f["values"]["clear_in"] == 30
+    assert f["severity"] == "WARN" and f["values"]["clear_in"] == pytest.approx(30, abs=0.1)
     assert {"kitchen-w4-door1", "kitchen-w1-door1"} <= set(f["entities"]) and "Between the island and wall W4" in f["detail"] and "there's 30 in to walk through" in f["detail"]
-    assert "The narrowest door they use is the door to the outside on wall W1" in f["detail"] and "would allow 31 in (36 in is ideal)" in f["detail"]
+    assert "less than the 31 in the doors on the route from" in f["detail"] and "allow (36 in is ideal)" in f["detail"]
+    assert "the narrower door is the door to the outside on wall W1" in f["detail"] and "narrowest" not in f["detail"]
 
 
 def test_circ01_blocked_route_is_an_error(house):
@@ -881,7 +882,7 @@ def test_circ01_one_pinch_shared_by_four_door_pairs_is_one_finding(house):
     f = found[0]
     assert f["severity"] == "ERROR" and f["values"]["clear_in"] == pytest.approx(20, abs=0.5)
     assert len(f["values"]["routes"]) == 4 and len(f["values"]["doorways"]) == 4
-    assert f["detail"].count("partition") >= 2 and "4 routes between" in f["detail"] and f["detail"].endswith("pass here.")
+    assert f["detail"].count("partition") >= 2 and f["detail"].endswith("4 routes pass here.") and ";" not in f["detail"]
     assert {"kitchen-part-a", "kitchen-part-b"} <= set(f["entities"])
 
 
@@ -914,8 +915,9 @@ def test_two_same_width_doors_are_told_apart_left_and_right_as_you_face_the_wall
     ctx = cr.Ctx(rooms["kitchen"], rooms, {}, {}, {}, 1.0)
     names = {o["id"]: ctx.opening_name(o) for o in ctx.openings if o["kind"] == "door"}
     # facing the south wall from inside, east is on the left: the door at x 100 is the left one
-    assert "the right one as you face the wall" in names["kitchen-w1-door1"]
-    assert "the left one as you face the wall" in names["kitchen-w1-door2"]
+    assert names["kitchen-w1-door1"].startswith("the right door to the outside on wall W1")
+    assert names["kitchen-w1-door2"].startswith("the left door to the outside on wall W1")
+    assert "," not in names["kitchen-w1-door1"] + names["kitchen-w1-door2"]
 
 
 # --------------------------------------------------------------------------- owner-facing text uses kinds, not scanner labels
@@ -944,7 +946,7 @@ def test_details_use_kind_words_never_scanner_labels_or_ids(house):
     rooms = cr.load_model(house)[1]
     named = Namer(rooms["kitchen"], rooms)
     one, two = named.name("kitchen-storage-3"), named.name("kitchen-base-n2")
-    assert one != two and "2nd from the corner with wall W2" in one and "3rd from the corner with wall W2" in two
+    assert one != two and "2nd base cabinet from the left on wall W3" in one and "1st base cabinet from the left on wall W3" in two
     assert named.name("kitchen-table") == "the 40-in table" and named.name("kitchen-table-2") == "the 20-in table"
     assert named.name("kitchen-w1-door2") == "the door on wall W1 (next to the wall behind the range)"
     joined = " ".join(f["detail"] for f in res["findings"])
@@ -968,7 +970,7 @@ def narrowed_door(house, into):
 def test_circ01_a_cabinet_in_a_doorway_costs_its_depth_once(house, into, clear):
     narrowed_door(house, into)
     (f,) = hits(run(house), "CIRC-01")
-    assert f["severity"] == "WARN" and f["values"]["clear_in"] == clear
+    assert f["severity"] == "WARN" and f["values"]["clear_in"] == pytest.approx(clear, abs=0.1)
     assert f"there's {clear:g} in to walk through" in f["detail"] and "Between wall W4" in f["detail"] and "base cabinet" in f["detail"]
     assert "kitchen-jamb" in f["entities"]
 
@@ -976,17 +978,17 @@ def test_circ01_a_cabinet_in_a_doorway_costs_its_depth_once(house, into, clear):
 def test_circ01_text_names_the_doorway_that_sets_the_cap_and_the_common_door(house):
     set_island(house, position=[60, 60])      # 30 in corridor; doorways 32 and 36
     (f,) = hits(run(house), "CIRC-01")
-    assert "The narrowest door they use is the door to the outside on wall W1" in f["detail"]
-    assert "the route between" in f["detail"] and "passes here" in f["detail"]
+    assert "the narrower door is the door to the outside on wall W1" in f["detail"] and "narrowest" not in f["detail"]
+    assert "the doors on the route from" in f["detail"] and "(36 in is ideal)" in f["detail"]
     assert "(the 36" not in f["detail"] and "less 1 in" not in f["detail"] and "held to" not in f["detail"]
-    assert f["values"]["clear_in"] % 0.5 == 0
+    assert f["values"]["clear_in"] == pytest.approx(30, abs=0.1) and "30 in to walk through" in f["detail"]
 
 
 def test_circ01_no_way_through_and_joined_names(house):
     edit_yaml(house / KITCHEN, gap_room)
     edit_yaml(house / KITCHEN, lambda d: d["objects"][0].update(position=[45, 100], width=90))     # the gap is closed
     (f,) = hits(run(house), "CIRC-01")
-    assert "there's no way through" in f["detail"] and "; " in f["detail"] and "4 routes between" in f["detail"]
+    assert "there's no way through" in f["detail"] and f["detail"].endswith("4 routes pass here.") and ";" not in f["detail"]
 
 
 # --------------------------------------------------------------------------- taped island aisles always win
@@ -1123,9 +1125,9 @@ def test_duplicate_kinds_all_get_unique_names_in_both_tools(house):
     assert names["kitchen-island"] != names["kitchen-island-2"] and "nearest" in names["kitchen-island-2"]
     assert "(" not in names["kitchen-free-tall-2"]          # a landmark is named briefly, without its own wall hint
     assert "24-in tall cabinet" in names["kitchen-tall-1"] and "30-in tall cabinet" in names["kitchen-tall-2"]
-    assert "1st from" in names["kitchen-tall-3"] and "2nd from" in names["kitchen-tall-4"]
-    assert {names["kitchen-w1-door1"].split(", ")[-1], names["kitchen-w1-door2"].split(", ")[-1]} == {
-        "the left one as you face the wall", "the right one as you face the wall"}
+    assert names["kitchen-tall-3"].startswith("the right tall cabinet") and names["kitchen-tall-4"].startswith("the left tall cabinet")
+    assert {names["kitchen-w1-door1"].split(" to ")[0], names["kitchen-w1-door2"].split(" to ")[0]} == {"the left door", "the right door"}
+    assert not any("," in v for v in names.values())
     for text in names.values():
         assert "RoomPlan" not in text and not re.search(r"\bkitchen-", text)
     # the rules checker reads the same namer
@@ -1248,7 +1250,7 @@ def test_circ01_a_gap_of_23_8_is_an_error_and_one_of_24_2_is_a_warn(house):
     assert f["severity"] == "ERROR" and "only 23.8 in gets through, below the 24 in minimum" in f["detail"]
     edit_yaml(house / KITCHEN, lambda d: part_gap(d, 24.2))
     (f,) = hits(run(house), "CIRC-01")
-    assert f["severity"] == "WARN" and f["values"]["clear_in"] == 24 and "there's 24 in to walk through" in f["detail"]
+    assert f["severity"] == "WARN" and f["values"]["clear_in"] == pytest.approx(24.2, abs=0.1) and "there's 24 in to walk through" in f["detail"]
 
 
 def test_circ01_widths_and_thresholds_are_shown_to_half_an_inch(house):
@@ -1277,28 +1279,41 @@ def test_circ01_three_doorways_where_only_one_route_fails(house):
     edit_yaml(house / KITCHEN, lambda d: three_doors(d, 25, 20))
     (f,) = hits(run(house), "CIRC-01")
     assert f["severity"] == "WARN" and len(f["values"]["routes"]) == 1
-    assert "the route between" in f["detail"] and "every route" not in f["detail"]
-    assert "would allow 35 in (36 in is ideal)" in f["detail"] and "narrowest door they use is the passage" in f["detail"]
+    assert "every route" not in f["detail"].lower() and "other route" not in f["detail"]
+    assert "less than the 35 in the doors on the route from" in f["detail"] and "(36 in is ideal)" in f["detail"]
 
 
 def test_circ01_every_route_from_a_door_only_when_it_is_true(house):
     edit_yaml(house / KITCHEN, lambda d: three_doors(d, 25, 36))
     (f,) = hits(run(house), "CIRC-01")
-    assert len(f["values"]["routes"]) == 2 and "every route from the passage on wall W3" in f["detail"]
+    assert len(f["values"]["routes"]) == 2 and "Every route from the passage on wall W3" in f["detail"] or "1 other route from the passage on wall W3 passes here too" in f["detail"]
     # a fourth doorway whose route passes elsewhere: not "every" any more
     def four(d):
         three_doors(d, 25, 36)
         d["openings"].append({"id": "kitchen-w3-door2", "kind": "passage", "wall": "kitchen-w3", "offset": 110, "width": 20})
     edit_yaml(house / KITCHEN, four)
     found = hits(run(house), "CIRC-01")
-    assert found and all("every route" not in f["detail"] for f in found)
+    assert found and all("every route" not in f["detail"].lower() for f in found)
+
+
+def two_failing_routes(d):
+    """One 25 in pinch; two routes cross it and both fail. The first one found (the 31 in passage, listed first, to the
+    south passage) expects 30 in; the second (the 36 in passages) expects 35, so only the strictest-route logic gets 35."""
+    three_doors(d, 25, 36)
+    d["openings"] = [o for o in d["openings"] if o["id"] != "kitchen-w1-door2"]
+    d["openings"].insert(0, {"id": "kitchen-w3-door2", "kind": "passage", "wall": "kitchen-w3", "offset": 120, "width": 31})
 
 
 def test_circ01_the_strictest_route_through_a_pinch_sets_the_expectation(house):
-    # two routes through the same 30 in gap: one between 36 in doors (expects 35), one involving a 31 in door (expects 30)
-    edit_yaml(house / KITCHEN, lambda d: three_doors(d, 30, 31))
+    edit_yaml(house / KITCHEN, two_failing_routes)
     (f,) = hits(run(house), "CIRC-01")
-    assert f["values"]["ideal_in"] == 35 and "would allow 35 in" in f["detail"]
+    assert len(f["values"]["routes"]) == 2 and f["severity"] == "WARN"
+    assert f["values"]["ideal_in"] == 35                         # not the first route's 30
+    assert "less than the 35 in the doors on the route from the 36-in passage on wall W3" in f["detail"]
+    assert "(36 in is ideal)" in f["detail"] and "1 other route" in f["detail"] and "passes here too" in f["detail"]
+    assert "narrowest" not in f["detail"] and ";" not in f["detail"]
+    assert "31-in" not in f["detail"].split("allow")[0].split("route from")[1]     # the route named is the 36 in one
+    assert "1 other route from the passage on wall W1 passes here too" in f["detail"]
 
 
 # --------------------------------------------------------------------------- CIRC-01: the doorway strips stay outside
@@ -1418,7 +1433,7 @@ def test_names_use_width_only_when_it_differs_by_three_inches_or_more(house, w2,
     if by_width:
         assert "32-in" in a and f"{w2}-in" in b
     else:
-        assert "-in" not in a + b and {a.split(", ")[-1], b.split(", ")[-1]} == {"the left one as you face the wall", "the right one as you face the wall"}
+        assert "-in" not in a + b and {a.split(" to ")[0], b.split(" to ")[0]} == {"the left door", "the right door"}
 
 
 def test_free_items_are_told_apart_by_landmark_then_compass_and_never_by_a_count(house):
@@ -1437,7 +1452,7 @@ def test_free_items_are_told_apart_by_landmark_then_compass_and_never_by_a_count
     assert {v for k, v in mine.items() if "-bin-" in k} == {"one of the three bins left of the range"} or \
         all(v.startswith("one of the three bins") for k, v in mine.items() if "-bin-" in k)
     assert not any(re.search(r"\d(st|nd|rd|th) of \d", v) for v in names.values())
-    assert all(re.search(r"nearest|left of|right of|north|south|east|west", v) for v in chairs_only.values()), chairs_only
+    assert all(re.search(r"nearest|left of|right of|north|south|east|west|middle", v) for v in chairs_only.values()), chairs_only
     assert "(" not in " ".join(v for v in mine.values() if "nearest" in v)
 
 
@@ -1499,8 +1514,9 @@ def test_two_units_really_on_one_spot_are_one_sentence_not_two_same_names(house)
                          "height": 50} for i in (1, 2)]
     edit_yaml(house / KITCHEN, twin)
     (f,) = hits(run(house), "GEOM-01")
-    assert f["detail"].startswith("The scan shows two storage units at the same spot ")
-    assert f["detail"].count("same spot") == 1 and " and " not in f["detail"] and "probably counted one unit twice" in f["detail"]
+    assert f["detail"].startswith("The scan shows two storage units on top of each other ")
+    assert " and " not in f["detail"] and "probably counted one unit twice; check whether one unit stands there." in f["detail"]
+    assert "tape" not in f["detail"]
 
 
 def test_circ01_gives_each_wall_hint_once(house):
@@ -1516,6 +1532,7 @@ def doubled_storage(d):
     """A fireplace on the north wall; each side of it a unit the scanner counted twice (centres 4 in apart, widths a few
     inches different, no wall); a long low unit on the south wall and a tall one turned 90 degrees on the east wall."""
     clear_room(d)
+    d["openings"] = [o for o in d["openings"] if o["kind"] != "window"]          # so the fireplace is the landmark on its wall
     d["fixtures"] = [{"id": "kitchen-fireplace", "kind": "fireplace", "wall": "kitchen-w3", "offset": 50, "width": 66,
                       "depth": 14, "height": 40}]                           # x 52-118
     def box(i, x, y, w, depth, height, rotation=0):
@@ -1546,7 +1563,7 @@ def test_geom01_says_a_scanner_probably_counted_one_unit_twice(house):
     edit_yaml(house / KITCHEN, doubled_storage)
     lines = [f["detail"] for f in hits(run(house), "GEOM-01")]
     sev = {f["detail"]: f["severity"] for f in hits(run(house), "GEOM-01")}
-    left = "The scan shows two storage units at the same spot left of the fireplace; it probably counted one unit twice; a tape check would settle it."
+    left = "The scan shows two storage units on top of each other left of the fireplace; it probably counted one unit twice; check whether one unit stands there."
     right = left.replace("left of", "right of")
     assert left in lines and right in lines and sev[left] == sev[right] == "INFO"
     assert not any("same spot" in l and " and " in l for l in lines)

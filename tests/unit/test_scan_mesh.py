@@ -89,7 +89,7 @@ def turn_about(p, centre, deg):
 
 def kitchen(tmp_path, corner_deg=0.0, base_depth=24.75, island_top=36.0, turn_deg=27.0, shift=(1.3, -0.4, 2.2),
             clutter=False, name="scan.glb", mirror=False, wall_in=0.0, base_tilt=0.0, wavy=None, omit=None,
-            cabinets=True):
+            cabinets=True, cab_from=126, cab_tilt=0.0):
     """The sample kitchen (168 x 144 in) as a mesh, in a scanner frame turned by turn_deg and moved by shift.
 
     corner_deg turns the north wall (w3) about the north-east corner, so the w2/w3 corner is out of square by
@@ -97,7 +97,8 @@ def kitchen(tmp_path, corner_deg=0.0, base_depth=24.75, island_top=36.0, turn_de
     wall, a chair and a bin standing in the room. mirror flips the whole scan (east becomes west).
     wall_in moves the south wall (w1) that far into the room; base_tilt turns the north base run's front by
     that many degrees against its wall; wavy="w3" makes that wall's surface wobbly; omit="w3" leaves that wall
-    out; cabinets=False leaves out the cabinet fronts."""
+    out; cabinets=False leaves out the cabinet fronts. cab_from is where the wall-cabinet run starts along the
+    north wall (it ends at the corner); cab_tilt turns its front by that many degrees against the wall."""
     amp = lambda w: 1.5 if wavy == w else 0.0
     s = Scan()
     ne = np.array([168.0, 144.0])
@@ -123,7 +124,8 @@ def kitchen(tmp_path, corner_deg=0.0, base_depth=24.75, island_top=36.0, turn_de
     if cabinets:
         tilt = math.tan(math.radians(base_tilt)) * 144
         s.quad(ne + u * 24 + inward * base_depth, ne + u * 168 + inward * (base_depth + tilt), 4, 34.5, inward)
-        s.quad(ne + u * 126 + inward * 12.75, ne + u * 168 + inward * 12.75, 56, 82, inward)
+        cab_tilt_in = math.tan(math.radians(cab_tilt)) * (168 - cab_from)
+        s.quad(ne + u * cab_from + inward * 12.75, ne + u * 168 + inward * (12.75 + cab_tilt_in), 56, 82, inward)
         # w2 run (east wall): base cabinets and range from y = 42 to 144, 24.75 in deep
         s.quad([168 - base_depth, 42], [168 - base_depth, 144], 4, 34.5, (-1, 0))
     # island 60 x 36 at (72, 60): sides and top
@@ -481,6 +483,102 @@ def test_a_wall_cabinets_depth_and_its_run_end_are_one_tape_measurement(tmp_path
         assert not asks_for(after, depth), (name, [i["targets"] for i in left])
         if name != "kitchen:wall-n2-wall-to-face-right":
             assert not asks_for(after, own)
+
+
+def two_deep_wall_cabinets(d):
+    """A second wall cabinet beside the first, both 18 in deep (usual 11-15), so the run has a depth ask at each end."""
+    d["fixtures"].append({"id": "kitchen-wall-n1", "kind": "wall-cabinet", "wall": "kitchen-w3", "offset": 84,
+                          "width": 42, "depth": 18, "height": 30, "mount_height": 54})
+    next(f for f in d["fixtures"] if f["id"] == "kitchen-wall-n2")["depth"] = 18
+
+
+def cabinet_run_item(rv):
+    return next(t for t in rv.tape if "all-cabinet run" in t.what)
+
+
+def no_target_twice(rv):
+    targets = [tg for t in rv.tape for tg in t.targets]
+    assert len(targets) == len(set(targets)), targets
+
+
+def test_a_lone_cabinets_right_end_is_still_asked_after_its_depth_is_taped(tmp_path, house):
+    edit_yaml(house / "rooms/kitchen.yaml", deep_wall_cabinet)
+    taped(house, "kitchen-wall-n2.depth")
+    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path)))
+    flag = next(f for f in rv.flags if f.code == "SCAN-06" and "wall-cabinet run" in f.detail)
+    assert flag.ask == "tape"
+    item = cabinet_run_item(rv)
+    assert item.targets == ["kitchen:wall-n2-wall-to-face-right"]          # the left end is taped; the right one is not
+    assert "right end" in item.where and "left end" not in item.where
+    no_target_twice(rv)
+
+
+def test_a_lone_cabinets_tilt_asks_for_the_right_end_once_its_depth_is_taped(tmp_path, house):
+    edit_yaml(house / "rooms/kitchen.yaml", deep_wall_cabinet)
+    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path, cab_from=84, cab_tilt=1.5)))
+    assert any(f.code == "SCAN-02" and f.severity == "WARN" and "wall-cabinet run" in f.detail for f in rv.flags)
+    item = cabinet_run_item(rv)
+    assert item.targets[0] == "kitchen-wall-n2.depth" and len(item.targets) == 2
+    taped(house, "kitchen-wall-n2.depth")
+    after = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path, cab_from=84, cab_tilt=1.5, name="t.glb")))
+    flag = next(f for f in after.flags if f.code == "SCAN-02" and f.severity == "WARN" and "wall-cabinet run" in f.detail)
+    assert flag.ask == "tape" and any("kitchen:wall-n2-wall-to-face-right" in t.targets for t in after.tape)
+
+
+def test_a_run_item_keeps_both_ends_and_the_numbers_when_both_depths_are_off(tmp_path, house):
+    import capture_checklist as cc
+    edit_yaml(house / "rooms/kitchen.yaml", two_deep_wall_cabinets)
+    path = kitchen(tmp_path, cab_from=84)
+    rv = sr.review(house, "kitchen", mesh=str(path))
+    item = cabinet_run_item(rv)
+    assert sorted(item.targets) == ["kitchen-wall-n1.depth", "kitchen-wall-n2.depth"]
+    assert not [t for t in rv.tape if t.rules == ["SCAN-04"] and t.targets[0].endswith(".depth")]   # no separate depth items
+    assert "match within ¼ in" in item.where and "in deep in the mesh" in item.where
+    assert item.where.count("the scan says 18.0 in there; usual is 11–15 in") == 2
+    assert {"SCAN-04", "SCAN-06"} <= set(item.rules)
+    no_target_twice(rv)
+    cl = cc.build(house, "kitchen", scan_review=True, mesh=str(path))
+    for target in item.targets:
+        assert len(asks_for(cl, target)) == 1
+    # tape at one end: the item reads as one number, with its SCAN-04 note and without the "two numbers" wording
+    d2 = tmp_path / "one-end"
+    shutil.copytree(house, d2)
+    taped(d2, item.targets[0])
+    one = cabinet_run_item(sr.review(d2, "kitchen", mesh=str(path)))
+    assert one.targets == [item.targets[1]] and "two numbers" not in one.where
+    assert "the scan says 18.0 in there" in one.where and "match within" not in one.where
+    after = cc.build(d2, "kitchen", scan_review=True, mesh=str(path))
+    assert not asks_for(after, item.targets[0]) and len(asks_for(after, item.targets[1])) == 1
+
+
+def test_base_cabinets_fold_their_depth_into_the_run_item_too(tmp_path, house):
+    def deep_bases(d):
+        for f in d["fixtures"]:
+            if f["id"] in ("kitchen-base-n1", "kitchen-base-n2"):
+                f["depth"] = 30                                              # usual 23-27 in
+    edit_yaml(house / "rooms/kitchen.yaml", deep_bases)
+    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path)))
+    item = next(t for t in rv.tape if "ase run on wall W3" in t.what)
+    assert sorted(item.targets) == ["kitchen-base-n1.depth", "kitchen-base-n2.depth"]
+    assert "the scan says 30.0 in there; usual is 23–27 in" in item.where
+    assert not [t for t in rv.tape if t.rules == ["SCAN-04"]]
+    no_target_twice(rv)
+
+
+def test_a_tilt_the_mesh_shows_keeps_its_tape_item_on_a_rescanned_run(tmp_path, house):
+    from test_scan_review import place
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1", "kitchen-sink", "kitchen-base-n2"], 2.0, 0.0))
+    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path, base_tilt=1.5, base_depth=27.5)))
+    resc = next(r for r in rv.rescans if r["wall"] == "kitchen-w3")
+    warn = next(f for f in rv.flags if f.code == "SCAN-02" and f.severity == "WARN" and "base run on wall W3" in f.detail)
+    assert warn.ask == "tape"
+    item = next(t for t in rv.tape if "SCAN-02" in t.rules and "kitchen-w3" in t.entities)
+    assert len(item.targets) == 2 and "off parallel" in item.where
+    assert "deep in the mesh" not in item.where                         # the depth is the rescan's to settle
+    depth = next(f for f in rv.flags if f.code == "SCAN-06" and "base run on wall W3" in f.detail and "depth" in f.detail)
+    assert depth.ask == "rescan"
+    assert "off parallel" in resc["why"] and "tape" in resc["why"]
+    no_target_twice(rv)
 
 
 def test_a_wall_further_in_than_the_scan_has_it_is_flagged(tmp_path):

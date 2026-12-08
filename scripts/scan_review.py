@@ -95,6 +95,9 @@ class Review:
     questions: list[dict] = field(default_factory=list)
     lessons: list[dict] = field(default_factory=list)      # removals --apply-lessons will make
     mesh: dict | None = None                                 # what the mesh checks measured
+    # built-in `.depth` target -> the SCAN-04 note ("the scan says 18.0 in there; usual is 11-15 in"); the depth is
+    # the wall-to-face number at the cabinet's end, so a run or SCAN-03 item that asks that end carries the note
+    depth_asks: dict[str, str] = field(default_factory=dict)
 
     def codes(self) -> set[str]:
         return {f.code for f in self.flags}
@@ -365,7 +368,7 @@ def check_sizes(c: Ctx, rv: Review) -> None:
             if v is None or in_range(v, ranges) or settled(c, target, fx.get(dim)):
                 continue
             s_id = short(c.room["id"], fx["id"])
-            if dim == "depth" and fx["kind"] == "wall-cabinet" and any(
+            if dim == "depth" and fx["kind"] in BUILT_IN and any(
                     f"{c.room['id']}:{s_id}-wall-to-face-{side}" in c.done for side in ("left", "right")):
                 continue        # the same tape measurement, taped as a run's wall-to-face
             rv.flags.append(Flag("INFO", "SCAN-04", fx["id"], f"{name(fx)} {DIM_WORD[dim]} {v:.1f} in is outside the "
@@ -375,6 +378,8 @@ def check_sizes(c: Ctx, rv: Review) -> None:
             label = cap(where_is(c, fx)) if fx.get("wall") in c.walls else cap(name(fx))
             rv.tape.append(size_item(c, target, f"{label}: {DIM_WORD[dim]}", how, v, ranges,
                                      fx.get(dim), fx.get("prov"), [fx["id"]]))
+            if dim == "depth" and fx["kind"] in BUILT_IN and fx.get("wall") in c.walls:
+                rv.depth_asks[target] = f"the scan says {v:.1f} in there; usual is {fmt_ranges(ranges)}"
     for o in c.openings:
         for dim, ranges in RULES["openings"].get(o["kind"], {}).items():
             v = num(o.get(dim))
@@ -490,8 +495,33 @@ def group_runs(c: Ctx, rv: Review) -> None:
                        right: "from the wall to the front of the doors at the right end"},
                 lead="Measure ", tail=".",
                 tail_multi=" (two numbers). They match within ¼ in when it's square to the wall")
-            it.render()
+            if f"{iid}.depth" in c.done and "depth" in fx and "depth" in RULES["sizes"].get(fx["kind"], {}):
+                it.drop_targets({left})     # its depth is the same tape measurement as the left end, already taped
+            else:
+                it.render()
             rv.tape.append(it)
+    fold_depths(c, rv)
+
+
+def fold_depths(c: Ctx, rv: Review) -> None:
+    """One ask per measurement: a built-in whose SCAN-04 depth ("wall to the front of the doors") is also the left
+    end of its SCAN-03 wall-to-face item is asked once, in that item, under the `.depth` name with the SCAN-04 note;
+    the separate depth item goes. (A mesh run item takes the end over later, in _tape_for_run.)"""
+    rid = c.room["id"]
+    for depth in list(rv.depth_asks):
+        fx_id = depth[:-len(".depth")]
+        left = f"{rid}:{short(rid, fx_id)}-wall-to-face-left"
+        dep = next((t for t in rv.tape if t.targets == [depth]), None)
+        it = next((t for t in rv.tape if left in t.targets and t is not dep), None)
+        if dep is None or it is None:
+            continue
+        it.targets = [depth if t == left else t for t in it.targets]
+        it.parts = {(depth if k == left else k): (f"{v} ({rv.depth_asks[depth]})" if k == left else v)
+                    for k, v in it.parts.items()}
+        it.current = {(depth if k == left else k): v for k, v in it.current.items()}
+        it.rules = sorted(set(it.rules) | {"SCAN-04"})
+        it.render()
+        rv.tape.remove(dep)
 
 
 # --------------------------------------------------------------------------- data-repo files the review reads
@@ -732,36 +762,45 @@ def _tape_for_run(c: Ctx, rv: Review, wid: str, level: str, items: list[dict], o
     ordered = sorted(items, key=lambda i: (i["s0"] + i["s1"]) * (-1 if u @ left > 0 else 1))
     first, last = ordered[0]["id"], ordered[-1]["id"]
     by_id = {fx["id"]: fx for fx in c.fixtures}
+    lone = first == last
 
-    def end_target(side: str, fx: dict, use_depth: bool = True) -> str | None:
-        """The target for the wall-to-face number at one end of the run; None when it is already taped. A wall
-        cabinet's wall-to-face is the same tape measurement as its SCAN-04 depth, so when that depth is
-        (or was) asked, the run item uses the `.depth` name and one tape settles both."""
+    def end_target(side: str, fx: dict) -> tuple[str | None, str]:
+        """(target, SCAN-04 note) for the wall-to-face number at one end of the run; target None when it is already
+        taped. A built-in's wall-to-face at an end is the same tape measurement as its depth, so the end goes by the
+        `.depth` name when that depth is asked (or taped): one tape settles it. A lone cabinet's two ends are two
+        numbers, and only the left one is its depth."""
         own = f"{rid}:{short(rid, fx['id'])}-wall-to-face-{side}"
         depth = f"{fx['id']}.depth"
-        if fx["kind"] == "wall-cabinet" and "depth" in fx:
-            if own in c.done or depth in c.done:
-                return None
-            if use_depth and any(depth in t.targets for t in rv.tape):
-                return depth
-        return None if settled(c, own) else own
+        folds = (side == "left" or not lone) and "depth" in fx and "depth" in RULES["sizes"].get(fx["kind"], {})
+        if own in c.done or (folds and depth in c.done):
+            return None, ""
+        if folds and depth in rv.depth_asks:
+            return depth, rv.depth_asks[depth]
+        return (None if settled(c, own) else own), ""
 
-    lt = end_target("left", by_id[first])
-    # a lone cabinet's two ends are two numbers: only the left one is folded into its depth
-    rt = end_target("right", by_id[last], use_depth=not (first == last and lt is not None and lt.endswith(".depth")))
+    (lt, ln), (rt, rn) = end_target("left", by_id[first]), end_target("right", by_id[last])
     if lt is None and rt is None:
         return False
     targets = [t for t in (lt, rt) if t]
-    if any(set(targets) <= set(t.targets) for t in rv.tape):
+    # the SCAN-04 depth item is not a second ask: this item takes its end over; any other item that has it covers this one
+    if any(set(targets) <= set(t.targets) for t in rv.tape if t.targets not in ([lt], [rt])):
         return False
-    if any(r["wall"] == wid and {i["id"] for i in items} & set(r["items"]) for r in rv.rescans):
-        return False        # the wall is already being rescanned
-    ends = {lt: f"at the left end ({where_is(c, by_id[first], with_wall=False)})",
-            rt: f"at the right end ({where_is(c, by_id[last], with_wall=False)})"}
-    parts = {t: ends[t] for t in targets}
+    for t in targets:
+        for other in list(rv.tape):
+            if t in rv.depth_asks and t in other.targets:
+                other.drop_targets({t})
+                if not other.targets:
+                    rv.tape.remove(other)
+    ends = {}
+    for t, side, fid, note in ((lt, "left", first, ln), (rt, "right", last, rn)):
+        if t:
+            ends[t] = f"at the {side} end ({where_is(c, by_id[fid], with_wall=False)}{'; ' + note if note else ''})"
+    parts = ends
     cur = {t: (round(float(num(by_id[first if t == lt else last].get("depth"))), 2)
                if t.endswith(".depth") else None) for t in targets}
     note = f". {numbers}" if numbers else ""
+    if lt and lt.endswith(".depth") or rt and rt.endswith(".depth"):
+        rules = sorted(set(rules) | {"SCAN-04"})
     rv.tape.append(Item(targets=targets, rules=rules, conf="M", priority=0, minutes=1.5, current=cur,
                         what=f"{cap(what)}: wall to front face", where="", entities=[first, last, wid], parts=parts,
                         lead="Standing in the room facing the wall, measure from the wall to the front of the doors ",
@@ -863,9 +902,9 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
         entry = {"wall": wid, "level": level, "items": run.items, "depth_mesh_in": round(depth_mesh, 1),
                  "depth_model_in": round(depth_model, 1), "depth_reliable": depth_ok}
         rules: list[str] = []
-        numbers = ""
+        tilt_text = depth_text = ""
         if depth_ok:
-            numbers = f"The scans put the run {depth_model:.1f} in deep here and {depth_mesh:.1f} in deep in the mesh"
+            depth_text = f"The scans put the run {depth_model:.1f} in deep here and {depth_mesh:.1f} in deep in the mesh"
         if wall_ok and run.reliable:
             rel = run.tilt - wf.tilt
             entry["tilt_vs_wall_deg"] = round(rel, 2)
@@ -873,7 +912,7 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
                 rv.flags.append(Flag("WARN", "SCAN-02", wid, f"the mesh shows the {what} {abs(rel):.1f}° off parallel",
                                      "tape"))
                 rules.append("SCAN-02")
-                numbers = (f"The mesh shows it {abs(rel):.1f}° off parallel to the wall" + (f". {numbers}" if numbers else ""))
+                tilt_text = f"The mesh shows it {abs(rel):.1f}° off parallel to the wall"
             else:
                 rv.flags.append(Flag("INFO", "SCAN-02", wid, f"the mesh shows the {what} parallel to the wall "
                                      f"within {abs(rel):.1f}°", "none"))
@@ -886,17 +925,28 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
                                  "wall or the run isn't in clear view), about "
                                  f"{depth_mesh:.0f} in against {depth_model:.1f} in here; too rough to ask about", "none"))
         if rules:
-            _tape_for_run(c, rv, wid, level, items, out, what, sorted(set(rules)), numbers)
-            if any(r["wall"] == wid and {i["id"] for i in items} & set(r["items"]) for r in rv.rescans):
-                for f in rv.flags:      # no tape item for a wall already being rescanned: the rescan answers it
-                    if f.where == wid and f.ask == "tape" and f.code in ("SCAN-02", "SCAN-06") and what in f.detail:
+            in_rescan = any(r["wall"] == wid and {i["id"] for i in items} & set(r["items"]) for r in rv.rescans)
+            if in_rescan:
+                # a rescan answers a depth that is only the scan's doing, but not a tilt the mesh itself shows: a real
+                # tilt stays after a rescan, so that flag keeps its tape item
+                for f in rv.flags:
+                    if f.where == wid and f.ask == "tape" and f.code == "SCAN-06" and what in f.detail:
                         f.ask = "rescan"
+                rules = [r for r in rules if r == "SCAN-02"]
+            if rules:
+                numbers = ". ".join(t for t in ((tilt_text, depth_text) if not in_rescan else (tilt_text,)) if t)
+                _tape_for_run(c, rv, wid, level, items, out, what, rules, numbers)
         rv.mesh["runs"].append(entry)
         for r in rv.rescans:
             if r["wall"] == wid and set(run.items) & set(r["items"]):
-                r["why"] += (f". The mesh scan has the {what} {depth_mesh:.1f} in deep" if depth_ok else "") \
-                    + (f"{' and' if depth_ok else '. The mesh scan has it'} parallel within {abs(entry['tilt_vs_wall_deg']):.1f}°"
-                       if "tilt_vs_wall_deg" in entry and abs(entry["tilt_vs_wall_deg"]) <= RULES["parallel_deg"] else "")
+                rel_deg = entry.get("tilt_vs_wall_deg")
+                bits = ([f"{depth_mesh:.1f} in deep"] if depth_ok else []) + (
+                    [f"parallel within {abs(rel_deg):.1f}°" if abs(rel_deg) <= RULES["parallel_deg"]
+                     else f"{abs(rel_deg):.1f}° off parallel"] if rel_deg is not None else [])
+                if bits:
+                    r["why"] += f". The mesh scan has {'the ' + what if depth_ok else 'it'} " + " and ".join(bits)
+                if rel_deg is not None and abs(rel_deg) > RULES["parallel_deg"]:
+                    r["why"] += ". A tilt the mesh shows stays after a rescan, so the checklist also asks for a tape measure"
     # SCAN-06: countertop heights of islands and peninsulas
     for fx in fixtures:
         if fx["kind"] not in ("island", "peninsula"):

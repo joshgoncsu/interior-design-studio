@@ -406,3 +406,48 @@ def test_bad_answer_entries_become_warnings_not_crashes(house):
         answers(house, raw=raw)
         rv = sr.review(house, "kitchen")
         assert [f.code for f in rv.flags if f.code == "ANSWER"] == ["ANSWER"] and len(rv.questions) == 1
+
+
+# --------------------------------------------------------------------------- one ask per measurement (no mesh)
+
+def off_wall_deep_cabinet(d):
+    """The wall cabinet is 18 in deep (usual 11-15) and stands 1 in off its wall: a SCAN-04 depth item and a SCAN-03
+    wall-to-face item that both ask the left-end wall-to-the-doors number."""
+    place(d, ["kitchen-wall-n2"], 0.0, 1.0)
+    next(f for f in d["fixtures"] if f["id"] == "kitchen-wall-n2")["depth"] = 18
+
+
+def test_a_depth_that_is_also_a_wall_to_face_end_is_asked_once(tmp_path):
+    import shutil
+    house = tmp_path / "house"
+    shutil.copytree(SAMPLE, house)
+    edit_yaml(house / "rooms/kitchen.yaml", off_wall_deep_cabinet)
+    rv = sr.review(house, "kitchen")
+    assert {"SCAN-03", "SCAN-04"} <= {f.code for f in rv.flags if f.where == "kitchen-wall-n2"}
+    assert not [t for t in rv.tape if t.targets == ["kitchen-wall-n2.depth"]]       # no separate depth item
+    item = next(t for t in rv.tape if "kitchen-wall-n2.depth" in t.targets)
+    assert item.targets == ["kitchen-wall-n2.depth", "kitchen:wall-n2-wall-to-face-right"]
+    assert {"SCAN-03", "SCAN-04"} <= set(item.rules)
+    assert "left end (the scan says 18.0 in there; usual is 11–15 in)" in item.where and "two numbers" in item.where
+    targets = [tg for t in rv.tape for tg in t.targets]
+    assert len(targets) == len(set(targets))
+    cl = cc.build(house, "kitchen", scan_review=True)
+    assert len([i for i in cl["items"] if "kitchen-wall-n2.depth" in i["targets"]]) == 1
+    # taped under the depth name: the item asks the right end only, in words that still read
+    tape(house, ("kitchen-wall-n2.depth", 18.0))
+    after = sr.review(house, "kitchen")
+    left = next(t for t in after.tape if "kitchen:wall-n2-wall-to-face-right" in t.targets)
+    assert left.targets == ["kitchen:wall-n2-wall-to-face-right"] and "right end" in left.where
+    assert "left end" not in left.where and "two numbers" not in left.where and left.where.endswith(".")
+    assert not [t for t in after.tape if "kitchen-wall-n2.depth" in t.targets]
+
+
+def test_a_depth_taped_as_the_left_wall_to_face_is_not_asked_again(tmp_path):
+    import shutil
+    house = tmp_path / "house"
+    shutil.copytree(SAMPLE, house)
+    edit_yaml(house / "rooms/kitchen.yaml", off_wall_deep_cabinet)
+    tape(house, ("kitchen:wall-n2-wall-to-face-left", 18.0))
+    rv = sr.review(house, "kitchen")
+    assert not [t for t in rv.tape if "kitchen-wall-n2.depth" in t.targets]
+    assert "SCAN-04" not in {f.code for f in rv.flags if f.where == "kitchen-wall-n2"}

@@ -95,7 +95,11 @@ A brief names the task, the SPEC sections, the files to touch, what "done" means
 - **INFO** is worth knowing, such as an overlap within the 1 in scan tolerance.
 - **SKIP** means the model lacks the data (door swing, appliance door depth, window sill, number of cooks). Turn the SKIPs into capture items or one question, never into guesses.
 
-A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped (that count is a question for the owner, not a capture item). Missing door swings and appliance door data also come up in the capture checklist. GEOM-01 between two as-built items is INFO (the scan is off), and only a planned item (prov src `proposal`) makes it an ERROR.
+A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A taped island aisle always replaces the scan's value. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped (that count is a question for the owner, not a capture item).
+
+As-built policy: only a planned item (prov `src: proposal`, on the entity or a field) makes a conflict a flat ERROR. Between as-built items, a static conflict (GEOM-01, a fixture in a doorway) is INFO, and an in-use conflict (door arc, appliance door, covered window) is INFO within 2 in and an ERROR above; say the scan or model is probably off and offer a tape check.
+
+Missing door swings and appliance door data come up in the capture checklist (after scan-review items). The owner's answer goes in the room file, in the opening's `swing` block or the fixture's `door` block, never in a tape session; `validate.py` rejects a measurement targeting `.swing` or `.door`. `--format json` is always a list of room objects.
 
 ## Session commands (SPEC §9)
 

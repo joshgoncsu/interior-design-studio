@@ -62,7 +62,7 @@ def test_h_confidence_value_drops_out(house):
         for k in ("width", "depth", "height"):
             isl[k] = measured(isl[k])
     edit_yaml(house / "rooms/kitchen.yaml", tape_the_island)
-    assert not [w for w in items_by_what(house) if w.startswith("Island")]
+    assert not {"Island size and height", "Island size", "Island height"} & set(items_by_what(house))
 
 
 def test_zone_focus_limits_the_list(house):

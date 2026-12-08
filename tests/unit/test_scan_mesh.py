@@ -7,6 +7,7 @@ as a .glb and runs the review with --mesh.
 
 import json
 import math
+import shutil
 import struct
 
 import numpy as np
@@ -437,13 +438,59 @@ def test_rescan_text_quotes_the_mesh_depth_only_when_it_is_clear(tmp_path, house
     assert vague.rescans and "mesh scan has the base run" not in vague.rescans[0]["why"]
 
 
+def test_a_depth_disagreement_on_a_rescanned_wall_says_rescan_not_tape(tmp_path, house):
+    from test_scan_review import place
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1", "kitchen-sink", "kitchen-base-n2"], 2.0, 0.0))
+    rv = review(tmp_path, house=house, base_depth=27.5)
+    assert rv.rescans and any(r["wall"] == "kitchen-w3" for r in rv.rescans)
+    flag = next(f for f in rv.flags if f.code == "SCAN-06" and "base run on wall W3" in f.detail and "depth" in f.detail)
+    assert flag.ask == "rescan"
+    assert not [t for t in rv.tape if "kitchen-w3" in t.entities and t.rules == ["SCAN-06"]]
+
+
+def deep_wall_cabinet(d):
+    next(f for f in d["fixtures"] if f["id"] == "kitchen-wall-n2")["depth"] = 18      # outside the usual 11-15 in
+
+
+def asks_for(checklist, target):
+    return [i for i in checklist["items"] if target in i["targets"]]
+
+
+def test_a_wall_cabinets_depth_and_its_run_end_are_one_tape_measurement(tmp_path, house):
+    import capture_checklist as cc
+    edit_yaml(house / "rooms/kitchen.yaml", deep_wall_cabinet)
+    path = kitchen(tmp_path)                                    # the mesh has the cabinet 12.75 in deep
+    rv = sr.review(house, "kitchen", mesh=str(path))
+    depth = "kitchen-wall-n2.depth"
+    own = "kitchen:wall-n2-wall-to-face-left"
+    run = next(t for t in rv.tape if t.rules and "SCAN-06" in t.rules and "all-cabinet run" in t.what)
+    assert depth in run.targets and own not in run.targets                 # the run's end is asked under the depth name
+    cl = cc.build(house, "kitchen", scan_review=True, mesh=str(path))
+    asks = asks_for(cl, depth)
+    assert len(asks) == 1, [(i["what"], i["targets"]) for i in cl["items"]]      # one ask, not two
+    assert not asks_for(cl, own)
+    for item in cl["items"]:
+        assert item["where"].strip() and "  " not in item["where"]
+    # taped under either name settles it
+    for name in (depth, own, "kitchen:wall-n2-wall-to-face-right"):
+        d2 = tmp_path / name.replace(":", "_")
+        shutil.copytree(house, d2)
+        taped(d2, name)
+        after = cc.build(d2, "kitchen", scan_review=True, mesh=str(path))
+        left = [i for i in after["items"] if "wall-n2" in " ".join(i["entities"]) or depth in i["targets"]]
+        assert not asks_for(after, depth), (name, [i["targets"] for i in left])
+        if name != "kitchen:wall-n2-wall-to-face-right":
+            assert not asks_for(after, own)
+
+
 def test_a_wall_further_in_than_the_scan_has_it_is_flagged(tmp_path):
+    """The mesh can't say which of two opposite walls moved, only that the room between them is shorter."""
     rv = review(tmp_path, wall_in=3.0)
-    walls = rv.mesh["walls"]
-    assert abs(walls["kitchen-w3"]["offset_in"] - walls["kitchen-w1"]["offset_in"] - 3.0) < 0.3     # the room is 3 in shallower
-    flags = [f for f in rv.flags if f.code == "SCAN-06" and f.where in ("kitchen-w1", "kitchen-w3")]
-    assert flags and all(f.ask == "none" and " in further " in f.detail or " in further out " in f.detail for f in flags)
-    assert any("3.0 in" in f.detail or "1.5 in" in f.detail for f in flags)
+    flags = [f for f in rv.flags if f.code == "SCAN-06" and "the mesh has" in f.detail]
+    assert len(flags) == 1 and flags[0].ask == "none" and flags[0].severity == "INFO"
+    assert flags[0].detail == "from wall W1 to wall W3 the mesh has the room 3.0 in shorter than this scan", flags[0].detail
+    longer = [f for f in review(tmp_path, wall_in=-3.0, name="out.glb").flags if f.code == "SCAN-06" and "the mesh has" in f.detail]
+    assert len(longer) == 1 and "3.0 in longer than this scan" in longer[0].detail
 
 
 # --------------------------------------------------------------------------- 5. SCAN-01 scope
@@ -468,8 +515,34 @@ def test_a_square_room_has_every_corner_judged_square_and_the_tape_check_dropped
 def test_the_out_of_square_number_comes_with_the_corner_item(tmp_path):
     rv = review(tmp_path, corner_deg=1.5)
     measured = float(next(f for f in corner_flags(rv, "WARN") if f.ask == "tape").detail.split("corner ")[1].split("°")[0])
-    assert abs(measured - 91.5) < 0.4
+    assert abs(measured - 88.5) < 0.4       # the room's real angle at that corner, not its supplement
     assert len(corner_items(rv)) == 1 and "mesh scan says about 1.5" in corner_items(rv)[0].where
+
+
+def true_corner(p, a, b):
+    """The angle at p between the directions to a and b, in degrees."""
+    u, v = np.array(a, float) - p, np.array(b, float) - p
+    return math.degrees(math.acos(u @ v / (np.linalg.norm(u) * np.linalg.norm(v))))
+
+
+@pytest.mark.parametrize("clockwise", [False, True])
+def test_the_two_corners_of_a_turned_wall_print_their_real_angles(tmp_path, house, clockwise):
+    """One wall turned 1.5 degrees about one end: its two corners are about 88.5 and 91.5 degrees and sum to 180."""
+    if clockwise:
+        edit_yaml(house / "rooms/kitchen.yaml", reverse_walls)
+    rv = review(tmp_path, house=house, corner_deg=1.5)
+    ne = np.array([168.0, 144.0])
+    nw = turn_about([0.0, 144.0], ne, 1.5)
+    want = {"kitchen-w2/kitchen-w3": true_corner(ne, [168, 0], nw),
+            "kitchen-w3/kitchen-w4": true_corner(nw, ne, [0, 0])}
+    shown = {}
+    for f in corner_flags(rv, "WARN"):
+        shown[f.where] = float(f.detail.split("this corner ")[1].split("°")[0])
+    assert set(shown) == set(want), [f.detail for f in rv.flags]
+    for where, deg in want.items():
+        assert abs(shown[where] - deg) < 0.4, (where, shown[where], deg)
+    assert abs(sum(shown.values()) - 180.0) < 0.6
+    assert abs(min(shown.values()) - 88.5) < 0.4 and abs(max(shown.values()) - 91.5) < 0.4
 
 
 def test_an_unsquared_model_is_compared_with_the_mesh(tmp_path, house):

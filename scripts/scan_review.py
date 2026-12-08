@@ -255,6 +255,33 @@ def meeting_walls(c: Ctx) -> list[tuple[dict, dict]]:
     return out
 
 
+def interior_angle(c: Ctx, w: dict, v: dict, tilt_w: float = 0.0, tilt_v: float = 0.0) -> float:
+    """The angle inside the room where walls w and v meet, in degrees, measured at their shared end.
+
+    tilt_w / tilt_v turn each wall's direction counter-clockwise (the mesh's tilt of that wall). Works the same
+    for a room whose walls run clockwise or counter-clockwise."""
+    p, q = min(((p, q) for p in (w["from"], w["to"]) for q in (v["from"], v["to"])), key=lambda pq: math.dist(*pq))
+    pt = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+    far = lambda wall, e: wall["to"] if math.dist(wall["from"], e) < math.dist(wall["to"], e) else wall["from"]
+    ew = [far(w, p)[0] - pt[0], far(w, p)[1] - pt[1]]
+    ev = [far(v, q)[0] - pt[0], far(v, q)[1] - pt[1]]
+
+    def turn(e, deg):
+        t = math.radians(deg)
+        return [e[0] * math.cos(t) - e[1] * math.sin(t), e[0] * math.sin(t) + e[1] * math.cos(t)]
+
+    def unit(e):
+        n = math.hypot(*e)
+        return [e[0] / n, e[1] / n]
+    mw, mv = unit(ew), unit(ev)
+    bis = [mw[0] + mv[0], mw[1] + mv[1]]
+    n = math.hypot(*bis)
+    inside = n > 1e-9 and c.poly.contains(Point(pt[0] + bis[0] / n * 3, pt[1] + bis[1] / n * 3))
+    tw, tv = turn(mw, tilt_w), turn(mv, tilt_v)
+    ang = abs(math.degrees(math.atan2(tw[0] * tv[1] - tw[1] * tv[0], tw[0] * tv[0] + tw[1] * tv[1])))
+    return ang if inside else 360.0 - ang
+
+
 def check_squared(c: Ctx, rv: Review) -> None:
     walls = list(c.walls.values())
     if not walls or any(abs(off_axis(wall_angle(w))) > RULES["squared_eps_deg"] for w in walls):
@@ -337,6 +364,10 @@ def check_sizes(c: Ctx, rv: Review) -> None:
             target = f"{fx['id']}.{dim}"
             if v is None or in_range(v, ranges) or settled(c, target, fx.get(dim)):
                 continue
+            s_id = short(c.room["id"], fx["id"])
+            if dim == "depth" and fx["kind"] == "wall-cabinet" and any(
+                    f"{c.room['id']}:{s_id}-wall-to-face-{side}" in c.done for side in ("left", "right")):
+                continue        # the same tape measurement, taped as a run's wall-to-face
             rv.flags.append(Flag("INFO", "SCAN-04", fx["id"], f"{name(fx)} {DIM_WORD[dim]} {v:.1f} in is outside the "
                                  f"usual {fmt_ranges(ranges)}", "tape"))
             how = "Floor to the top of the countertop" if dim == "height" and fx["kind"] in ("island", "peninsula") \
@@ -701,20 +732,90 @@ def _tape_for_run(c: Ctx, rv: Review, wid: str, level: str, items: list[dict], o
     ordered = sorted(items, key=lambda i: (i["s0"] + i["s1"]) * (-1 if u @ left > 0 else 1))
     first, last = ordered[0]["id"], ordered[-1]["id"]
     by_id = {fx["id"]: fx for fx in c.fixtures}
-    lt, rt = f"{rid}:{short(rid, first)}-wall-to-face-left", f"{rid}:{short(rid, last)}-wall-to-face-right"
-    if settled(c, lt) and settled(c, rt):
+
+    def end_target(side: str, fx: dict, use_depth: bool = True) -> str | None:
+        """The target for the wall-to-face number at one end of the run; None when it is already taped. A wall
+        cabinet's wall-to-face is the same tape measurement as its SCAN-04 depth, so when that depth is
+        (or was) asked, the run item uses the `.depth` name and one tape settles both."""
+        own = f"{rid}:{short(rid, fx['id'])}-wall-to-face-{side}"
+        depth = f"{fx['id']}.depth"
+        if fx["kind"] == "wall-cabinet" and "depth" in fx:
+            if own in c.done or depth in c.done:
+                return None
+            if use_depth and any(depth in t.targets for t in rv.tape):
+                return depth
+        return None if settled(c, own) else own
+
+    lt = end_target("left", by_id[first])
+    # a lone cabinet's two ends are two numbers: only the left one is folded into its depth
+    rt = end_target("right", by_id[last], use_depth=not (first == last and lt is not None and lt.endswith(".depth")))
+    if lt is None and rt is None:
         return False
-    if any({lt, rt} <= set(t.targets) for t in rv.tape):
+    targets = [t for t in (lt, rt) if t]
+    if any(set(targets) <= set(t.targets) for t in rv.tape):
         return False
     if any(r["wall"] == wid and {i["id"] for i in items} & set(r["items"]) for r in rv.rescans):
         return False        # the wall is already being rescanned
-    where = ("Standing in the room facing the wall, measure from the wall to the front of the doors at the left end "
-             f"({where_is(c, by_id[first], with_wall=False)}), then at the right end "
-             f"({where_is(c, by_id[last], with_wall=False)}): two numbers. They match "
-             "within ¼ in when the run is square to the wall" + (f". {numbers}" if numbers else ""))
-    rv.tape.append(Item(targets=[lt, rt], rules=rules, conf="M", priority=0, minutes=1.5, current={lt: None, rt: None},
-                        what=f"{cap(what)}: wall to front face", where=where, entities=[first, last, wid]))
+    ends = {lt: f"at the left end ({where_is(c, by_id[first], with_wall=False)})",
+            rt: f"at the right end ({where_is(c, by_id[last], with_wall=False)})"}
+    parts = {t: ends[t] for t in targets}
+    cur = {t: (round(float(num(by_id[first if t == lt else last].get("depth"))), 2)
+               if t.endswith(".depth") else None) for t in targets}
+    note = f". {numbers}" if numbers else ""
+    rv.tape.append(Item(targets=targets, rules=rules, conf="M", priority=0, minutes=1.5, current=cur,
+                        what=f"{cap(what)}: wall to front face", where="", entities=[first, last, wid], parts=parts,
+                        lead="Standing in the room facing the wall, measure from the wall to the front of the doors ",
+                        tail=note + "" if note else ".",
+                        tail_multi=": two numbers. They match within ¼ in when the run is square to the wall" + note))
+    rv.tape[-1].render()
     return True
+
+
+def opposite_wall(c: Ctx, w: dict) -> dict | None:
+    """The nearest wall facing w across the room: parallel, on the inner side, overlapping it by 24 in or more."""
+    import scan_mesh as sm
+    out = sm.outward_normal(w, c.poly)
+    (ax, ay), (bx, by) = w["from"], w["to"]
+    L = math.dist(w["from"], w["to"])
+    u = ((bx - ax) / L, (by - ay) / L)
+    best = None
+    for v in c.walls.values():
+        if v["id"] == w["id"] or abs((wall_angle(v) - wall_angle(w) + 90) % 180 - 90) > 5:
+            continue
+        along = [(x - ax) * u[0] + (y - ay) * u[1] for x, y in (v["from"], v["to"])]
+        if min(L, max(along)) - max(0.0, min(along)) < 24:
+            continue
+        gap = min(-((x - ax) * out[0] + (y - ay) * out[1]) for x, y in (v["from"], v["to"]))
+        if gap > 24 and (best is None or gap < best[0]):
+            best = (gap, v)
+    return best[1] if best else None
+
+
+def wall_positions(c: Ctx, rv: Review, fits: dict) -> None:
+    """SCAN-06: where the mesh and this scan put the walls. The registration can't tell which of two opposite
+    walls moved, so a disagreement is the room's size between the pair; a wall with no opposite is named alone."""
+    seen: set[frozenset] = set()
+    for wid, f in fits.items():
+        if not f.reliable:
+            continue
+        opp = opposite_wall(c, c.walls[wid])
+        if opp is None:
+            if abs(f.offset_in) > AGREE_IN:
+                way = "further into the room" if f.offset_in > 0 else "further out"
+                rv.flags.append(Flag("INFO", "SCAN-06", wid, f"the mesh has wall {wall_label(wid)} "
+                                     f"{abs(f.offset_in):.1f} in {way} than this scan does", "none"))
+            continue
+        pair = frozenset((wid, opp["id"]))
+        g = fits.get(opp["id"])
+        if pair in seen or not (g and g.reliable):
+            continue
+        seen.add(pair)
+        total = f.offset_in + g.offset_in       # both + = inside: the room is that much shorter in the mesh
+        if abs(total) > AGREE_IN:
+            first, second = sorted(pair)
+            rv.flags.append(Flag("INFO", "SCAN-06", first, f"from wall {wall_label(first)} to wall "
+                                 f"{wall_label(second)} the mesh has the room {abs(total):.1f} in "
+                                 f"{'shorter' if total > 0 else 'longer'} than this scan", "none"))
 
 
 def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
@@ -744,11 +845,7 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
             fits[w["id"]] = f
             rv.mesh["walls"][w["id"]] = {"tilt_deg": round(f.tilt, 2), "offset_in": round(f.offset_in, 2),
                                          "reliable": f.reliable}
-            if f.reliable and abs(f.offset_in) > AGREE_IN:
-                way = "further into the room" if f.offset_in > 0 else "further out"
-                rv.flags.append(Flag("INFO", "SCAN-06", w["id"],
-                                     f"the mesh has wall {wall_label(w['id'])} {abs(f.offset_in):.1f} in {way} "
-                                     "than this scan does", "none"))
+    wall_positions(c, rv, fits)
     mesh_corners(c, rv, fits)
     # SCAN-02 / SCAN-06 per run of built-ins
     for wid, level, items, out in runs:
@@ -790,6 +887,10 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
                                  f"{depth_mesh:.0f} in against {depth_model:.1f} in here; too rough to ask about", "none"))
         if rules:
             _tape_for_run(c, rv, wid, level, items, out, what, sorted(set(rules)), numbers)
+            if any(r["wall"] == wid and {i["id"] for i in items} & set(r["items"]) for r in rv.rescans):
+                for f in rv.flags:      # no tape item for a wall already being rescanned: the rescan answers it
+                    if f.where == wid and f.ask == "tape" and f.code in ("SCAN-02", "SCAN-06") and what in f.detail:
+                        f.ask = "rescan"
         rv.mesh["runs"].append(entry)
         for r in rv.rescans:
             if r["wall"] == wid and set(run.items) & set(r["items"]):
@@ -836,12 +937,13 @@ def mesh_corners(c: Ctx, rv: Review, fits: dict) -> None:
                 rv.flags.append(Flag("INFO", "SCAN-01", f"{a}/{b}", "the mesh doesn't show enough of both walls to "
                                      "measure this corner; the 3-4-5 check stays", "tape"))
             continue
-        model_dev = (wall_angle(v) - wall_angle(w)) % 180 - 90          # this scan's corner, off 90°
-        mesh_dev = model_dev + (fb.tilt - fa.tilt)
-        mesh_dev = (mesh_dev + 90) % 180 - 90
+        model_int = interior_angle(c, w, v)                              # this scan's corner, inside the room
+        mesh_int = interior_angle(c, w, v, fa.tilt, fb.tilt)             # the mesh's corner
+        model_dev = off_axis(model_int)                                  # off the nearest right angle
+        mesh_dev = off_axis(mesh_int)
         out = abs(mesh_dev)
         squared = abs(model_dev) <= RULES["squared_eps_deg"]
-        compare = "" if squared else f"; this scan has it at {90 + model_dev:.1f}°"
+        compare = "" if squared else f"; this scan has it at {model_int:.1f}°"
         both = {a, b} <= with_builtins
         disagree = not squared and abs(mesh_dev - model_dev) > limit
         if out > limit or disagree:
@@ -854,7 +956,7 @@ def mesh_corners(c: Ctx, rv: Review, fits: dict) -> None:
                 item = rv.tape[-1]
             tail = "; the 3-4-5 check confirms it" if item else ""
             if out > limit:
-                detail = f"the mesh shows this corner {90 + mesh_dev:.1f}° ({out:.1f}° out of square){compare}{tail}"
+                detail = f"the mesh shows this corner {mesh_int:.1f}° ({out:.1f}° out of square){compare}{tail}"
             else:
                 detail = f"the mesh shows this corner square within {out:.2f}°{compare}; the two scans disagree{tail}"
             rv.flags.append(Flag("WARN", "SCAN-01", f"{a}/{b}", detail, "tape" if item else "none"))

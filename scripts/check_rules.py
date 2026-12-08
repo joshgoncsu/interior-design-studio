@@ -52,7 +52,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from names import SAME_SPOT_IN, Namer, kind_word, plural
+from names import Namer, kind_word, number_word, plural
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint, lowest,
                                wall_hint, wall_label)
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
@@ -934,6 +934,8 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
             detail = f"In the model, {name} sticks out of the room outline by {fmt(outside)}; {ctx.off_note([it])}."
         out.append(Finding(sev, "GEOM-01", detail, [it["id"]], rounded({"outside_in": outside, "planned": ctx.planned(it)}),
                            rule["source"]))
+    seen_clusters: set[str] = set()
+    seen_pairs: set[frozenset] = set()
     for i, a in enumerate(items):
         for b in items[i + 1:]:
             if not z_overlap(a, b) or nested(ctx, a, b):
@@ -948,12 +950,25 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
             if sev is None:
                 continue
             na, nb = ctx.nice(a, short=True), ctx.nice(b, short=True)
-            ca, cb = ctx.namer._centre(a), ctx.namer._centre(b)
-            if a["kind"] == b["kind"] and ca and cb and math.dist(ca, cb) < SAME_SPOT_IN:
-                # really one spot: say so once, instead of two names for the same place
-                two = f"two {plural(kind_word(a['kind']))}"
-                detail = (f"{up(two)} overlap at the same spot by {fmt(depth)}." if sev == "ERROR" else
-                          f"In the model, {two} overlap at the same spot by {fmt(depth)}; {ctx.off_note([a, b])}.")
+            members = ctx.namer.clusters.get(a["id"], [])
+            if b["id"] not in members:
+                # one line per pair of clusters: two boxes for one unit that both overlap the fireplace are one overlap
+                pair = frozenset((ctx.namer.clusters.get(a["id"], [a["id"]])[0], ctx.namer.clusters.get(b["id"], [b["id"]])[0]))
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+            if b["id"] in members:
+                # the same spot: a scanner counting one unit twice, said once per cluster
+                if members[0] in seen_clusters:
+                    continue
+                seen_clusters.add(members[0])
+                count = f"{number_word(len(members))} {plural(kind_word(a['kind']))}"
+                where = ctx.namer.cluster_where[a["id"]]
+                who = "The scan" if all(ctx.src_of(ctx.items[m]) == "scan" for m in members) else "The model"
+                detail = (f"{who} shows {count} at the same spot {where}; it probably counted one unit twice" +
+                          ("" if all(conf_of_geometry(ctx.items[m].get("width"), ctx.items[m].get("prov"), ctx.room["prov"]) == "H"
+                                     for m in members) else "; a tape check would settle it") + ".") if sev != "ERROR" else \
+                    f"{up(count)} overlap at the same spot {where}."
             elif sev == "ERROR":
                 detail = f"{up(na)} overlaps {nb} by {fmt(depth)}."
             else:

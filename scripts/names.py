@@ -12,7 +12,9 @@ standing in the room can find, in this order:
      ``the stool at the island's west end``; else the nearer wall: ``the island nearer wall W2``
   4. else compass position within the group: ``the north-west chair``; three in a row are ``the southernmost chair``,
      ``the chair 2nd from the south``, ``the northernmost chair``.
-Rooms are shown by name (``the door to the hall``). A wall hint that repeats the item (``the range ... (behind the
+Items of one kind whose centres are within 6 in are a cluster (one unit a scanner counted twice): named by where it
+is, members read ``one of the two storage units left of the fireplace``, and the cluster counts as one item when telling
+the others apart. Rooms are shown by name (``the door to the hall``). A wall hint that repeats the item (``the range ... (behind the
 range)``) is dropped. ``hints=False`` leaves the wall hints out, for short lines.
 """
 
@@ -36,6 +38,13 @@ ORDINAL = {1: "1st", 2: "2nd", 3: "3rd"}
 
 def kind_word(kind: str) -> str:
     return KIND_WORDS.get(kind, kind.replace("-", " "))
+
+
+NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+
+
+def number_word(n: int) -> str:
+    return NUMBER_WORDS[n] if n < len(NUMBER_WORDS) else str(n)
 
 
 def plural(word: str) -> str:
@@ -154,18 +163,94 @@ class Namer:
         groups: dict[str, list[str]] = {}
         for i, b in base.items():
             groups.setdefault(b, []).append(i)
+        self.clusters: dict[str, list[str]] = {}          # id -> every id at the same spot (itself included)
+        self.cluster_where: dict[str, str] = {}           # id -> where that spot is ("left of the fireplace")
+        taken: set[str] = set()
         for b, ids in groups.items():
-            if len(ids) > 1:
-                final.update(self._tell_apart(ids, by_id, parts, base))
-        # last guard, only for things on the very same spot (centres within SAME_SPOT_IN): number them there
+            if len(ids) < 2:
+                continue
+            clusters = self._clusters(ids, by_id)
+            reps = [c[0] for c in clusters]
+            named = {}
+            if len(reps) > 1:
+                named = self._tell_apart(reps, by_id, parts, base, skip_width=any(len(c) > 1 for c in clusters))
+            for c in clusters:
+                rep = c[0]
+                if len(c) == 1:
+                    if rep in named:
+                        final[rep] = named[rep]
+                    continue
+                kw = parts[rep][0]
+                where = self._where(rep, by_id, parts, base, named.get(rep), set(ids), taken)
+                taken.add(where)
+                for i in c:
+                    self.clusters[i], self.cluster_where[i] = c, where
+                    final[i] = f"one of the {number_word(len(c))} {plural(kw)} {where}"
+        # anything still alike (items that nothing could tell apart): the order from the west, then the south
         seen: dict[str, list[str]] = {}
         for i, n in final.items():
             seen.setdefault(n, []).append(i)
         for n, ids in seen.items():
-            for k, i in enumerate(sorted(ids, key=lambda x: self._key(by_id[x])), 1):
-                if len(ids) > 1:
-                    final[i] = f"{n} ({ordinal(k)} of {len(ids)} at that spot)"
+            if len(ids) > 1 and not n.startswith("one of the"):
+                for k, i in enumerate(sorted(ids, key=lambda x: self._key(by_id[x])), 1):
+                    final[i] = f"{n}, {ordinal(k)} from the west"
         self.names = final
+
+    def _clusters(self, ids: list[str], by_id: dict) -> list[list[str]]:
+        """Items whose centres are within SAME_SPOT_IN of each other (one unit a scanner counted twice), each cluster
+        listed with the member nearest its middle first."""
+        cs = {i: self._centre(by_id[i]) for i in ids}
+        parent = {i: i for i in ids}
+
+        def find(i):
+            while parent[i] != i:
+                i = parent[i]
+            return i
+        for x in ids:
+            for y in ids:
+                if x < y and cs[x] and cs[y] and math.dist(cs[x], cs[y]) < SAME_SPOT_IN and by_id[x] not in self.openings:
+                    parent[find(x)] = find(y)
+        out: dict[str, list[str]] = {}
+        for i in ids:
+            out.setdefault(find(i), []).append(i)
+        result = []
+        for members in out.values():
+            members.sort()
+            if len(members) > 1 and all(cs[m] for m in members):
+                mx = sum(cs[m][0] for m in members) / len(members)
+                my = sum(cs[m][1] for m in members) / len(members)
+                members.sort(key=lambda m: (math.dist(cs[m], (mx, my)), m))
+            result.append(members)
+        return sorted(result, key=lambda c: c[0])
+
+    def _where(self, rep: str, by_id: dict, parts: dict, base: dict, named: str | None, group: set, taken: set) -> str:
+        """Where a cluster's spot is, in words that complete 'two storage units ...': beside the nearest named fixture
+        or object on its wall (else anywhere), as long as no other cluster says the same; else from the name the
+        group's ladder gave it."""
+        kw = parts[rep][0]
+        opening_ids = {o["id"] for o in self.openings}
+        unique = {i: n for i, n in base.items() if list(base.values()).count(n) == 1 and self._centre(by_id[i])
+                  and i not in group and i not in opening_ids}
+        c = self._centre(by_id[rep])
+        if unique and c:
+            wid = self._wall_of(by_id[rep])
+            on_wall = {i: n for i, n in unique.items() if wid is not None and self._wall_of(by_id[i]) == wid}
+            pool = on_wall or unique
+            lm = min(pool, key=lambda o: math.dist(c, self._centre(by_id[o])))
+            where = self._side_of(by_id[rep], lm, by_id, base)
+            if where not in taken:
+                return where
+        if named:
+            return re.sub(rf"^the (?:{re.escape(kw)} |(?:[\w-]+ ){re.escape(kw)} )", "", named)
+        return f"in the {self._compass8(*self._rel(c))} of the room" if c else "here"
+
+    def _same_spot(self, x: str, y: str, by_id: dict) -> bool:
+        cx, cy = self._centre(by_id[x]), self._centre(by_id[y])
+        return bool(cx and cy and math.dist(cx, cy) < SAME_SPOT_IN)
+
+    def _rel(self, c: tuple[float, float]) -> tuple[float, float]:
+        mid = self.poly.centroid
+        return c[0] - mid.x, c[1] - mid.y
 
     def _key(self, item: dict):
         c = self._centre(item) or (0.0, 0.0)
@@ -175,12 +260,12 @@ class Namer:
         a = math.degrees(math.atan2(dy, dx)) % 360
         return ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"][int(((a + 22.5) % 360) // 45)]
 
-    def _tell_apart(self, ids: list[str], by_id: dict, parts: dict, base: dict) -> dict[str, str]:
+    def _tell_apart(self, ids: list[str], by_id: dict, parts: dict, base: dict, skip_width: bool = False) -> dict[str, str]:
         items = [by_id[i] for i in ids]
         one_wall = all(it.get("wall") in self.walls for it in items) and len({it["wall"] for it in items}) == 1
         # 1. width: only when it is findable on site (3 in or more apart)
         widths = sorted(num(it.get("width")) or 0 for it in items)
-        if all(widths) and all(b - a >= 3 for a, b in zip(widths, widths[1:])):
+        if not skip_width and all(widths) and all(b - a >= 3 for a, b in zip(widths, widths[1:])):
             return {i: f"the {round(num(by_id[i].get('width')))}-in {parts[i][0]}{parts[i][1]}" for i in ids}
         # 2. order along the wall
         if one_wall:
@@ -215,6 +300,11 @@ class Namer:
             sided = {i: self._beside(parts[i][0], by_id[i], lm[i], by_id, base) for i in ids}
             if len(set(sided.values())) == len(sided):
                 return sided
+            # a landmark only one item is nearest to names it plainly; items sharing one say which side they are on
+            shared = [lm[i] for i in ids]
+            mixed = {i: named[i] if shared.count(lm[i]) == 1 else sided[i] for i in ids}
+            if len(set(mixed.values())) == len(mixed):
+                return mixed
         walls = {self._wall_of(it) for it in items}
         if len(walls) == 1 and None not in walls:
             wid = walls.pop()
@@ -258,8 +348,8 @@ class Namer:
                 return {it["id"]: f"the {parts[it['id']][0]} {ordinal(k + 1)} from the {low}" for k, it in enumerate(order)}
         return {}
 
-    def _beside(self, kw: str, item: dict, lm_id: str, by_id: dict, base: dict) -> str:
-        """`the storage unit left of the fireplace`: which side of the landmark, as you face its wall, else by compass."""
+    def _side_of(self, item: dict, lm_id: str, by_id: dict, base: dict) -> str:
+        """`left of the fireplace`: which side of the landmark, as you face its wall, else by compass."""
         lm = by_id[lm_id]
         name = re.sub(r" on wall \S+", "", re.sub(r" [(].*?[)]", "", base[lm_id]))
         c, lc = self._centre(item), self._centre(lm)
@@ -267,8 +357,12 @@ class Namer:
         if wid is not None:
             right = self._right(wid, lc)
             side = "right" if (c[0] - lc[0]) * right[0] + (c[1] - lc[1]) * right[1] > 0 else "left"
-            return f"the {kw} {side} of {name}"
-        return f"the {kw} {self._compass8(c[0] - lc[0], c[1] - lc[1])} of {name}"
+            return f"{side} of {name}"
+        return f"{self._compass8(c[0] - lc[0], c[1] - lc[1])} of {name}"
+
+    def _beside(self, kw: str, item: dict, lm_id: str, by_id: dict, base: dict) -> str:
+        """`the storage unit left of the fireplace`."""
+        return f"the {kw} {self._side_of(item, lm_id, by_id, base)}"
 
     def _near(self, kw: str, item: dict, lm_id: str, by_id: dict, base: dict) -> str:
         lm = by_id[lm_id]

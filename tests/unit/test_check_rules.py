@@ -1117,7 +1117,9 @@ def test_duplicate_kinds_all_get_unique_names_in_both_tools(house):
     edit_yaml(house / KITCHEN, add_duplicates)
     rooms = cr.load_model(house)[1]
     names = all_names(rooms["kitchen"], rooms)
-    assert len(set(names.values())) == len(names), sorted(names.values())
+    plain = [v for v in names.values() if not v.startswith("one of the")]
+    assert len(set(plain)) == len(plain), sorted(names.values())
+    assert names["kitchen-storage-1"] == names["kitchen-storage-2"] and names["kitchen-storage-1"].startswith("one of the two storage units")
     assert names["kitchen-island"] != names["kitchen-island-2"] and "nearest" in names["kitchen-island-2"]
     assert "(" not in names["kitchen-free-tall-2"]          # a landmark is named briefly, without its own wall hint
     assert "24-in tall cabinet" in names["kitchen-tall-1"] and "30-in tall cabinet" in names["kitchen-tall-2"]
@@ -1385,9 +1387,12 @@ def test_free_items_are_told_apart_by_landmark_then_compass_and_never_by_a_count
     rooms = cr.load_model(house)[1]
     names = Namer(rooms["kitchen"], rooms).names
     mine = {k: v for k, v in names.items() if "-chair-" in k or "-bin-" in k}
-    assert len(set(mine.values())) == len(mine) == 6, mine
+    chairs_only = {k: v for k, v in mine.items() if "-chair-" in k}
+    assert len(set(chairs_only.values())) == 3, mine
+    assert {v for k, v in mine.items() if "-bin-" in k} == {"one of the three bins left of the range"} or \
+        all(v.startswith("one of the three bins") for k, v in mine.items() if "-bin-" in k)
     assert not any(re.search(r"\d(st|nd|rd|th) of \d", v) for v in names.values())
-    assert any("nearest the" in v for v in mine.values()) or any(re.search(r"the (north|south|east|west)", v) for v in mine.values())
+    assert all(re.search(r"nearest|left of|right of|north|south|east|west", v) for v in chairs_only.values()), chairs_only
     assert "(" not in " ".join(v for v in mine.values() if "nearest" in v)
 
 
@@ -1449,8 +1454,8 @@ def test_two_units_really_on_one_spot_are_one_sentence_not_two_same_names(house)
                          "height": 50} for i in (1, 2)]
     edit_yaml(house / KITCHEN, twin)
     (f,) = hits(run(house), "GEOM-01")
-    assert f["detail"].startswith("In the model, two storage units overlap at the same spot by")
-    assert f["detail"].count("storage unit") == 1 or "storage units" in f["detail"]
+    assert f["detail"].startswith("The scan shows two storage units at the same spot ")
+    assert f["detail"].count("same spot") == 1 and " and " not in f["detail"] and "probably counted one unit twice" in f["detail"]
 
 
 def test_circ01_gives_each_wall_hint_once(house):
@@ -1458,3 +1463,50 @@ def test_circ01_gives_each_wall_hint_once(house):
     (f,) = hits(run(house), "CIRC-01")
     hints = re.findall(r"[(][^()]*[)]", f["detail"])
     assert len(hints) == len(set(hints)), f["detail"]
+
+
+# --------------------------------------------------------------------------- scanner duplicates around a fireplace
+
+def doubled_storage(d):
+    """A fireplace on the north wall; each side of it a unit the scanner counted twice (centres 4 in apart, widths a few
+    inches different, no wall); a long low unit on the south wall and a tall one turned 90 degrees on the east wall."""
+    clear_room(d)
+    d["fixtures"] = [{"id": "kitchen-fireplace", "kind": "fireplace", "wall": "kitchen-w3", "offset": 50, "width": 66,
+                      "depth": 14, "height": 40}]                           # x 52-118
+    def box(i, x, y, w, depth, height, rotation=0):
+        return {"id": f"kitchen-storage-{i}", "kind": "storage", "label": f"RoomPlan Storage{i}", "position": [x, y],
+                "width": w, "depth": depth, "height": height, "rotation": rotation}
+    d["objects"] = [box(1, 28, 134, 48, 20, 50), box(2, 32, 134, 52, 20, 50),            # left of the fireplace
+                    box(3, 141, 134, 40, 20, 50), box(4, 145, 134, 41, 20, 50),          # right of it
+                    box(5, 84, 7, 70, 14, 30),                                           # long and low, south wall
+                    box(6, 160, 70, 40, 16, 84, rotation=90)]                            # tall, east wall
+
+
+def test_scanner_duplicates_are_clusters_named_by_where_they_are(house):
+    from names import Namer
+    edit_yaml(house / KITCHEN, doubled_storage)
+    rooms = cr.load_model(house)[1]
+    names = {i: Namer(rooms["kitchen"], rooms).name(i) for i in (f"kitchen-storage-{k}" for k in range(1, 7))}
+    assert names["kitchen-storage-1"] == names["kitchen-storage-2"] == "one of the two storage units left of the fireplace"
+    assert names["kitchen-storage-3"] == names["kitchen-storage-4"] == "one of the two storage units right of the fireplace"
+    singles = [names["kitchen-storage-5"], names["kitchen-storage-6"]]
+    assert len(set(singles)) == 2 and not set(singles) & {names["kitchen-storage-1"], names["kitchen-storage-3"]}
+    assert not any(re.search(r"\b\d(st|nd|rd|th) of \d+|of 6|at that spot \(", v) for v in names.values()), names
+    # every name is unique, or explicitly "one of the two ..."
+    plain = [v for v in names.values() if not v.startswith("one of the two")]
+    assert len(set(plain)) == len(plain) and all(v.endswith("storage unit") for v in plain), names
+
+
+def test_geom01_says_a_scanner_probably_counted_one_unit_twice(house):
+    edit_yaml(house / KITCHEN, doubled_storage)
+    lines = [f["detail"] for f in hits(run(house), "GEOM-01")]
+    sev = {f["detail"]: f["severity"] for f in hits(run(house), "GEOM-01")}
+    left = "The scan shows two storage units at the same spot left of the fireplace; it probably counted one unit twice; a tape check would settle it."
+    right = left.replace("left of", "right of")
+    assert left in lines and right in lines and sev[left] == sev[right] == "INFO"
+    assert not any("same spot" in l and " and " in l for l in lines)
+    assert not any(re.search(r"of 6|\d(st|nd|rd|th) of \d", l) for l in lines)
+    # a cluster member overlapping something else is named as a member of its cluster
+    other = [l for l in lines if l.startswith("In the model, the fireplace on wall W3 and one of the two")]
+    assert other == ["In the model, the fireplace on wall W3 and one of the two storage units left of the fireplace overlap by 6 in; "
+                     "the scan is probably off there; a tape check would settle it."], lines

@@ -1,21 +1,23 @@
 ---
 name: builder
 model: sonnet
-description: Implement one scoped engine task (code, schema, tests) on a branch and hand back a PR-ready change. The orchestrator reviews it before the owner sees it.
+description: Implement one scoped engine task (code, schema, tests), or act on a reviewer's findings, on a branch and hand back a PR-ready change. The orchestrator checks it, then a fresh reviewer reviews it, before the owner sees it.
 ---
 
 # builder
 
-**Job:** implement one task from the current phase (SPEC §12) in the engine repo.
+**Job:** implement one task from the current phase (SPEC §12) in the engine repo, or fix what a review found (SPEC §4.3, Delegation).
 
 ## Input
-- The task (one or two sentences), the relevant SPEC sections, and the files to touch.
+- A written brief from the orchestrator: the task (one or two sentences) or the reviewer's findings, the relevant SPEC sections, the files to touch, what "done" means (tests, validator, privacy guard), and what not to touch (the data repo, other branches).
 
 ## Output
 - A branch with commits, plus a PR description in the house style:
   - what it adds, with SPEC and CAP references;
   - how to review in about 20 minutes on a phone;
   - decisions made, which the owner can overrule.
+- For review fixes: commits on the same branch, and a short list of each finding with what changed (or why it was left).
+- Never merge, push to other branches or open PRs unless the brief says so.
 
 ## Rules
 - Tests first or alongside the change. Update `tests/golden/registry.yaml` when a golden test is implemented.

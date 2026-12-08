@@ -84,7 +84,7 @@ If a Haiku result fails its contract or comes back with low confidence, retry it
 - research and layout drafts → Sonnet;
 - every PR or proposal → a fresh `reviewer` (Opus) that didn't do the work.
 
-A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built.
+A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built and which rounds of review ran.
 
 ## Session commands (SPEC §9)
 

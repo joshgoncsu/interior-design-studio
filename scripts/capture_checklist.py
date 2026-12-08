@@ -77,12 +77,18 @@ class Item:
     lead: str = ""            # words before the parts ("Measure "); empty = capitalise the first part
     tail: str = "."           # after the parts when one is left
     tail_multi: str = ""      # after the parts when several are left (default: same as tail)
+    # Title words per target, so `what` follows the targets that are left ("Island size and height" -> "Island size").
+    what_parts: dict[str, str] = field(default_factory=dict)
+    what_lead: str = ""
 
     def key(self) -> tuple:
         return (CONF_RANK[self.conf], self.priority, self.tightness)
 
     def render(self) -> None:
-        """Rebuild `where` from the parts that are left (no-op for items without parts)."""
+        """Rebuild `what` and `where` from what is left (no-op for items without what_parts or parts)."""
+        words = [w for t, w in self.what_parts.items() if t in self.targets]
+        if words:
+            self.what = self.what_lead + " and ".join(dict.fromkeys(words))
         if not self.parts:
             return
         text = ", then ".join(self.parts.values())
@@ -95,10 +101,10 @@ class Item:
         self.current = {t: v for t, v in self.current.items() if t in self.targets}
         if self.parts:
             self.parts = {t: p for t, p in self.parts.items() if t in self.targets}
-            self.render()
+        self.render()
 
 
-ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi")   # not part of the output
+ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead")   # not part of the output
 
 
 # --------------------------------------------------------------------------- model helpers
@@ -307,7 +313,9 @@ def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
         it = Item(targets=targets, what="Island size and height", where="",
                   rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
                   current={t: num(isl.get(k)) for t, k in zip(targets, need)}, entities=[isl["id"]],
-                  parts={t: steps[k] for t, k in zip(targets, need)})
+                  parts={t: steps[k] for t, k in zip(targets, need)},
+                  what_parts={t: "height" if k == "height" else "size" for t, k in zip(targets, need)},
+                  what_lead="Peninsula " if isl["kind"] == "peninsula" else "Island ")
         it.render()
         items.append(it)
     return items

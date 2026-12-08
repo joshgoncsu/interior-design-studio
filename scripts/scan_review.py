@@ -709,7 +709,8 @@ def _tape_for_run(c: Ctx, rv: Review, wid: str, level: str, items: list[dict], o
     if any(r["wall"] == wid and {i["id"] for i in items} & set(r["items"]) for r in rv.rescans):
         return False        # the wall is already being rescanned
     where = ("Standing in the room facing the wall, measure from the wall to the front of the doors at the left end "
-             f"(the {name(by_id[first])}), then at the right end (the {name(by_id[last])}): two numbers. They match "
+             f"({where_is(c, by_id[first], with_wall=False)}), then at the right end "
+             f"({where_is(c, by_id[last], with_wall=False)}): two numbers. They match "
              "within ¼ in when the run is square to the wall" + (f". {numbers}" if numbers else ""))
     rv.tape.append(Item(targets=[lt, rt], rules=rules, conf="M", priority=0, minutes=1.5, current={lt: None, rt: None},
                         what=f"{cap(what)}: wall to front face", where=where, entities=[first, last, wid]))

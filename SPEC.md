@@ -382,6 +382,15 @@ The owner asked for it on 2026-12-07, after spotting cabinets that looked crooke
 | KIT-14 ★ | Oven landing area | ≥ 15 in next to or above the oven, or ≥ 15 in within 48 in across when the oven doesn't open into a walkway |
 | KIT-15 ★ | Microwave landing area | ≥ 15 in above, below, or next to the handle side of the microwave |
 
+**As built (Phase 3, part 1a)** in `scripts/check_rules.py`; KIT-05 to KIT-12, KIT-14 and KIT-15 follow in part 1b:
+- A **work aisle** (KIT-01/02) is the clear distance between two facing work fixtures: counters, cabinets, appliances and islands in the kitchen. A **walkway** (KIT-03) is any other passage: the front of a fixture, or the part of one, that no work fixture faces, up to a wall, a passage opening or loose furniture. KIT-01 is used when one cook is recorded or none is; KIT-02 when `household.cooks` (optional, in house.yaml) is 2 or more, and it is a SKIP when the count isn't recorded.
+- KIT-02 has the same studio ERROR line below 36 in as KIT-01 (§8.1: aisles under 36 in). KIT-03 and KIT-04 have no ERROR line, so they only WARN.
+- A value within the ±1 in tolerance (§4.4) of a threshold, from a scan and not taped, keeps its severity and gets a note that a tape check would settle it. A taped island aisle replaces the scan's value.
+- KIT-13 reads each appliance's `door` block (type, swing depth); no door data is a SKIP. DOOR-01 reads the opening's `swing`; a door with none is a SKIP, and a fixture standing in a doorway also blocks it.
+- GEOM-01: overlaps and overhangs of 0.25 in or less are ignored, up to the scan tolerance they are INFO, and beyond it ERROR. Items at different heights don't overlap, and stools or chairs pulled in under a counter or table are not overlaps.
+- CIRC-01 and WIN-01 are blocked (ERROR) below their `min_in` and WARN below `ideal_in`, as planhaus has them. A route can't be wider than the narrower of its two doorways, so that limit applies to both lines.
+- Values in `rules/general.yaml` are planhaus's, converted to inches and rounded to the whole inch; the WIN-01 reach-over, approach width and sill slack, GEOM-01's noise limit and CIRC-01's walking height are studio defaults, marked `_source: studio`.
+
 Adapted from planhaus and converted to inches:
 - DOOR-01: door swing arc is clear
 - WIN-01: operable windows can be reached
@@ -595,3 +604,4 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - Source (owner decision): NKBA's 5th edition (2026) is current but sold only as a book. The rules cite NKBA's older free guide and mark each value as not yet checked against the 5th edition. The one value its errata confirm (sink landing 24 × 18 in) matches.
   - Added at the owner's choice: KIT-14 oven landing, KIT-15 microwave landing, and KIT-10's 4–9 ft per leg. Other guidelines the older guide has (total countertop length, outlets, lighting, ventilation) stay on the backlog.
   - Clarified from the guide: KIT-11's recessed tall corner unit is fine; KIT-12's knee space by counter height and the 36/44 in clearances behind seating; KIT-13 covers entry doors too. KIT-01's ERROR below 36 in is marked as this studio's own line.
+  - Phase 3 part 1a as built (see the "As built" list in §8.2): the rules checker with KIT-01 to KIT-04, KIT-13, DOOR-01, GEOM-01, CIRC-01 and WIN-01; `rules/kitchen.yaml` and `rules/general.yaml`; optional `household.cooks` in house.yaml. Additions to §8: KIT-02 gets KIT-01's studio ERROR line below 36 in; KIT-03 and KIT-04 only WARN; the tolerance note for values within 1 in of a line; GEOM-01 INFO within scan tolerance; GT-03 to GT-05 implemented.

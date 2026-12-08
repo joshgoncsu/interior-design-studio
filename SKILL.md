@@ -86,6 +86,17 @@ If a Haiku result fails its contract or comes back with low confidence, retry it
 
 A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built and which rounds of review ran.
 
+## Checking the rules (Phase 3)
+
+`scripts/check_rules.py <model-dir> [--room <id> ...] [--format text|json]` checks each room against `rules/kitchen.yaml` and `rules/general.yaml` and prints `SEVERITY RULE-ID: detail`, naming walls and fixtures the way the capture checklist does. Exit 0 means no ERROR, 1 means at least one, 2 means a usage or data problem (one line, no traceback). Report it as four groups, worst first:
+
+- **ERROR** is a physical conflict: a collision, a blocked door or route, or a work aisle under 36 in. Say what collides and where.
+- **WARN** is below a rule's ideal value. Cite the rule ID and its source (NKBA values are from the older free guide and not yet checked against the 5th edition; say so when it matters).
+- **INFO** is worth knowing, such as an overlap within the 1 in scan tolerance.
+- **SKIP** means the model lacks the data (door swing, appliance door depth, window sill, number of cooks). Turn the SKIPs into capture items or one question, never into guesses.
+
+A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped.
+
 ## Session commands (SPEC §9)
 
 | Command | Does | From |
@@ -93,7 +104,7 @@ A brief names the task, the SPEC sections, the files to touch, what "done" means
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
 | `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review [--mesh <evidence-id>]` | Phase 1 |
-| `check <scenario>` | Run validation and the rules checker on a scenario | Phase 3 |
+| `check [<scenario>]` | Run `scripts/validate.py <model>`, then `scripts/check_rules.py <model> [--room <id>]` on the data repo's model, or on a scenario's checkout of it, and report the findings grouped by severity (ERROR, WARN, INFO, SKIP), each with its rule ID. See "Checking the rules" below | Phase 3 |
 | `propose <room>` | Draft layout options, run checks, send to the reviewer, then present | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |
 | `sync` | Pull viewer feedback into the decision log | Phase 4 |

@@ -6,8 +6,8 @@ This repo is the **engine**: specification, schema, rules, scripts, agent defini
 
 ## Status
 
-- **Spec:** [SPEC.md](SPEC.md), v1.2 (approved by the owner 2026-12-06).
-- **Current phase:** MVP Phase 0 (foundations). See SPEC §12.
+- **Spec:** [SPEC.md](SPEC.md), v1.6 (draft; merging its PR is the owner's approval).
+- **Current phase:** MVP Phase 3 (scenarios and rules). See SPEC §12.
 
 ## How it works (short version)
 

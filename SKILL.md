@@ -90,12 +90,12 @@ A brief names the task, the SPEC sections, the files to touch, what "done" means
 
 `scripts/check_rules.py <model-dir> [--room <id> ...] [--format text|json]` checks each room against `rules/kitchen.yaml` and `rules/general.yaml` and prints `SEVERITY RULE-ID: detail`, naming walls and fixtures the way the capture checklist does. Exit 0 means no ERROR, 1 means at least one, 2 means a usage or data problem (one line, no traceback). Report it as four groups, worst first:
 
-- **ERROR** is a physical conflict: a collision, a blocked door or route, or a work aisle under 36 in. Say what collides and where.
+- **ERROR** is a physical conflict: a collision with a planned item, a blocked door or route, a covered window, or a work aisle under 36 in. Say what collides and where.
 - **WARN** is below a rule's ideal value. Cite the rule ID and its source (NKBA values are from the older free guide and not yet checked against the 5th edition; say so when it matters).
 - **INFO** is worth knowing, such as an overlap within the 1 in scan tolerance.
 - **SKIP** means the model lacks the data (door swing, appliance door depth, window sill, number of cooks). Turn the SKIPs into capture items or one question, never into guesses.
 
-A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped.
+A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped (that count is a question for the owner, not a capture item). Missing door swings and appliance door data also come up in the capture checklist. GEOM-01 between two as-built items is INFO (the scan is off), and only a planned item (prov src `proposal`) makes it an ERROR.
 
 ## Session commands (SPEC §9)
 

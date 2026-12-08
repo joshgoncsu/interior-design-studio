@@ -103,7 +103,7 @@ capture (scan · photos · tape · documents)
 - IDs: kebab-case, stable and unique within the house (e.g. `kitchen`, `kitchen-w3`, `kitchen-w3-win1`).
 - Provenance:
   - Each entity has a default `prov` block. Any field can override it with `{v, src, ref, date, conf}`.
-  - `src` ∈ `tape | scan | photo | doc | owner | assumed | derived`
+  - `src` ∈ `tape | scan | photo | doc | owner | assumed | derived | proposal` (`proposal` marks a planned item from a layout proposal or scenario edit; everything else describes the house as built)
   - `conf` ∈ `H | M | L`
   - `ref` points to an evidence ID.
 
@@ -387,8 +387,11 @@ The owner asked for it on 2026-12-07, after spotting cabinets that looked crooke
 - KIT-02 has the same studio ERROR line below 36 in as KIT-01 (§8.1: aisles under 36 in). KIT-03 and KIT-04 have no ERROR line, so they only WARN.
 - A value within the ±1 in tolerance (§4.4) of a threshold, from a scan and not taped, keeps its severity and gets a note that a tape check would settle it. A taped island aisle replaces the scan's value.
 - KIT-13 reads each appliance's `door` block (type, swing depth); no door data is a SKIP. DOOR-01 reads the opening's `swing`; a door with none is a SKIP, and a fixture standing in a doorway also blocks it.
-- GEOM-01: overlaps and overhangs of 0.25 in or less are ignored, up to the scan tolerance they are INFO, and beyond it ERROR. Items at different heights don't overlap, and stools or chairs pulled in under a counter or table are not overlaps.
-- CIRC-01 and WIN-01 are blocked (ERROR) below their `min_in` and WARN below `ideal_in`, as planhaus has them. A route can't be wider than the narrower of its two doorways, so that limit applies to both lines.
+- GEOM-01: overlaps and overhangs of 0.25 in or less are ignored. Between two as-built items (prov src `scan`, `tape`, `photo`, `doc`, `owner`, `derived`, or `assumed`) an overlap or an overhang is a data problem, so it is INFO ("the scan is probably off there"). It is an ERROR only when at least one item is planned (src `proposal` or `scenario`), and INFO when within the scan tolerance. The same split applies to a fixture standing in a doorway. Items at different heights don't overlap, and stools or chairs pulled in under a counter or table are not overlaps.
+- CIRC-01 is blocked (ERROR) below `min_in` and WARN below `ideal_in`. A route can't be wider than the narrower of its two doorways, so both lines are held to that width less the 1 in tolerance (a narrow door is KIT-04's business). Each pinch point is one finding, named by what pinches it, listing the doorways whose routes pass through it.
+- WIN-01: an item flush against the wall that covers part of an operable window's opening (between sill and head) is an ERROR. A clear approach that is only too narrow, or a counter lower than the sill but too deep to reach over, is a WARN.
+- Owner-facing text names items by kind, wall and place in line (as the capture checklist and scan review do), never by a scanner label or an ID; IDs are in `entities` only.
+- A DOOR-01 SKIP (door swing not recorded) or KIT-13 SKIP (appliance door not recorded) also becomes a capture-checklist item (targets `<opening-id>.swing`, `<fixture-id>.door`), ranked after scan-review items and before ordinary low-confidence items.
 - Values in `rules/general.yaml` are planhaus's, converted to inches and rounded to the whole inch; the WIN-01 reach-over, approach width and sill slack, GEOM-01's noise limit and CIRC-01's walking height are studio defaults, marked `_source: studio`.
 
 Adapted from planhaus and converted to inches:
@@ -604,4 +607,4 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - Source (owner decision): NKBA's 5th edition (2026) is current but sold only as a book. The rules cite NKBA's older free guide and mark each value as not yet checked against the 5th edition. The one value its errata confirm (sink landing 24 × 18 in) matches.
   - Added at the owner's choice: KIT-14 oven landing, KIT-15 microwave landing, and KIT-10's 4–9 ft per leg. Other guidelines the older guide has (total countertop length, outlets, lighting, ventilation) stay on the backlog.
   - Clarified from the guide: KIT-11's recessed tall corner unit is fine; KIT-12's knee space by counter height and the 36/44 in clearances behind seating; KIT-13 covers entry doors too. KIT-01's ERROR below 36 in is marked as this studio's own line.
-  - Phase 3 part 1a as built (see the "As built" list in §8.2): the rules checker with KIT-01 to KIT-04, KIT-13, DOOR-01, GEOM-01, CIRC-01 and WIN-01; `rules/kitchen.yaml` and `rules/general.yaml`; optional `household.cooks` in house.yaml. Additions to §8: KIT-02 gets KIT-01's studio ERROR line below 36 in; KIT-03 and KIT-04 only WARN; the tolerance note for values within 1 in of a line; GEOM-01 INFO within scan tolerance; GT-03 to GT-05 implemented.
+  - Phase 3 part 1a as built (see the "As built" list in §8.2): the rules checker with KIT-01 to KIT-04, KIT-13, DOOR-01, GEOM-01, CIRC-01 and WIN-01; `rules/kitchen.yaml` and `rules/general.yaml`; optional `household.cooks` in house.yaml. Additions to §8: KIT-02 gets KIT-01's studio ERROR line below 36 in; KIT-03 and KIT-04 only WARN; the tolerance note for values within 1 in of a line; GEOM-01 INFO within scan tolerance, and INFO between as-built items; `proposal` added to the provenance `src` list; capture items for missing door data; GT-03 to GT-05 implemented.

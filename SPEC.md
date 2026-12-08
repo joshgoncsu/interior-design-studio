@@ -1,6 +1,6 @@
-# Interior Design Studio: SPEC v1.5 (draft)
+# Interior Design Studio: SPEC v1.6 (draft)
 
-**Status:** v1.5 draft (scan review thresholds, as built; delegation rule). Merging its PR is the owner's approval. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
+**Status:** v1.6 draft (kitchen rule sources and values for Phase 3). Merging its PR is the owner's approval. v1.5 (scan review thresholds, as built; delegation rule) is approved by merging PR #13. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -359,7 +359,11 @@ The owner asked for it on 2026-12-07, after spotting cabinets that looked crooke
 - **Output:** `SEVERITY RULE-ID: detail`. Every finding cites its rule.
 - NKBA guidance is best practice, not code, so it defaults to WARN. ERROR is reserved for physical conflicts: collisions, blocked doors, and aisles under 36 in.
 
-### 8.2 MVP kitchen rules [DEF] (values from NKBA guidance; confirm the current edition in Phase 3)
+### 8.2 MVP kitchen rules [D] source · [DEF] values
+- **Source [D]** (owner, 2026-12-08): NKBA's current guidelines are the 5th edition (2026, *Kitchen & Bath Planning Guidelines with Support Spaces and Accessibility*), sold only as a book. Until the owner gets it, the values come from NKBA's older free kitchen planning guide (it cites the 2015 IRC and names no edition). `rules/kitchen.yaml` cites that guide and marks each value "not yet checked against the 5th edition". The one 5th-edition value confirmed from NKBA's published errata (sink landing 24 × 18 in) matches. The 5th edition renames some guidelines (the work triangle became work route distance; aisles moved under circulation clearances), so the IDs here stay this studio's own.
+- KIT-01's ERROR below 36 in is this studio's line for a physical conflict (§8.1), not an NKBA value.
+- Rows marked ★ were added in v1.6 at the owner's choice (2026-12-08).
+
 | ID | Rule | Check |
 |---|---|---|
 | KIT-01 | Work aisle, one cook | WARN < 42 in · ERROR < 36 in |
@@ -371,10 +375,12 @@ The owner asked for it on 2026-12-07, after spotting cabinets that looked crooke
 | KIT-07 | Sink landing area | ≥ 24 in on one side and ≥ 18 in on the other |
 | KIT-08 | Prep area | ≥ 36 in wide × 24 in deep, continuous, next to a sink |
 | KIT-09 | Dishwasher | Within 36 in of the sink edge; ≥ 21 in of standing space to perpendicular cabinets |
-| KIT-10 | Work triangle | Sum of legs ≤ 26 ft; no leg cuts through an island or peninsula by more than 12 in |
-| KIT-11 | Tall towers | No full-height unit between two primary work centers |
-| KIT-12 | Seating | 24 in of width per seat; ≥ 32 in behind a seated diner where no one walks behind |
-| KIT-13 | Door conflicts | Dishwasher, oven and refrigerator doors don't collide when open |
+| KIT-10 | Work triangle | Sum of legs ≤ 26 ft; ★ each leg 4–9 ft; no leg cuts through an island or peninsula by more than 12 in |
+| KIT-11 | Tall towers | No full-height, full-depth unit between two primary work centers (a recessed tall corner unit is fine) |
+| KIT-12 | Seating | 24 in of width per seat, with knee space 18 in deep at a 30 in table, 15 in at a 36 in counter, 12 in at a 42 in counter; behind a seated diner ≥ 32 in where no one walks behind, 36 in where people edge past, 44 in where they walk past |
+| KIT-13 | Door conflicts | Dishwasher, oven and refrigerator doors don't collide when open, with each other or with an entry door |
+| KIT-14 ★ | Oven landing area | ≥ 15 in next to or above the oven, or ≥ 15 in within 48 in across when the oven doesn't open into a walkway |
+| KIT-15 ★ | Microwave landing area | ≥ 15 in above, below, or next to the handle side of the microwave |
 
 Adapted from planhaus and converted to inches:
 - DOOR-01: door swing arc is clear
@@ -531,7 +537,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 ## 16. Defaults to review (all in one place)
 1. Repo names: `interior-design-studio` (public) / `interior-design-studio-data` (private).
 2. Golden tests GT-01 to GT-09 (§11.1).
-3. Rule sources: NKBA for the kitchen, the planhaus table for general rules, code minimums where they exist.
+3. Rule sources: NKBA for the kitchen (the older free guide until checked against the 5th edition, §8.2), the planhaus table for general rules, code minimums where they exist.
 4. Sync: snapshot after every commit; feedback pulled at the start of each session and on "sync".
 5. Privacy guard design (§14).
 6. Spouse joins in R3 via the shared viewer, with feedback tagged by person.
@@ -585,3 +591,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - §16: defaults 15 (scan review) and 16 (viewer snapshot). §17: the scope-creep row counts CAP-52.
 - **v1.5 draft** (2026-12-07): §6.2 as built and run on the first real scan. SCAN-01: a scan whose walls all sit on the house axes gets a 3-4-5 tape item per corner with built-ins on both walls. SCAN-02: boxes turned more than 15° are deliberate. SCAN-03: refrigerators 2 in; wall cabinets, hoods and microwaves 0.5 in; everything else 1 in. SCAN-04: the full table moves to `rules/scan.yaml` (door widths 23.5–36.5 in, or 46–74 in for double doors; higher wall cabinets over a refrigerator, range or cooktop, and fridge-deep ones over a refrigerator). SCAN-05: its three concrete triggers. SCAN-03 also flags a built-in reaching into its wall. Three or more doubtful built-ins on one wall make a rescan request; taped values settle flags, and so do the owner's answers to fact questions (`decisions/scan-answers.yaml`, §5.4); lessons need an action and never remove taped items. Phase 2b is built in two parts (model checks, then mesh checks). Mesh checks only settle what they measure clearly. Mesh checks as reviewed: corner angles are the real interior angle at the corner (not its supplement); a wall-position disagreement names the pair of opposite walls, since the registration can't tell which moved; every wall-to-front-face reading has one name (`<room>:<short id>-wall-to-face-left` or `-right`) and is asked once, in the item with the most context (mesh run item, then SCAN-03/SCAN-02 item, then SCAN-04 item); `<id>.depth` is only another name for a built-in's left-end reading, and the item that keeps that reading carries the SCAN-04 note; a depth flag on a run already in a rescan request says rescan, while a mesh-confirmed tilt keeps its tape item; a SCAN-04 depth item for a built-in on a wall says which end it asks (its own left end as the owner faces the wall) and, when its right end is taped or asked by another item, that the right end is measured separately, and an island's depth item asks the countertop width.
   - §4.3: delegation rule (owner request, 2026-12-07): the orchestrator keeps the owner conversation, judgment, SPEC.md, briefing and checking helpers, and small follow-ups; code and review fixes go to `builder` (Sonnet), extraction and lookups to Haiku, research and layout drafts to Sonnet, reviews to a fresh Opus `reviewer`.
+- **v1.6 draft** (2026-12-08): §8.2 kitchen rules for Phase 3.
+  - Source (owner decision): NKBA's 5th edition (2026) is current but sold only as a book. The rules cite NKBA's older free guide and mark each value as not yet checked against the 5th edition. The one value its errata confirm (sink landing 24 × 18 in) matches.
+  - Added at the owner's choice: KIT-14 oven landing, KIT-15 microwave landing, and KIT-10's 4–9 ft per leg. Other guidelines the older guide has (total countertop length, outlets, lighting, ventilation) stay on the backlog.
+  - Clarified from the guide: KIT-11's recessed tall corner unit is fine; KIT-12's knee space by counter height and the 36/44 in clearances behind seating; KIT-13 covers entry doors too. KIT-01's ERROR below 36 in is marked as this studio's own line.

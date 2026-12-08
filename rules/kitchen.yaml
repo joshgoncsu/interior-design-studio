@@ -1,0 +1,153 @@
+# Kitchen rules (SPEC §8.2). Format: SPEC §8.1 (adapted from planhaus, MIT; see THIRD_PARTY_NOTICES.md).
+# Lengths in inches. Severity: below min_in -> ERROR, below ideal_in -> WARN, missing data -> SKIP.
+# A rule with only ideal_in never gives an ERROR. `<key>_source` names where a single value comes from when it
+# isn't the rule's `source`. Part 1a of Phase 3 implements KIT-01 to KIT-04 and KIT-13; the rest are checked
+# in part 1b, and their values are here now so the table is complete.
+version: 1
+
+source:
+  name: NKBA Kitchen Planning Guidelines (the older free guide; it cites the 2015 IRC and names no edition)
+  url: https://kb.nkba.org/uploads/2022/05/Kitchen-Planning-Guidelines.pdf
+  checked_against: null     # not yet checked against the 5th edition (2026), which NKBA sells only as a book
+  note: >
+    Values are NOT yet checked against the 5th edition (2026) of Kitchen & Bath Planning Guidelines with
+    Support Spaces and Accessibility. The 5th edition renames some guidelines (the work triangle became work
+    route distance; aisles moved under circulation clearances), so the IDs here stay this studio's own.
+  errata:
+    url: https://kb-media.nkba.org/wp-content/uploads/2026/06/Summary-of-Changes-Errata-2.pdf
+    confirms: [KIT-07]      # the only 5th-edition value confirmed so far: sink landing 24 x 18 in
+
+rules:
+  - id: KIT-01
+    name: Work aisle, one cook
+    applies: pair
+    min_in: 36              # below -> ERROR; this studio's line for a physical conflict (SPEC §8.1), not NKBA's
+    min_source: studio
+    ideal_in: 42            # below -> WARN
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      Clear distance between facing work fixtures (counters, cabinets, appliances, an island or peninsula),
+      measured between their farthest-protruding points. Used when one cook is recorded, or none is.
+
+  - id: KIT-02
+    name: Work aisle, 2+ cooks
+    applies: pair
+    min_in: 36              # the same studio ERROR line as KIT-01 (SPEC §8.1: aisles under 36 in)
+    min_source: studio
+    ideal_in: 48            # below -> WARN
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: Used when household.cooks is 2 or more. SKIP when the number of cooks isn't recorded.
+
+  - id: KIT-03
+    name: Walkway (not a work aisle)
+    applies: pair
+    ideal_in: 36            # below -> WARN (no ERROR line in the table)
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      A passage in the kitchen that isn't between two facing work fixtures: a fixture or island to a plain wall,
+      to a passage opening or to loose furniture.
+
+  - id: KIT-04
+    name: Doorway clear width
+    applies: item
+    ideal_in: 32            # below -> WARN
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: Doors and passages into the kitchen. The width recorded for the opening is taken as the clear width.
+
+  - id: KIT-05
+    name: Refrigerator landing area
+    applies: item
+    ideal_in: 15            # below -> WARN
+    landing_latch_side_in: 15
+    landing_across_in: 15       # alternative: opposite the fridge, within across_max_distance_in
+    across_max_distance_in: 48
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: At least 15 in on the latch side, or at least 15 in on a counter within 48 in across.
+
+  - id: KIT-06
+    name: Cooktop landing area
+    applies: item
+    landing_one_side_in: 12
+    landing_other_side_in: 15
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: At least 12 in on one side of the cooktop and at least 15 in on the other.
+
+  - id: KIT-07
+    name: Sink landing area
+    applies: item
+    landing_one_side_in: 24
+    landing_other_side_in: 18
+    source: NKBA Kitchen Planning Guidelines (older free guide); the 24 x 18 in value is confirmed by the 5th edition errata
+    notes: At least 24 in on one side of the sink and at least 18 in on the other.
+
+  - id: KIT-08
+    name: Prep area
+    applies: item
+    min_width_in: 36
+    min_depth_in: 24
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: One continuous surface at least 36 in wide and 24 in deep, next to a sink.
+
+  - id: KIT-09
+    name: Dishwasher
+    applies: pair
+    max_distance_to_sink_in: 36
+    min_standing_space_in: 21
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: Within 36 in of the sink edge, with at least 21 in of standing space to perpendicular cabinets.
+
+  - id: KIT-10
+    name: Work triangle
+    applies: layout
+    max_sum_in: 312         # 26 ft, sum of the three legs
+    min_leg_in: 48          # 4 ft
+    max_leg_in: 108         # 9 ft
+    max_island_intrusion_in: 12    # no leg may cut through an island or peninsula by more than this
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: Legs run between the sink, the cooktop or range and the refrigerator.
+
+  - id: KIT-11
+    name: Tall towers
+    applies: layout
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      No full-height, full-depth unit between two primary work centers. A recessed tall corner unit is fine.
+
+  - id: KIT-12
+    name: Seating
+    applies: item
+    width_per_seat_in: 24
+    knee_depth_by_surface_height_in: {30: 18, 36: 15, 42: 12}   # table or counter height -> knee space depth
+    behind_seat_in: {no_traffic: 32, edge_past: 36, walk_past: 44}
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      24 in of width per seat, with the knee space above. Clearance behind a seated diner: 32 in where no one
+      walks behind, 36 in where people edge past, 44 in where they walk past.
+
+  - id: KIT-13
+    name: Door conflicts
+    applies: item
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      Dishwasher, oven or range, and refrigerator doors must not collide when open, with each other, with a
+      fixture opposite or beside them, or with an entry door's swing. Uses each appliance's `door` block
+      (type, swing_depth). A real collision is an ERROR; missing door data is a SKIP.
+
+  - id: KIT-14
+    name: Oven landing area
+    applies: item
+    landing_in: 15
+    across_max_distance_in: 48
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      At least 15 in next to or above the oven, or at least 15 in on a counter within 48 in across when the
+      oven doesn't open into a walkway. Added at the owner's choice (SPEC §8.2, v1.6).
+
+  - id: KIT-15
+    name: Microwave landing area
+    applies: item
+    landing_in: 15
+    source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      At least 15 in above, below, or next to the handle side of the microwave. Added at the owner's choice
+      (SPEC §8.2, v1.6).

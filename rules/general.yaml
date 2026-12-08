@@ -1,0 +1,61 @@
+# General room rules (SPEC §8.2, "Adapted from planhaus and converted to inches").
+#
+# Adapted from planhaus, scripts/rules/clearances.yaml (https://github.com/pepuscz/planhaus)
+# Copyright (c) 2026 Josef Gattermayer. MIT License; the full text is in THIRD_PARTY_NOTICES.md.
+# Changes: converted from centimetres to inches and rounded to the nearest inch, dropped the keys for
+# rules this studio doesn't use yet, and added the studio defaults marked `_source: studio` (planhaus has no
+# value for them).
+version: 1
+
+rules:
+  - id: DOOR-01
+    name: Door swing arc clear
+    applies: item
+    # planhaus: the swing is a quarter circle with radius = the opening width. planhaus tries both hinge sides
+    # because its rooms don't record one; this studio records the hinge, so a blocked swing is an ERROR, and a
+    # door with no recorded swing is a SKIP.
+    severity_blocked: ERROR
+    source: planhaus DOOR-01 (Karlen, Space Planning Basics)
+    notes: >
+      The swing arc (radius = opening width, from the recorded hinge side and direction) must be clear of
+      fixtures and objects at door height. A fixture standing in the doorway counts as blocking it.
+
+  - id: WIN-01
+    name: Access to operable windows
+    applies: item
+    min_in: 24              # planhaus 60 cm; below -> ERROR (window blocked)
+    ideal_in: 30            # planhaus 75 cm; below -> WARN
+    approach_width_in: 24   # how wide the clear stretch in front of the window must be (or the window's width)
+    approach_width_in_source: studio
+    reach_over_max_in: 25   # a counter lower than the sill, deeper than this -> WARN (hard to reach the window)
+    reach_over_max_in_source: studio
+    sill_slack_in: 6        # an item no more than this above the sill counts as low (reach over it)
+    sill_slack_in_source: studio
+    source: planhaus WIN-01 (Panero & Zelnik, Human Dimension & Interior Space; Karlen, Space Planning Basics)
+    notes: >
+      Clear approach in front of each operable window. Windows recorded as not operable are exempt; an
+      unrecorded operable flag is a SKIP. Items that reach above the sill and below the head block the window;
+      items lower than the sill only matter when the counter is deeper than reach_over_max_in.
+
+  - id: GEOM-01
+    name: Geometry validity (collisions, bounds)
+    applies: room
+    severity_overlap: ERROR
+    ignore_in: 0.25         # overlaps or overhangs this small are rounding noise
+    ignore_in_source: studio
+    source: planhaus GEOM-01 (base validator)
+    notes: >
+      No two items overlap and nothing sits outside the room outline. Items at different heights (a wall
+      cabinet over a base cabinet) don't overlap. An overlap within the scan tolerance (SPEC §4.4, 1 in) is INFO.
+
+  - id: CIRC-01
+    name: Main circulation route
+    applies: circulation
+    min_in: 24              # planhaus 60 cm; below -> ERROR (the route is blocked)
+    ideal_in: 36            # planhaus 90 cm; below -> WARN
+    ignore_above_in: 30     # an item whose underside is higher than this doesn't block walking (wall cabinets)
+    ignore_above_in_source: studio
+    source: planhaus CIRC-01 (Lifetime Homes 900 mm; Karlen, Space Planning Basics)
+    notes: >
+      Widest free corridor between each pair of doorways (doors and passages). A route can't be wider than the
+      narrower of the two doorways, so that limit is applied to both lines.

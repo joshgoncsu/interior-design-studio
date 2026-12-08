@@ -1333,14 +1333,59 @@ def test_circ01_doorway_strips_do_not_join_up_outside_a_notched_room(house):
 
 # --------------------------------------------------------------------------- taped island aisles apply only to the pair measured
 
-def test_a_tape_across_to_the_counter_does_not_excuse_a_tall_cabinet_nearer_the_island(house):
-    # the sample's tape (north aisle, 42 in to the counter) is recorded; a free tall cabinet now stands 22 in off the
-    # island's north edge. The tape is for the counter, so the cabinet's own aisle is still the scan's 22 in.
+def free_tall(d, x, y, w=14, depth=4, rotation=90):
+    d["fixtures"].append({"id": "kitchen-tall-free", "kind": "tall-cabinet", "position": [x, y], "width": w, "depth": depth,
+                          "height": 84, "rotation": rotation})
+
+
+def set_tape(house, target, value):
+    edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d.update(
+        checks=[c for c in d["checks"] if "aisle" not in c["target"]] + [{"id": "c9", "target": target, "value": value}]))
+
+
+def test_a_tape_applies_to_the_pair_the_capture_item_asked_about_not_the_one_nearest_in_number(house):
+    # a free tall cabinet stands 37 in off the island's east edge and the range at 40; the capture checklist asks the
+    # reading across to the tall cabinet (the nearest). The owner tapes 39: that is the tall cabinet's aisle. Going by
+    # whichever scan is closest to the tape would hand 39 to the range, which is how a scan error moves a tape.
+    edit_yaml(house / KITCHEN, lambda d: free_tall(d, 141, 51))
+    set_tape(house, "kitchen:island-east-aisle", 39)
+    res = run(house)
+    by = {tuple(f["entities"]): f for f in hits(res, "KIT-01") if f["severity"] != "INFO"}
+    tall = by[("kitchen-island", "kitchen-tall-free")]
+    rng = by[("kitchen-range", "kitchen-island")]
+    assert tall["values"]["clear_in"] == 39 and "(taped)" in tall["detail"]
+    assert rng["values"]["clear_in"] == 40 and "taped" not in rng["detail"]
+    # the capture checklist asks that same pair, through the same helper
+    import capture_checklist as cc
+    room = cr.load_model(house)[1]["kitchen"]
+    walls = {w["id"]: w for w in room["walls"]}
+    shapes = {f["id"]: cc.footprint(f, walls, cc.Polygon(room["polygon"])) for f in room["fixtures"]}
+    pairs = cc.island_aisle_pairs(next(f for f in room["fixtures"] if f["id"] == "kitchen-island"), room["fixtures"], shapes)
+    assert {p["side"]: p["fixture"]["id"] for p in pairs}["east"] == "kitchen-tall-free"
+
+
+def test_a_tape_that_would_be_closer_to_a_farther_scan_still_lands_on_the_nearer_pair(house):
+    # the scan has the tall cabinet at 29 in and the range at 40; the owner tapes 36. The tall cabinet is the pair the
+    # capture item asked about, so it takes 36 and its own INFO (scan 29, tape 36). The range's aisle is still the
+    # scan's 40: no INFO and no taped mark on it.
+    edit_yaml(house / KITCHEN, lambda d: free_tall(d, 133, 51))
+    set_tape(house, "kitchen:island-east-aisle", 36)
+    res = run(house)
+    infos = hits(res, "KIT-01", "INFO")
+    assert len(infos) == 1 and "tall cabinet" in infos[0]["detail"] and "scan 29 in, tape 36 in" in infos[0]["detail"]
+    rng = next(f for f in hits(res, "KIT-01") if f["entities"] == ["kitchen-range", "kitchen-island"])
+    assert rng["values"]["clear_in"] == 40 and "taped" not in rng["detail"]
+
+
+def test_the_samples_north_tape_is_for_whatever_is_nearest_the_islands_north_edge(house):
+    # a free tall cabinet now stands 22 in off the island's north edge: it is the nearest thing across that side, so
+    # it is what the capture item asks about and what the 42 in tape belongs to. The counter's aisle is the scan's.
     edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(
         {"id": "kitchen-tall-free", "kind": "tall-cabinet", "position": [90, 112], "width": 24, "depth": 24, "height": 84}))
-    errors = hits(run(house), "KIT-01", "ERROR")
-    assert [f["values"]["clear_in"] for f in errors] == [22]
-    assert "kitchen-tall-free" in errors[0]["entities"] and "taped" not in errors[0]["detail"]
+    res = run(house)
+    assert not hits(res, "KIT-01", "ERROR")
+    (info,) = hits(res, "KIT-01", "INFO")
+    assert "kitchen-tall-free" in info["entities"] and "scan 22 in, tape 42 in" in info["detail"]
 
 
 # --------------------------------------------------------------------------- WIN-01: the margin applies in the approach path too

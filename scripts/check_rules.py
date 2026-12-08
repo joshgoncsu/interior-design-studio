@@ -53,8 +53,8 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from names import Namer, kind_word, number_word, plural
-from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint, lowest,
-                               wall_hint, wall_label)
+from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint,
+                               island_aisle_pairs, island_aisle_target, lowest, wall_hint, wall_label)
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
 
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
@@ -506,13 +506,37 @@ def facing_pairs(ctx: Ctx, work: list[dict]) -> list[Facing]:
 
 def island_target(ctx: Ctx, item: dict, edge: Edge) -> str:
     """The capture checklist's name for an island aisle reading (`<room>:<island>-<side>-aisle`)."""
-    return f"{ctx.id}:{item['id'].removeprefix(ctx.id + '-')}-{compass(*edge.n)}-aisle"
+    return island_aisle_target(ctx.id, item["id"], compass(*edge.n))
 
 
 def island_side(ctx: Ctx, f: Facing) -> str | None:
     """The capture checklist's tape target for the island side this pair is on, or None when no island is in it."""
     isl = next(((it, e) for it, e in ((f.a, f.ea), (f.b, f.eb)) if it["kind"] in ("island", "peninsula")), None)
     return island_target(ctx, *isl) if isl else None
+
+
+def asked_pairs(ctx: Ctx) -> dict[str, dict]:
+    """Island aisle target -> the fixture the capture checklist asks that reading across to (the nearest scanned
+    fixture across that island side). Both tools use `island_aisle_pairs`, so a tape lands on the pair it was for."""
+    out: dict[str, dict] = {}
+    for isl in ctx.fixtures:
+        if isl["kind"] in ("island", "peninsula"):
+            for pair in island_aisle_pairs(isl, ctx.fixtures, ctx.shapes):
+                out[island_aisle_target(ctx.id, isl["id"], pair["side"])] = pair["fixture"]
+    return out
+
+
+def tape_is_for(ctx: Ctx, f: Facing, asked: dict[str, dict]) -> bool:
+    """A taped island aisle belongs to the pair the capture item asked about: the island side's nearest scanned
+    fixture (or the run it stands in). A side the helper has no pair for takes the tape on any pair."""
+    target = island_side(ctx, f)
+    other = asked.get(target)
+    if target is None or other is None:
+        return True
+    mine = f.b if f.a["kind"] in ("island", "peninsula") else f.a
+    if mine["kind"] in ("island", "peninsula"):
+        return True
+    return group_of(mine) == group_of(other)
 
 
 def aisle_finding(ctx: Ctx, rule: dict, one_cook: bool, f: Facing, tape_applies: bool = True) -> list[Finding]:
@@ -569,15 +593,9 @@ def check_aisles(ctx: Ctx) -> list[Finding]:
             key = tuple(sorted((group_of(f.a), group_of(f.b))))
             if key not in best or f.gap < best[key].gap:
                 best[key] = f
-        # a tape on an island side was measured across to one run: the one whose scanned gap is closest to it
-        sides: dict[str, list[Facing]] = {}
+        asked = asked_pairs(ctx)
         for f in best.values():
-            side = island_side(ctx, f)
-            if side in ctx.taped:
-                sides.setdefault(side, []).append(f)
-        measured = {id(min(fs, key=lambda f: abs(f.gap - ctx.taped[side]))) for side, fs in sides.items()}
-        for f in best.values():
-            out += aisle_finding(ctx, rule, rule["id"] == "KIT-01", f, island_side(ctx, f) not in ctx.taped or id(f) in measured)
+            out += aisle_finding(ctx, rule, rule["id"] == "KIT-01", f, tape_is_for(ctx, f, asked))
     if ctx.rule("KIT-03"):
         out += walkway_findings(ctx, ctx.rule("KIT-03"), work, pairs)
     return out

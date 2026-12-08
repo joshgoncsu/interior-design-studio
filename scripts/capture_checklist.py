@@ -223,42 +223,60 @@ def describe(fx: dict, walls: dict[str, dict], openings: list[dict]) -> str:
 
 # --------------------------------------------------------------------------- items
 
+def island_aisle_target(room_id: str, island_id: str, side: str) -> str:
+    """The one name of an island aisle reading (`<room>:<island>-<side>-aisle`), used by the capture item and the checker."""
+    return f"{room_id}:{island_id.removeprefix(room_id + '-')}-{side}-aisle"
+
+
+def island_aisle_pairs(island: dict, fixtures: list[dict], shapes: dict) -> list[dict]:
+    """For each side of an island or peninsula, the nearest scanned fixture straight across that side: the pair the
+    capture item asks about, and the only pair a taped reading of that side applies to (a scan error can move a tape
+    from one pair to another, so the checker never picks the pair by comparing numbers). Each entry has `side`,
+    `normal` (the side's outward direction), `gap` (inches), `fixture` and `span` (the island edge's length)."""
+    poly = shapes.get(island["id"])
+    if poly is None:
+        return []
+    others = [f for f in fixtures if f["kind"] in FLOOR_KINDS and f["kind"] not in ("island", "peninsula")
+              and shapes.get(f["id"]) is not None]
+    cx, cy = poly.centroid.x, poly.centroid.y
+    coords = list(poly.exterior.coords)[:-1]
+    out: list[dict] = []
+    for a, b in zip(coords, coords[1:] + coords[:1]):
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        span = math.hypot(ex, ey)
+        ux, uy = ex / span, ey / span
+        nx, ny = -uy, ux
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        if (mx - cx) * nx + (my - cy) * ny < 0:
+            nx, ny = -nx, -ny
+        best = None
+        for f in others:
+            pts = list(shapes[f["id"]].exterior.coords)
+            along = [(p[0] - a[0]) * ux + (p[1] - a[1]) * uy for p in pts]
+            ahead = [(p[0] - a[0]) * nx + (p[1] - a[1]) * ny for p in pts]
+            if max(along) <= 1 or min(along) >= span - 1 or max(ahead) <= 0.5:
+                continue
+            gap = max(0.0, min(ahead))
+            if best is None or gap < best[0]:
+                best = (gap, f)
+        if best is not None:
+            out.append({"side": compass(nx, ny), "normal": (nx, ny), "gap": best[0], "fixture": best[1], "span": span})
+    return out
+
+
 def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly) -> list[Item]:
     items: list[Item] = []
     islands = [f for f in fixtures if f["kind"] in ("island", "peninsula") and shapes.get(f["id"]) is not None]
-    others = [f for f in fixtures if f["kind"] in FLOOR_KINDS and f["kind"] not in ("island", "peninsula")
-              and shapes.get(f["id"]) is not None]
     for isl in islands:
-        poly = shapes[isl["id"]]
-        cx, cy = poly.centroid.x, poly.centroid.y
-        coords = list(poly.exterior.coords)[:-1]
-        for a, b in zip(coords, coords[1:] + coords[:1]):
-            ex, ey = b[0] - a[0], b[1] - a[1]
-            span = math.hypot(ex, ey)
-            ux, uy = ex / span, ey / span
-            nx, ny = -uy, ux
-            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-            if (mx - cx) * nx + (my - cy) * ny < 0:
-                nx, ny = -nx, -ny
-            best = None
-            for f in others:
-                pts = list(shapes[f["id"]].exterior.coords)
-                along = [(p[0] - a[0]) * ux + (p[1] - a[1]) * uy for p in pts]
-                ahead = [(p[0] - a[0]) * nx + (p[1] - a[1]) * ny for p in pts]
-                if max(along) <= 1 or min(along) >= span - 1 or max(ahead) <= 0.5:
-                    continue
-                gap = max(0.0, min(ahead))
-                if best is None or gap < best[0]:
-                    best = (gap, f)
-            if best is None or best[0] > TIGHT_GAP_IN:
+        for pair in island_aisle_pairs(isl, fixtures, shapes):
+            gap, f, side = pair["gap"], pair["fixture"], pair["side"]
+            if gap > TIGHT_GAP_IN:
                 continue
-            gap, f = best
-            side = compass(nx, ny)
             # the gap depends on where both items sit and how deep they are, not only their widths
             conf = lowest(*(conf_of_geometry(item.get(k), item.get("prov"), room["prov"])
                             for item in (isl, f) for k in ("position", "offset", "width", "depth")
                             if k in item or k in ("width", "depth")))
-            target = f"{room['id']}:{isl['id'].removeprefix(room['id'] + '-')}-{side}-aisle"
+            target = island_aisle_target(room["id"], isl["id"], side)
             items.append(Item(
                 targets=[target],
                 what=f"Island {side} side to {PLAIN.get(f['kind'], f['kind'])}",

@@ -89,7 +89,10 @@ class Item:
     notes: dict[str, str] = field(default_factory=dict)   # target -> a note for its part of the instructions
 
     def key(self) -> tuple:
-        return (CONF_RANK[self.conf], self.priority, self.tightness)
+        """Scan-review items first (priority 0, whatever their confidence), then items with a missing value, then
+        everything else by confidence (SPEC §6.1)."""
+        tier = 0 if self.priority == 0 else 1 if self.conf is None else 2
+        return (tier, CONF_RANK[self.conf], self.priority, self.tightness)
 
     def render(self) -> None:
         """Rebuild `what` and `where` from what is left (no-op for items without what_parts or parts)."""
@@ -304,8 +307,23 @@ def doorways(room, zone_poly, openings, walls, fixtures) -> list[Item]:
     return items
 
 
-def door_swings(room, zone_poly, openings, walls, fixtures) -> list[Item]:
-    """Doors whose swing isn't recorded (a DOOR-01 SKIP): which way they open and which side they're hinged."""
+ANSWER_SUFFIXES = (".swing", ".door")    # facts the owner states in chat; they go in the room file, never in a tape session
+
+
+def room_names(model_dir: Path, room: dict) -> dict[str, dict]:
+    rooms = {room["id"]: room}
+    for path in sorted((Path(model_dir) / "rooms").glob("*.yaml")):
+        try:
+            other = load_yaml(path) or {}
+            rooms.setdefault(other["id"], other)
+        except (OSError, yaml.YAMLError, KeyError, TypeError):
+            continue
+    return rooms
+
+
+def door_swings(room, zone_poly, openings, walls, fixtures, namer) -> list[Item]:
+    """Doors whose swing isn't recorded (a DOOR-01 SKIP): which way they open and which side they're hinged. The
+    answer goes in the room file (the opening's `swing` block), which is the only thing that settles the item."""
     items = []
     for o in openings:
         swing = o.get("swing") or {}
@@ -316,20 +334,18 @@ def door_swings(room, zone_poly, openings, walls, fixtures) -> list[Item]:
         t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
         if not zone_poly.buffer(6).covers(Point(ax + (bx - ax) * t, ay + (by - ay) * t)):
             continue
+        name = namer.name(o["id"])
         target = f"{o['id']}.swing"
         items.append(Item(
-            targets=[target], what=f"Door swing on wall {wall_label(o['wall'])}{wall_hint(o['wall'], fixtures, openings, walls)}",
-            where=(f"Which way does the door on wall {wall_label(o['wall'])} open (into this room or away), and which "
-                   "side is the hinge as you face it from here?"),
+            targets=[target], what=f"Swing of {name}",
+            where=(f"Which way does {name} open (into this room or away), and which side is the hinge as you face it "
+                   f"from the {room['name'].lower()}?"),
             rules=["DOOR-01"], conf=None, priority=1, minutes=0.5, tightness=1000, entities=[o["id"]]))
     return items
 
 
-def appliance_doors(room, fixtures, walls, openings, shapes, zone_poly) -> list[Item]:
+def appliance_doors(room, fixtures, namer) -> list[Item]:
     """Appliances whose door isn't recorded (a KIT-13 SKIP): the door type and how far it reaches when fully open."""
-    from scan_review import Ctx as SRCtx, where_is
-    ctx = SRCtx(model_dir=Path("."), room=room, walls=walls, fixtures=room.get("fixtures", []), openings=openings,
-                poly=Polygon(room["polygon"]), done=set())
     items = []
     for f in fixtures:
         door = f.get("door") if isinstance(f.get("door"), dict) else {}
@@ -337,14 +353,14 @@ def appliance_doors(room, fixtures, walls, openings, shapes, zone_poly) -> list[
             continue
         if door.get("type") and num(door.get("swing_depth")) is not None:
             continue
-        who = where_is(ctx, f)
-        who = who.removeprefix("the ")
+        name = namer.name(f["id"])
+        who = name.removeprefix("the ")
         who = who[:1].upper() + who[1:]
         target = f"{f['id']}.door"
         items.append(Item(
-            targets=[target], what=f"{PLAIN.get(f['kind'], f['kind'])} door".capitalize(),
-            where=(f"{who}: door type (drop-down, side-hinged left or right, french or drawer) and how far it reaches "
-                   "into the room when fully open."),
+            targets=[target], what=f"Door of {name}",
+            where=(f"{who}: door type (drop-down, side-hinged on the left or right as you face it, french or drawer) "
+                   "and how far it reaches into the room when fully open."),
             rules=["KIT-13"], conf=None, priority=1, minutes=1, tightness=1001, entities=[f["id"]]))
     return items
 
@@ -512,13 +528,16 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
     """The next capture checklist. With scan_review, the scan review's tape items for the focus area
     (CAP-52: corner checks, sizes outside the usual range, built-ins on short runs) join the list.
     `mesh` (a .glb path or evidence ID) adds the mesh scan's checks to that review (it implies scan_review).
-    Items sort by confidence, then priority (scan items have the top priority); when two items
+    Items sort scan-review items first (priority 0, whatever their confidence), then items with a missing value
+    (including missing door data), then the rest by confidence; when two items
     ask the same reading, the one with the most context keeps it (a mesh run item, then a SCAN-03/SCAN-02 item, then
     a SCAN-04 item), and the earlier item wins a tie."""
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
-    done = measured_targets(model_dir)
+    done = {t for t in measured_targets(model_dir) if not t.endswith(ANSWER_SUFFIXES)}   # a tape session can't settle an answer
     aliases = depth_aliases(model_dir)
+    from names import Namer
+    namer = Namer(room, room_names(model_dir, room))
     room_poly = Polygon(room["polygon"])
     walls = {w["id"]: w for w in room.get("walls", [])}
     openings = room.get("openings", [])
@@ -552,8 +571,8 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + missing_sink(room, all_fx)
              + doorways(room, zone_poly, openings, walls, all_fx)
              + ceiling(room, zone_name)
-             + door_swings(room, zone_poly, openings, walls, all_fx)
-             + appliance_doors(room, fixtures, walls, openings, shapes, zone_poly)
+             + door_swings(room, zone_poly, openings, walls, all_fx, namer)
+             + appliance_doors(room, fixtures, namer)
              + island_size(room, fixtures, done)
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})

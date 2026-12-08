@@ -28,6 +28,15 @@ rules:
     notes: >
       Clear distance between facing work fixtures (counters, cabinets, appliances, an island or peninsula),
       measured between their farthest-protruding points. Used when one cook is recorded, or none is.
+      The facing, overlap and look-ahead values below are studio values that decide which fixtures count as
+      facing each other (KIT-01/02) and how far a passage is looked for (KIT-03). Known limit: an island turned
+      more than facing_cutoff_deg from the run it faces is read as a walkway, not a work aisle.
+    facing_cutoff_deg: 10          # two fronts face each other when their normals are within this of opposite
+    facing_cutoff_deg_source: studio
+    min_facing_overlap_in: 6       # fronts that overlap less than this (a corner glancing a corner) don't face
+    min_facing_overlap_in_source: studio
+    lookahead_in: 72               # beyond this nothing in front of a fixture is a passage question
+    lookahead_in_source: studio
 
   - id: KIT-02
     name: Work aisle, 2+ cooks
@@ -131,7 +140,11 @@ rules:
     notes: >
       Dishwasher, oven or range, and refrigerator doors must not collide when open, with each other, with a
       fixture opposite or beside them, or with an entry door's swing. Uses each appliance's `door` block
-      (type, swing_depth). A real collision is an ERROR; missing door data is a SKIP.
+      (type, swing_depth). Checked against the bodies first, then (only for clear bodies) the other open door.
+      Severity follows the as-built policy (SPEC §8.2): ERROR when a unit is planned or an as-built door reaches
+      more than as_built_margin_in; else INFO. Missing door data, or an appliance off the wall with no rotation, is a SKIP.
+    as_built_margin_in: 2
+    as_built_margin_in_source: studio
 
   - id: KIT-14
     name: Oven landing area

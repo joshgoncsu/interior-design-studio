@@ -36,8 +36,9 @@ def measured(value: float, *, ref: str = "ev-tape-sample", date: str = "2026-01-
 
 # --- a session-wide memo of scan_mesh.register
 # Registering a mesh costs about a second and many tests register the same mesh against the same room. The memo is
-# keyed on every input (the mesh arrays' bytes, the room, the fronts, samples and seed) and hands back a copy.
-# Tests marked `registration` run the real thing, so registration keeps its own coverage.
+# keyed on register's arguments (the mesh arrays' bytes, the room, the fronts, samples and seed) and hands back a
+# copy. It does not see scan_mesh's module constants: a test that changes one (monkeypatch) must be marked
+# `registration`, as must every test about registration itself, so those run the real thing.
 
 _REGISTER_MEMO: dict[str, object] = {}
 

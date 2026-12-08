@@ -66,8 +66,8 @@ NAMES = {"base-cabinet": "base cabinet", "wall-cabinet": "wall cabinet", "refrig
 DIM_WORD = {"height": "height", "depth": "depth", "width": "width", "mount_height": "height off the floor"}
 HOW = {"height": "Floor to the top", "depth": "Wall to the front of the doors", "width": "Side to side across the front",
        "mount_height": "Floor to the bottom of the cabinet"}
-LEFT_END = "at the left end (as you face the wall)"
-LEFT_END_OTHER = "at the left end (as you face the wall; the right end is measured separately)"
+LEFT_END = "at its own left end (as you face the wall)"
+LEFT_END_OTHER = "at its own left end (as you face the wall; the right end is measured separately)"
 LESSON_ACTIONS = {"remove-opening"}
 AGREE_IN = 1.0                  # SPEC §4.4 tolerance: two scans further apart than this disagree
 ORDINAL = {1: "1st", 2: "2nd", 3: "3rd"}

@@ -557,7 +557,7 @@ def test_a_run_of_two_deep_cabinets_asks_its_ends_and_the_inner_depth_on_its_own
     assert item.where.count("the scan says 18.0 in there; usual is 11–15 in") == 1       # on n2's left end only
     assert {"SCAN-04", "SCAN-06"} <= set(item.rules)
     own = next(t for t in rv.tape if t.rules == ["SCAN-04"])                 # n1's left end is a different spot
-    assert own.targets == [N1_L] and own.where == "Wall to the front of the doors at the left end (as you face the wall; the right end is measured separately). The scan says 18.0 in; usual is 11–15 in."
+    assert own.targets == [N1_L] and own.where == "Wall to the front of the doors at its own left end (as you face the wall; the right end is measured separately). The scan says 18.0 in; usual is 11–15 in."
     no_target_twice(rv)
     cl = cc.build(house, "kitchen", scan_review=True, mesh=str(path))
     for target in (N2_L, N1_R, N1_L):
@@ -741,7 +741,7 @@ def test_a_deep_cabinet_that_is_not_off_its_wall_gets_a_depth_item_that_asks_the
     edit_yaml(house / "rooms/kitchen.yaml", deep_wall_cabinet)
     rv = sr.review(house, "kitchen")
     assert len(rv.tape) == 2 and rv.tape[1].targets == [N2_L] and rv.tape[1].rules == ["SCAN-04"]
-    assert rv.tape[1].where == "Wall to the front of the doors at the left end (as you face the wall). The scan says 18.0 in; usual is 11–15 in."
+    assert rv.tape[1].where == "Wall to the front of the doors at its own left end (as you face the wall). The scan says 18.0 in; usual is 11–15 in."
     assert rv.tape[1].current == {N2_L: 18.0}
 
 
@@ -751,7 +751,7 @@ def test_a_depth_item_says_it_is_the_other_end_once_the_right_end_is_taped(tmp_p
     rv = sr.review(house, "kitchen")
     item = next(t for t in rv.tape if t.rules == ["SCAN-04"])
     assert item.targets == [N2_L]
-    assert item.where == ("Wall to the front of the doors at the left end (as you face the wall; the right end is "
+    assert item.where == ("Wall to the front of the doors at its own left end (as you face the wall; the right end is "
                           "measured separately). The scan says 18.0 in; usual is 11–15 in.")
 
 
@@ -1181,21 +1181,34 @@ def test_rules_do_not_travel_along_a_de_dupe_chain(tmp_path, house):
     assert run.targets == [B2_L, B1_R] and "SCAN-04" not in run.rules and {"SCAN-02", "SCAN-03"} <= set(run.rules)
     own = holders(rv, B1_L)[0]
     assert {"SCAN-03", "SCAN-04"} <= set(own.rules)
-    # whatever the order the items come in, the rules are the same
+
+
+def test_dedupe_rules_follow_the_readings_whatever_the_order():
+    """The same chain as above, on items before any de-dupe: a SCAN-04 ask for x's left end, x's SCAN-03 item
+    (both ends) and a run item ending at x's right end. Every order gives the same items and rules."""
     import capture_checklist as cc
-    import copy
-    items = copy.deepcopy(rv.tape)
-    got = cc.dedupe_readings(list(reversed(items)), {}, share_rules=True)
-    assert all("SCAN-04" not in i.rules for i in got if i.targets == run.targets)
+    from itertools import permutations
+    xl, xr, al = "k:x-wall-to-face-left", "k:x-wall-to-face-right", "k:a-wall-to-face-left"
+
+    def items():
+        mk = lambda targets, rules, ctx: cc.Item(targets=targets, what="x", where="", rules=rules, conf="M",
+                                                 priority=0, minutes=1, ctx=ctx)
+        return [mk([xl], ["SCAN-04"], 0), mk([xl, xr], ["SCAN-03"], 1), mk([al, xr], ["SCAN-02", "SCAN-06"], 2)]
+    for order in permutations(range(3)):
+        got = cc.dedupe_readings([items()[i] for i in order], {}, share_rules=True)
+        assert {tuple(i.targets): sorted(i.rules) for i in got} == {
+            (xl,): ["SCAN-03", "SCAN-04"], (al, xr): ["SCAN-02", "SCAN-03", "SCAN-06"]}, order
 
 
 def test_a_rescan_covering_two_tilted_runs_says_the_tape_sentence_once(tmp_path, house):
-    def edits(d):
+    def edits(d):                       # one rescan whose items span both levels: two tilted bases, a wall cabinet off its wall
         from test_scan_review import place
-        place(d, ["kitchen-base-n1", "kitchen-sink", "kitchen-base-n2"], 2.0, 0.0)
+        place(d, ["kitchen-base-n1", "kitchen-sink"], 2.0, 0.0)
+        place(d, ["kitchen-wall-n2"], 0.0, 1.0)
     edit_yaml(house / "rooms/kitchen.yaml", edits)
-    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path, base_tilt=1.5, cab_from=84, cab_tilt=1.5)))
+    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path, base_tilt=1.5, cab_tilt=1.5)))
     resc = next(r for r in rv.rescans if r["wall"] == "kitchen-w3")
+    assert sum(1 for r, _ in rv.rescan_tape if r is resc) == 2      # both runs feed the same rescan: the duplicate path
     sentence = "A tilt the mesh shows stays after a rescan, so the checklist also asks for a tape measure"
     assert resc["why"].count(sentence) == 1
     assert resc["why"].endswith(".") and ".." not in resc["why"]

@@ -136,21 +136,20 @@ class Namer:
     def wall_of(self, item_id: str) -> str | None:
         return self._wall.get(item_id)
 
-    def _right(self, wall_id: str, point: tuple[float, float]) -> tuple[float, float]:
-        """The right-hand direction of someone facing the wall (the room's inward normal, turned)."""
+    def _right(self, wall_id: str) -> tuple[float, float]:
+        """The right-hand direction of someone inside the room facing the wall: the room's inward normal at the wall's
+        middle, turned. Whichever way the room's outline or the wall is listed, the answer is the same."""
         (ax, ay), (bx, by) = self.walls[wall_id]["from"], self.walls[wall_id]["to"]
         length = math.hypot(bx - ax, by - ay)
         n = (-(by - ay) / length, (bx - ax) / length)
-        if not self.poly.contains(Point(point[0] + n[0] * 2, point[1] + n[1] * 2)):
+        mid = ((ax + bx) / 2, (ay + by) / 2)
+        if not self.poly.contains(Point(mid[0] + n[0] * 2, mid[1] + n[1] * 2)):
             n = (-n[0], -n[1])
         return (-n[1], n[0])
 
     def _across(self, wall_id: str, ids: list[str]) -> dict[str, float]:
         """Each thing's place across the wall as you face it: smaller is further left."""
-        cs = [self._c[i] for i in ids if self._c.get(i)]
-        if not cs:
-            return {i: 0.0 for i in ids}
-        right = self._right(wall_id, cs[0])
+        right = self._right(wall_id)
         return {i: round((self._c[i][0] * right[0] + self._c[i][1] * right[1]) if self._c.get(i) else 0.0, 1) for i in ids}
 
     def _room_name(self, room_id: str) -> str:
@@ -230,7 +229,11 @@ class Namer:
         """A landmark inside a sentence: its kind alone when nothing else in the room has that kind, else its own
         unique name (no wall hint)."""
         p = self.parts[item_id]
-        if self._kindcount[(p.kind, self._base[item_id].to)] == 1:
+        if item_id in self._open and p.kind in self._open_no_to:
+            count = self._open_kind_count[p.kind]
+        else:
+            count = self._kindcount[(p.kind, self._base[item_id].to)]
+        if count == 1:
             return self._render(Parts(p.kind, to=self._base[item_id].to), hint=False)
         return self._render(p, hint=False)
 
@@ -248,6 +251,11 @@ class Namer:
         self._kindcount: dict[tuple[str, str], int] = {}
         for p in self._base.values():
             self._kindcount[(p.kind, p.to)] = self._kindcount.get((p.kind, p.to), 0) + 1
+        # an opening with no `to` could be any of its kind: all openings of that kind count together
+        self._open_kind_count: dict[str, int] = {}
+        for i in self._open:
+            self._open_kind_count[self._base[i].kind] = self._open_kind_count.get(self._base[i].kind, 0) + 1
+        self._open_no_to = {self._base[i].kind for i in self._open if not self._base[i].to}
         self.parts = dict(self._base)
         # clusters: same kind, every centre within SAME_SPOT_IN of every other
         members_of: dict[str, list[str]] = {}
@@ -265,6 +273,7 @@ class Namer:
                 continue
             groups.setdefault(self._render(self._base[i], hint=False), []).append(i)
         self._taken: set[str] = set()
+        self._geom: dict[str, object] = {}
         self._firm: list[str] = []                    # single things with a name that needs no landmark
         later: list[list[str]] = []
         for key in sorted(groups):
@@ -329,14 +338,34 @@ class Namer:
             return {u: replace(self._base[u], width=round(widths[u])) for u in units}
         return None
 
+    def _kind_units(self, raw: str) -> list[str]:
+        """Every unit of a kind in the room, fixtures and objects together (a cluster is one unit, at its middle member)."""
+        return [i for i in self._item if i not in self._open and self._rawkind[i] == raw and self._c.get(i)
+                and self._rep.get(i, i) == i]
+
+    def _wall_universe(self, units: list[str], wall_id: str) -> list[str]:
+        """Everything an order along a wall is counted against: every unit of the kind standing on that wall (fixtures
+        and loose objects together); for openings, those of the same kind and `to`, or every one of the kind when the
+        opening has no `to`."""
+        first = units[0]
+        if first in self._open:
+            b = self._base[first]
+            return [i for i in self._open if self._item[i].get("wall") == wall_id and self._base[i].kind == b.kind
+                    and (not b.to or self._base[i].to == b.to)]
+        out = [i for i in self._kind_units(self._rawkind[first]) if self._wall.get(i) == wall_id]
+        return out + [u for u in units if u not in out]
+
     def _on_wall_names(self, units: list[str], wall_id: str, keep_wall: bool) -> dict[str, Parts] | None:
-        """Left and right as you face the wall (2 things), else 1st, 2nd... from the left."""
-        if any(not self._c.get(u) for u in units):
+        """Left and right as you face the wall (2 things), else 1st, 2nd... from the left, counted against every thing
+        of that kind on the wall."""
+        universe = self._wall_universe(units, wall_id)
+        if any(not self._c.get(u) for u in universe):
             return None
-        place = self._across(wall_id, units)
-        order = sorted(units, key=lambda u: (place[u], u))
+        place = self._across(wall_id, universe)
+        order = sorted(universe, key=lambda u: (place[u], u))
         out = {}
-        for k, u in enumerate(order):
+        for u in units:
+            k = order.index(u)
             base = self._base[u] if keep_wall else replace(self._base[u], wall=wall_label(wall_id), hint="")
             out[u] = replace(base, adj=("left", "right")[k]) if len(order) == 2 else replace(base, order=(k + 1, "left"))
         return out
@@ -364,9 +393,11 @@ class Namer:
             if self._fits(got, members_of):
                 self._settle([u for u in units if u not in members_of], got)
                 return
-        # nothing told them apart in a findable way: from the west, then the south
-        order = sorted(units, key=self._key)
-        got = {u: replace(self._base[u], loc=None, wall=None, hint="", order=(k + 1, "west")) for k, u in enumerate(order)}
+        # nothing told them apart in a findable way: their order from the west among every unit of the kind
+        got = {}
+        for u in units:
+            order = sorted(self._kind_units(self._rawkind[u]), key=self._key)
+            got[u] = replace(self._base[u], loc=None, wall=None, hint="", order=(order.index(u) + 1 if u in order else 1, "west"))
         self._settle([u for u in units if u not in members_of], got)
 
     def _pool(self, units: list[str]) -> list[str]:
@@ -374,19 +405,30 @@ class Namer:
         kinds = {self._rawkind[u] for u in units}
         return [i for i in self._anchors if self._rawkind[i] not in kinds and self._c.get(i)]
 
-    def _lm_choice(self, u: str, pool: list[str]) -> str | None:
+    def _ldist(self, u: str, lm: str) -> float:
+        """How far u's middle is from a landmark's edge (an opening's span, a piece's footprint)."""
+        if lm not in self._geom:
+            if lm in self._open:
+                geo = self._opening_geo(self._item[lm])
+                self._geom[lm] = LineString([geo[0], geo[1]]) if geo else Point(self._c[lm])
+            else:
+                shape = footprint(self._item[lm], self.walls, self.poly)
+                self._geom[lm] = shape if shape is not None else Point(self._c[lm])
+        return self._geom[lm].distance(Point(self._c[u]))
+
+    def _lm_candidates(self, u: str, pool: list[str], limit: int = 3) -> list[str]:
         w, c = self._wall.get(u), self._c.get(u)
         if not c:
-            return None
-        cands = [(math.dist(c, self._c[o]), o) for o in pool if o != u and (w is None or self._wall.get(o) == w)]
-        return min(cands)[1] if cands else None
+            return []
+        cands = sorted((self._ldist(u, o), o) for o in pool if o != u and (w is None or self._wall.get(o) == w))
+        return [o for _, o in cands[:limit]]
 
     def _side(self, u: str, lm: str) -> str:
         """`left`/`right` of a landmark when both stand on one wall (as you face it), else by compass."""
         c, lc = self._c[u], self._c[lm]
         wid = self._wall.get(lm)
         if wid is not None and self._wall.get(u) == wid:
-            right = self._right(wid, lc)
+            right = self._right(wid)
             return "right" if (c[0] - lc[0]) * right[0] + (c[1] - lc[1]) * right[1] > 0 else "left"
         return self._compass8(c[0] - lc[0], c[1] - lc[1])
 
@@ -402,25 +444,45 @@ class Namer:
                 return ("end", lm, compass(dx, dy), "end" if end == long_x else "side")
         return ("near", lm)
 
+    def _true_near(self, u: str, lm: str) -> bool:
+        """`the chair nearest L` holds only when no other unit of the kind is as near to L (an `at the island's west
+        end` holds when no other unit of the kind sits at the same end)."""
+        loc = self._near_loc(u, lm)
+        others = [v for v in self._kind_units(self._rawkind[u]) if v != u]
+        if loc[0] == "end":
+            return not any(self._near_loc(v, lm) == loc for v in others)
+        d = self._ldist(u, lm)
+        return all(self._ldist(v, lm) > d + 1e-9 for v in others)
+
+    def _true_side(self, u: str, lm: str) -> bool:
+        """`left of L` holds only when no nearer unit of the kind is on that side of L."""
+        side, d = self._side(u, lm), self._ldist(u, lm)
+        return not any(v != u and self._side(v, lm) == side and self._ldist(v, lm) < d
+                       for v in self._kind_units(self._rawkind[u]))
+
+    def _lm_options(self, u: str, pool: list[str]) -> list[tuple[str, tuple | None, tuple | None]]:
+        """For each landmark near u, nearest first: (landmark, `nearest` place if true, `side` place if true)."""
+        out = []
+        for lm in self._lm_candidates(u, pool):
+            near = self._near_loc(u, lm) if self._true_near(u, lm) else None
+            side = ("lm", lm, self._side(u, lm)) if self._true_side(u, lm) else None
+            if near or side:
+                out.append((lm, near, side))
+        return out
+
     def _ladder(self, units: list[str], members_of: dict):
         """Candidate names for a group of loose things, best first (each is a dict of unit -> Parts)."""
         kw = lambda u: self._base[u]
         pool = self._pool(units)
-        # width, when it is findable (and no cluster stands among them)
         got = self._width_names(units, members_of)
         if got:
             yield got
-        # a landmark of its own, on the item's own wall when it has one
+        # a landmark of its own, on the item's own wall when it has one, with a phrase that is true among every unit of the kind
         solo = [u for u in units if u not in members_of]
-        lm = {u: self._lm_choice(u, pool) for u in solo}
-        if solo and None not in lm.values():
-            named = {u: replace(kw(u), loc=self._near_loc(u, lm[u])) for u in solo}
-            sided = {u: replace(kw(u), loc=("lm", lm[u], self._side(u, lm[u]))) for u in solo}
-            yield named
-            yield sided
-            shared = list(lm.values())
-            yield {u: named[u] if shared.count(lm[u]) == 1 else sided[u] for u in solo}
-        # their order along the wall they stand against
+        opts = {u: self._lm_options(u, pool) for u in solo}
+        if solo and all(opts.values()):
+            yield from self._landmark_names(solo, opts)
+        # their order along the wall they stand against, counted against everything of that kind on it
         walls = {self._wall.get(u) for u in units}
         if len(walls) == 1 and None not in walls:
             got = self._on_wall_names(units, next(iter(walls)), keep_wall=False)
@@ -431,25 +493,65 @@ class Namer:
             for u in units:
                 if self._c.get(u) and self.walls:
                     near[u] = min(self.walls, key=lambda w: LineString([self.walls[w]["from"], self.walls[w]["to"]]).distance(Point(self._c[u])))
-            if len(near) == len(units) and len(set(near.values())) == len(units):
+            if len(near) == len(units) and len(set(near.values())) == len(units) and \
+                    not any(v not in units for v in self._kind_units(self._rawkind[units[0]])):
                 yield {u: replace(kw(u), loc=("nearer", wall_label(near[u]))) for u in units}
-        # compass position within the group
-        cs = {u: self._c.get(u) for u in units}
-        if all(cs.values()):
-            mx = sum(c[0] for c in cs.values()) / len(cs)
-            my = sum(c[1] for c in cs.values()) / len(cs)
-            tags = {u: self._compass8(c[0] - mx, c[1] - my) if math.dist(c, (mx, my)) > 0.5 else "middle" for u, c in cs.items()}
-            yield {u: replace(kw(u), adj=tags[u]) for u in units}
-            # three in a row: order them along the direction they are most spread out in
-            spread_y = max(c[1] for c in cs.values()) - min(c[1] for c in cs.values())
-            spread_x = max(c[0] for c in cs.values()) - min(c[0] for c in cs.values())
-            axis, low, high = (1, "south", "north") if spread_y >= spread_x else (0, "west", "east")
-            order = sorted(units, key=lambda u: (round(cs[u][axis], 1), round(cs[u][1 - axis], 1), u))
-            out = {}
-            for k, u in enumerate(order):
-                out[u] = (replace(kw(u), adj=f"{low}ernmost") if k == 0 else replace(kw(u), adj=f"{high}ernmost")
-                          if k == len(order) - 1 else replace(kw(u), order=(k + 1, low)))
-            yield out
+        # compass position and order, counted against every unit of the kind (fixtures and objects together)
+        raws = {self._rawkind[u] for u in units}
+        if len(raws) != 1:
+            return
+        allu = self._kind_units(next(iter(raws)))
+        cs = {u: self._c[u] for u in allu}
+        if not all(u in cs for u in units):
+            return
+        mx = sum(c[0] for c in cs.values()) / len(cs)
+        my = sum(c[1] for c in cs.values()) / len(cs)
+        tags = {u: self._compass8(c[0] - mx, c[1] - my) if math.dist(c, (mx, my)) > 0.5 else "middle" for u, c in cs.items()}
+        if all(list(tags.values()).count(tags[u]) == 1 for u in solo):
+            yield {u: replace(kw(u), adj=tags[u]) for u in solo}
+        # in a row: order them along the direction they are most spread out in
+        spread_y = max(c[1] for c in cs.values()) - min(c[1] for c in cs.values())
+        spread_x = max(c[0] for c in cs.values()) - min(c[0] for c in cs.values())
+        axis, low, high = (1, "south", "north") if spread_y >= spread_x else (0, "west", "east")
+        order = sorted(allu, key=lambda u: (round(cs[u][axis], 1), round(cs[u][1 - axis], 1), u))
+        out = {}
+        for u in solo:
+            k = order.index(u)
+            out[u] = (replace(kw(u), adj=f"{low}ernmost") if k == 0 else replace(kw(u), adj=f"{high}ernmost")
+                      if k == len(order) - 1 else replace(kw(u), order=(k + 1, low)))
+        yield out
+
+    def _landmark_names(self, solo: list[str], opts: dict):
+        """Landmark names, trying the nearest landmark first: all `nearest L`, all `<side> of L`, then a mix where only
+        one unit is nearest the same landmark; then, whatever is true, the first place nobody before it used."""
+        kw = lambda u: self._base[u]
+        for r in range(max(len(o) for o in opts.values())):
+            row = {u: (opts[u][r] if r < len(opts[u]) else None) for u in solo}
+            if not all(row.values()):
+                continue
+            if all(v[1] for v in row.values()):
+                yield {u: replace(kw(u), loc=row[u][1]) for u in solo}
+            if all(v[2] for v in row.values()):
+                yield {u: replace(kw(u), loc=row[u][2]) for u in solo}
+            shared = [v[0] for v in row.values()]
+            mixed = {}
+            for u in solo:
+                v = row[u]
+                pick = v[1] if v[1] and shared.count(v[0]) == 1 else (v[2] or v[1])
+                if not pick:
+                    break
+                mixed[u] = replace(kw(u), loc=pick)
+            else:
+                yield mixed
+        used: set[tuple] = set()
+        got = {}
+        for u in solo:
+            pick = next((loc for _, n, sd in opts[u] for loc in (n, sd) if loc and loc not in used), None)
+            if pick is None:
+                return
+            used.add(pick)
+            got[u] = replace(kw(u), loc=pick)
+        yield got
 
     # ------------------------------------------------------------------ clusters: where each one is
     def _name_clusters(self, members_of: dict[str, list[str]]) -> None:
@@ -461,21 +563,19 @@ class Namer:
             pool = [i for i in self._anchors if self._rawkind[i] != kind and self._c.get(i)]
             wanted = {r: self._where_candidates(r, kind, reps, pool) for r in reps}
             # two clusters whose best landmark phrase is the same cannot both use it: they use their place instead
-            best = {r: self._tail(w[0][1]) for r, w in wanted.items() if w[0][0] == "lm"}
+            best = {r: self._tail(w[0][1]) for r, w in wanted.items() if w and w[0][0] == "lm"}
             shared = {t for t in best.values() if list(best.values()).count(t) > 1}
             for r in reps:
                 cands = [loc for how, loc in wanted[r] if not (how == "lm" and best[r] in shared)]
                 self._assign_cluster(r, members_of[r], cands)
 
     def _where_candidates(self, rep: str, kind: str, reps: list[str], pool: list[str]) -> list[tuple[str, tuple]]:
-        """Places for a cluster, best first: a landmark on its wall (any, when it is on no wall), then its place on
-        the wall or in the room. Each is (how, loc)."""
+        """Places for a cluster, best first: a landmark on its wall (any, when it is on no wall) that is true among
+        every unit of the kind, then its place on the wall or in the room. Each is (how, loc)."""
         c, w = self._c[rep], self._wall.get(rep)
-        ranked = sorted((math.dist(c, self._c[o]), o) for o in pool if w is None or self._wall.get(o) == w)
-        out = [("lm", ("lm", o, self._side(rep, o))) for _, o in ranked[:3]]
+        out = [("lm", ("lm", o, self._side(rep, o))) for o in self._lm_candidates(rep, pool) if self._true_side(rep, o)]
         if w is not None:
-            units = [i for i in self._item if i not in self._open and self._rawkind[i] == kind and self._wall.get(i) == w
-                     and self._c.get(i) and self._rep.get(i, i) == i]
+            units = [i for i in self._kind_units(kind) if self._wall.get(i) == w]
             if len(units) <= 1:
                 out.append(("place", ("wall", wall_label(w))))
             else:
@@ -484,8 +584,8 @@ class Namer:
                 out.append(("place", ("spot", order.index(rep) + 1, "left", wall_label(w))))
         else:
             out.append(("place", ("room", self._compass8(*self._rel(c)))))
-        # last resort: the order from the west among this kind's clusters
-        out.append(("place", ("west", sorted(reps, key=self._key).index(rep) + 1)))
+        # last resort: the order from the west among the units of this kind
+        out.append(("place", ("west", sorted(self._kind_units(kind), key=self._key).index(rep) + 1)))
         return out
 
     def _assign_cluster(self, rep: str, members: list[str], cands: list[tuple]) -> None:

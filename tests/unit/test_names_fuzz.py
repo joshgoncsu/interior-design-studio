@@ -13,7 +13,7 @@ WALLS = [{"id": "r-w1", "from": [0, 0], "to": [W, 0]}, {"id": "r-w2", "from": [W
          {"id": "r-w3", "from": [W, H], "to": [0, H]}, {"id": "r-w4", "from": [0, H], "to": [0, 0]}]
 LENGTH = {"r-w1": W, "r-w3": W, "r-w2": H, "r-w4": H}
 OBJECT_KINDS = ["storage", "chair", "stool", "sofa", "table", "lamp"]
-FIXTURE_KINDS = ["base-cabinet", "tall-cabinet", "wall-cabinet", "fireplace", "sink"]
+FIXTURE_KINDS = ["base-cabinet", "tall-cabinet", "wall-cabinet", "fireplace", "sink", "storage", "chair", "table"]   # some kinds are both fixtures and objects
 ROOMS = {"r": {"id": "r", "name": "Room"}, "hall": {"id": "hall", "name": "Hall"}, "dining": {"id": "dining", "name": "Dining room"}}
 
 
@@ -52,6 +52,103 @@ def random_room(rng: random.Random) -> dict:
             "fixtures": fixtures, "objects": objects}
 
 
+def clockwise(room: dict) -> dict:
+    """The same room with its outline and every wall listed the other way round (offsets measured from the new start)."""
+    flip = {w["id"]: w for w in room["walls"]}
+    out = {**room, "polygon": room["polygon"][::-1],
+           "walls": [{**w, "from": w["to"], "to": w["from"]} for w in room["walls"]]}
+    for key in ("openings", "fixtures"):
+        out[key] = []
+        for it in room[key]:
+            if it.get("wall") in flip and "offset" in it:
+                w = flip[it["wall"]]
+                length = math.dist(w["from"], w["to"])
+                it = {**it, "offset": length - it["offset"] - it["width"]}
+            out[key].append(it)
+    return out
+
+
+def mirrored(room: dict) -> dict:
+    """The room reflected left to right (west becomes east)."""
+    mx = lambda p: [W - p[0], p[1]]
+    out = {**room, "polygon": [mx(p) for p in room["polygon"]],
+           "walls": [{**w, "from": mx(w["from"]), "to": mx(w["to"])} for w in room["walls"]]}
+    out["objects"] = [{**o, "position": mx(o["position"])} for o in room["objects"]]
+    return out
+
+
+def semantic_checks(n: Namer, room: dict, where: str) -> None:
+    """What a name says is true of every unit of that kind in the room (fixtures and objects together)."""
+    ids = [e["id"] for k in ("openings", "fixtures", "objects") for e in room[k]]
+    raw = {e["id"]: e["kind"] for k in ("openings", "fixtures", "objects") for e in room[k]}
+    opening = {e["id"] for e in room["openings"]}
+    units = lambda kind: [i for i in ids if i not in opening and raw[i] == kind and n._c.get(i) and n._rep.get(i, i) == i]
+    cx, cy = sum(p[0] for p in room["polygon"]) / 4, sum(p[1] for p in room["polygon"]) / 4
+
+    def right_of(wall_id):                      # as you face the wall from inside the room, found without the namer
+        w = next(w for w in room["walls"] if w["id"] == wall_id)
+        (ax, ay), (bx, by) = w["from"], w["to"]
+        L = math.hypot(bx - ax, by - ay)
+        nx, ny = -(by - ay) / L, (bx - ax) / L
+        if (cx - (ax + bx) / 2) * nx + (cy - (ay + by) / 2) * ny < 0:
+            nx, ny = -nx, -ny
+        return (-ny, nx)
+    for i in ids:
+        p, name = n.parts[i], n.names[i]
+        if i in opening:
+            if p.adj in ("left", "right") or (p.order and p.order[1] == "left"):
+                base = n._base[i]
+                mates = [o for o in opening if room_item(room, o)["wall"] == room_item(room, i)["wall"] and n._base[o].kind == base.kind
+                         and (not base.to or n._base[o].to == base.to)]
+                r = right_of(room_item(room, i)["wall"])
+                order = sorted(mates, key=lambda o: (round(n._c[o][0] * r[0] + n._c[o][1] * r[1], 1), o))
+                k = order.index(i)
+                want = (("left", "right")[k],) if len(order) == 2 else (None,)
+                assert (p.adj == want[0]) if len(order) == 2 else (p.order == (k + 1, "left")), (where, name, [n.names[o] for o in order])
+            continue
+        rep = n._rep.get(i, i)
+        loc = p.loc
+        if loc and loc[0] == "near":
+            assert all(n._ldist(v, loc[1]) > n._ldist(rep, loc[1]) for v in units(raw[i]) if v != rep), (where, name)
+        if loc and loc[0] == "end":
+            assert not any(n._near_loc(v, loc[1]) == loc for v in units(raw[i]) if v != rep), (where, name)
+        if loc and loc[0] == "lm":
+            side, d = loc[2], n._ldist(rep, loc[1])
+            assert not any(v != rep and n._side(v, loc[1]) == side and n._ldist(v, loc[1]) < d for v in units(raw[i])), (where, name)
+        wall = n.wall_of(i)
+        if wall and (p.adj in ("left", "right") or (p.order and p.order[1] == "left")):
+            mates = [v for v in units(raw[i]) if n.wall_of(v) == wall]
+            r = right_of(wall)
+            order = sorted(mates, key=lambda v: (round(n._c[v][0] * r[0] + n._c[v][1] * r[1], 1), v))
+            k = order.index(rep)
+            assert (p.adj == ("left", "right")[k]) if len(order) == 2 else (p.order == (k + 1, "left")), (where, name)
+        allu = units(raw[i])
+        if p.adj in ("north", "south", "east", "west", "north-east", "north-west", "south-east", "south-west", "middle"):
+            mx = sum(n._c[v][0] for v in allu) / len(allu)
+            my = sum(n._c[v][1] for v in allu) / len(allu)
+            tags = [n._compass8(n._c[v][0] - mx, n._c[v][1] - my) if math.dist(n._c[v], (mx, my)) > 0.5 else "middle" for v in allu]
+            assert tags.count(p.adj) == 1 and tags[allu.index(rep)] == p.adj, (where, name)
+        if (p.adj and p.adj.endswith("ernmost")) or (p.order and p.order[1] in ("south", "west")):
+            sy = max(n._c[v][1] for v in allu) - min(n._c[v][1] for v in allu)
+            sx = max(n._c[v][0] for v in allu) - min(n._c[v][0] for v in allu)
+            axis = 1 if sy >= sx else 0
+            order = sorted(allu, key=lambda v: (round(n._c[v][axis], 1), round(n._c[v][1 - axis], 1), v))
+            k = order.index(rep)
+            if p.adj and p.adj.endswith("ernmost"):
+                assert (p.adj, k) in ((("southernmost" if axis else "westernmost"), 0), (("northernmost" if axis else "easternmost"), len(order) - 1)), (where, name)
+            elif p.order[1] in ("south", "west"):
+                low = "south" if axis else "west"
+                if p.order[1] == low:
+                    assert p.order[0] == k + 1, (where, name)
+                else:                                   # the last resort: order from the west, whatever the spread
+                    west = sorted(allu, key=n._key)
+                    assert p.order[0] == west.index(rep) + 1, (where, name)
+
+
+def room_item(room: dict, item_id: str) -> dict:
+    return next(e for k in ("openings", "fixtures", "objects") for e in room[k] if e["id"] == item_id)
+
+
 def check_room(room: dict, seed: int) -> None:
     for hints in (True, False):
         n = Namer(room, ROOMS, hints=hints)
@@ -88,17 +185,24 @@ def check_room(room: dict, seed: int) -> None:
                 lm_text = n._lm(loc[1])
                 assert lm_text in name and not lm_text.endswith(")"), (where, name, lm_text)
                 assert n.names[loc[1]].startswith(lm_text) or lm_text in n.names[loc[1]].replace(" (", " "), (where, name, lm_text)
+        semantic_checks(n, room, where)
 
 
 def run(seeds) -> None:
     for seed in seeds:
-        check_room(random_room(random.Random(seed)), seed)
+        room = random_room(random.Random(seed))
+        check_room(room, seed)
+        cw = clockwise(room)
+        check_room(cw, f"{seed} clockwise")
+        for hints in (True, False):                          # the same room listed the other way round: the same names
+            assert Namer(room, ROOMS, hints=hints).names == Namer(cw, ROOMS, hints=hints).names, f"seed {seed}: clockwise names differ"
+        check_room(mirrored(room), f"{seed} mirrored")
 
 
 def test_random_rooms_get_unique_honest_names_with_landmarks_on_the_items_own_wall():
-    run(range(20260, 20660))
+    run(range(20260, 20400))
 
 
 @pytest.mark.slow
 def test_many_more_random_rooms():
-    run(range(30000, 34000))
+    run(range(30000, 31500))

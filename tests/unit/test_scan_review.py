@@ -260,7 +260,7 @@ def test_same_kind_built_ins_on_one_wall_are_told_apart(house):
     assert "42-in one, 2nd from the corner with wall W2" in n2
     # a lone item keeps today's plain text
     c = sr.context(house, "kitchen")
-    assert sr.where_is(c, next(f for f in c.fixtures if f["id"] == "kitchen-sink")) == "sink on wall W3 (behind the sink)"
+    assert sr.where_is(c, next(f for f in c.fixtures if f["id"] == "kitchen-sink")) == "sink on wall W3 (the wall behind the sink)"
 
 
 def test_wall_cabinets_over_the_fridge_or_range_are_named_by_what_they_hang_over(house):

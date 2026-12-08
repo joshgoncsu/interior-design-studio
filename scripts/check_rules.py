@@ -53,6 +53,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from names import Namer, kind_word, number_word, plural
+from facing import Edge, dot, facing_between, front_edges_of, poly_edges
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint,
                                island_aisle_pairs, island_aisle_target, lowest, wall_hint, wall_label)
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
@@ -67,6 +68,8 @@ DEFAULTS = {"ignore_in": 0.25, "as_built_margin_in": 2.0, "facing_cutoff_deg": 1
             "lookahead_in": 72.0, "min_span_in": 12.0, "doorway_strip_in": 3.0, "nested_fraction": 0.9, "low_z_in": 30.0,
             "mouth_in": 60.0, "seed_in": 30.0, "pinch_group_in": 12.0, "reach_over_width_in": 12.0}
 DEFAULT_DOOR_HEIGHT_IN = 80.0
+SEARCH_SLACK_IN = 0.02        # CIRC-01's width search is exact to about 0.01 in; a width within this of a line is on it
+LEGEND = "Left and right mean as you face the wall from inside the room."
 SEATING = {"stool", "barstool", "bar-stool", "chair", "bench"}      # tucked under counters and tables: not obstacles
 TABLES = ("table", "desk", "counter")                               # object kinds seating tucks under
 NESTED = {("cooktop", "base-cabinet"), ("cooktop", "counter"), ("cooktop", "island"), ("cooktop", "peninsula"),
@@ -181,30 +184,6 @@ def tolerance_note(rule: dict, value: float, conf: str | None, tol: float) -> tu
 
 
 # --------------------------------------------------------------------------- model context
-
-@dataclass
-class Edge:
-    a: tuple[float, float]
-    b: tuple[float, float]
-    length: float
-    n: tuple[float, float]      # outward unit normal
-    t: tuple[float, float]      # unit direction a -> b
-
-
-def poly_edges(poly: Polygon) -> list[Edge]:
-    coords = list(orient(poly, 1.0).exterior.coords)[:-1]
-    out = []
-    for a, b in zip(coords, coords[1:] + coords[:1]):
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        length = math.hypot(dx, dy)
-        if length > 1e-6:
-            out.append(Edge(a, b, length, (dy / length, -dx / length), (dx / length, dy / length)))
-    return out
-
-
-def dot(u: tuple[float, float], v: tuple[float, float]) -> float:
-    return u[0] * v[0] + u[1] * v[1]
-
 
 def coords_of(geom) -> list[tuple[float, float]]:
     return [tuple(p) for p in shapely.get_coordinates(geom)]
@@ -447,16 +426,8 @@ def nested(ctx: Ctx, a: dict, b: dict) -> bool:
 # --------------------------------------------------------------------------- front edges and facing pairs
 
 def front_edges(ctx: Ctx, item: dict) -> list[Edge]:
-    """The edges of an item a person stands in front of: the front of a fixture on a wall, and every free edge of an
-    island, a peninsula or any freestanding fixture (an edge flush against a wall doesn't count)."""
-    shape = ctx.shapes[item["id"]]
-    edges = poly_edges(shape)
-    wall = ctx.walls.get(item.get("wall", ""))
-    if wall is not None and item["kind"] not in ("island", "peninsula"):
-        line = LineString([wall["from"], wall["to"]])
-        return [max(edges, key=lambda e: line.distance(Point((e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2)))]
-    boundary = ctx.poly.exterior
-    return [e for e in edges if boundary.distance(Point((e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2)) > 1.0]
+    """The edges of an item a person stands in front of (see facing.front_edges_of)."""
+    return front_edges_of(ctx.shapes[item["id"]], item, ctx.walls, ctx.poly)
 
 
 @dataclass
@@ -477,7 +448,7 @@ def group_of(item: dict) -> str:
 
 def facing_pairs(ctx: Ctx, work: list[dict]) -> list[Facing]:
     out: list[Facing] = []
-    cutoff = math.cos(math.radians(ctx.value("KIT-01", "facing_cutoff_deg")))
+    cutoff = ctx.value("KIT-01", "facing_cutoff_deg")
     min_overlap = ctx.value("KIT-01", "min_facing_overlap_in")
     lookahead = ctx.value("KIT-01", "lookahead_in")
     fronts = {f["id"]: front_edges(ctx, f) for f in work}
@@ -487,21 +458,9 @@ def facing_pairs(ctx: Ctx, work: list[dict]) -> list[Facing]:
                 if b is a:
                     continue
                 for eb in fronts[b["id"]]:
-                    if dot(ea.n, eb.n) > -cutoff:
-                        continue
-                    s0, s1 = (dot((eb.a[0] - ea.a[0], eb.a[1] - ea.a[1]), ea.t),
-                              dot((eb.b[0] - ea.a[0], eb.b[1] - ea.a[1]), ea.t))
-                    lo, hi = max(0.0, min(s0, s1)), min(ea.length, max(s0, s1))
-                    if hi - lo < min_overlap or s0 == s1:
-                        continue
-
-                    def point_on_b(s: float) -> tuple[float, float]:
-                        u = (s - s0) / (s1 - s0)
-                        return eb.a[0] + u * (eb.b[0] - eb.a[0]), eb.a[1] + u * (eb.b[1] - eb.a[1])
-                    gap = min(dot((p[0] - ea.a[0], p[1] - ea.a[1]), ea.n) for p in (point_on_b(lo), point_on_b(hi)))
-                    if gap < -ctx.noise or gap > lookahead:
-                        continue
-                    out.append(Facing(a, ea, b, eb, max(gap, 0.0), lo, hi))
+                    hit = facing_between(ea, eb, cutoff, min_overlap, lookahead, ctx.noise)
+                    if hit:
+                        out.append(Facing(a, ea, b, eb, hit[0], hit[1], hit[2]))
     return out
 
 
@@ -519,12 +478,15 @@ def island_side(ctx: Ctx, f: Facing) -> str | None:
 
 
 def asked_pairs(ctx: Ctx) -> dict[str, dict]:
-    """Island aisle target -> the fixture the capture checklist asks that reading across to (the nearest scanned
-    fixture across that island side). Both tools use `island_aisle_pairs`, so a tape lands on the pair it was for."""
+    """Island aisle target -> the fixture the capture checklist asks that reading across to (the nearest fixture
+    facing that island side). Both tools use `island_aisle_pairs` and the same facing rule, so a tape lands on the
+    pair it was for and the capture checklist never asks about a pair this checker won't evaluate."""
+    values = {k: ctx.value("KIT-01", k) for k in ("facing_cutoff_deg", "min_facing_overlap_in", "lookahead_in")}
+    work = ctx.work_fixtures()
     out: dict[str, dict] = {}
-    for isl in ctx.fixtures:
+    for isl in work:
         if isl["kind"] in ("island", "peninsula"):
-            for pair in island_aisle_pairs(isl, ctx.fixtures, ctx.shapes):
+            for pair in island_aisle_pairs(isl, work, ctx.shapes, ctx.walls, ctx.poly, values, ctx.noise):
                 out[island_aisle_target(ctx.id, isl["id"], pair["side"])] = pair["fixture"]
     return out
 
@@ -549,6 +511,8 @@ def aisle_finding(ctx: Ctx, rule: dict, one_cook: bool, f: Facing, tape_applies:
     gap, conf, taped = f.gap, lowest(ctx.conf(f.a), ctx.conf(f.b)), None
     isl = next(((it, e) for it, e in ((f.a, f.ea), (f.b, f.eb)) if it["kind"] in ("island", "peninsula")), None)
     target = island_target(ctx, *isl) if isl else None
+    if not tape_applies:
+        target = None            # not the pair the capture item asks about: no tape target, no tape note
     out: list[Finding] = []
     if target in ctx.taped and tape_applies:
         scan_gap, gap, conf, taped = gap, ctx.taped[target], "H", ctx.taped[target]
@@ -566,7 +530,7 @@ def aisle_finding(ctx: Ctx, rule: dict, one_cook: bool, f: Facing, tape_applies:
               + (" (taped)" if taped is not None else "") + ".")
     values = {"clear_in": gap, "min_in": rule.get("min_in"), "ideal_in": rule.get("ideal_in"), "confidence": conf,
               "cooks": "1" if one_cook else "2+"}
-    note = tolerance_note(rule, gap, conf, ctx.tol)
+    note = tolerance_note(rule, gap, conf, ctx.tol) if (tape_applies or isl is None) else None
     if note:
         detail += " " + note[0]
         values["near_line_in"] = note[1]["near_line_in"]
@@ -994,7 +958,7 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
                 who = "The scan" if all(ctx.src_of(ctx.items[m]) == "scan" for m in members) else "The model"
                 detail = (f"{who} shows {count} on top of each other {where}; it probably counted one unit {times}; "
                           f"check whether one unit stands there.") if sev != "ERROR" else \
-                    f"{up(count)} overlap on top of each other {where}."
+                    f"{up(count)} overlap {where}."
             elif sev == "ERROR":
                 detail = f"{up(na)} overlaps {nb} by {fmt(depth)}."
             else:
@@ -1116,7 +1080,7 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
     out: list[Finding] = []
     for c in clusters:
         raw, eff = c["width"], c["eff"]
-        severity = "ERROR" if raw < eff["min_in"] else "WARN"
+        severity = "ERROR" if raw < eff["min_in"] - SEARCH_SLACK_IN else "WARN"      # a true 24.0 is found as 23.99
         key = "min_in" if severity == "ERROR" else "ideal_in"
         shown, line = half(raw), half(eff[key])
         if round(raw * 2) / 2 >= round(eff[key] * 2) / 2:
@@ -1382,6 +1346,7 @@ def to_text(results: list[dict]) -> str:
         s = res["summary"]
         lines.append(f"# {res['room']}: {s['errors']} error(s), {s['warnings']} warning(s), {s['info']} info, "
                      f"{s['skipped']} skipped; checked {' '.join(s['rules_checked']) or 'nothing'}")
+    lines.append(f"# {LEGEND}")
     return "\n".join(lines) + "\n"
 
 

@@ -94,7 +94,8 @@ def test_clusters_of_one_kind_on_one_wall_never_share_a_place():
     objs = [obj("s1", "storage", 150, 190), obj("s2", "storage", 152, 190), obj("s3", "storage", 180, 190), obj("s4", "storage", 182, 190)]
     got = names(room(objects=objs, fixtures=[fix("fp", "fireplace", "r-w3", 40, 40, 12)]))
     assert got["s1"] == got["s2"] != got["s3"] == got["s4"]
-    assert "2nd position from the left" in got["s1"] + got["s3"] and "on wall W3" in got["s1"]
+    # s3 is the nearer to the fireplace on its side, so only it may say "left of the fireplace"; the other is told by position
+    assert "left of the fireplace" in got["s3"] and "1st position from the left on wall W3" in got["s1"]
 
 
 def test_a_peninsula_is_the_peninsulas_not_the_islands():
@@ -107,3 +108,74 @@ def test_two_doors_on_one_wall_have_no_comma_in_their_names():
     got = names(room(openings=[door("a", "r-w1", 10), door("b", "r-w1", 100)]))
     assert got["a"].startswith("the right door") and got["b"].startswith("the left door")
     assert not any("," in v for v in got.values())
+
+
+def test_two_storage_fixtures_and_two_loose_units_on_one_wall_are_counted_together():
+    # two storage fixtures on wall W3 and two loose storage units against it: the order along the wall counts all four,
+    # so no two of them are "the left storage unit on wall W3"
+    r = room(fixtures=[fix("f1", "storage", "r-w3", 10, 30), fix("f2", "storage", "r-w3", 60, 30)],
+             objects=[obj("o1", "storage", 120, 192, 30, 16), obj("o2", "storage", 40, 192, 30, 16)])
+    n = Namer(r, ROOMS)
+    got = n.names
+    assert len(set(got.values())) == 4, got
+    # facing the north wall from inside, east is on the right: west to east are o2 (x 40), f2 (x 192-216?) ... by x:
+    by_x = sorted(got, key=lambda i: n._c[i][0])
+    ranks = {i: k + 1 for k, i in enumerate(by_x)}
+    for i, name in got.items():
+        assert f"{['1st', '2nd', '3rd', '4th'][ranks[i] - 1]} storage unit from the left on wall W3" in name, (i, name)
+
+
+def test_a_taken_name_is_never_given_again():
+    r = room(objects=[obj("a", "chair", 60, 100), obj("b", "chair", 160, 100)])
+    n = Namer(r, ROOMS)
+    from names import Parts
+    assert not n._fits({"a": n.parts["a"]}, {})                        # its own name is already taken
+    assert n._fits({"a": Parts("chair", adj="the-free-word")}, {})
+    assert not n._fits({"a": n.parts["a"], "b": n.parts["a"]}, {})     # and two of one name are never a fit
+
+
+def test_a_room_listed_clockwise_has_the_same_names_as_the_same_room_listed_counter_clockwise():
+    from test_names_fuzz import clockwise
+    r = room(openings=[door("d1", "r-w1", 20), door("d2", "r-w1", 120)],
+             fixtures=[fix("b1", "base-cabinet", "r-w3", 10), fix("b2", "base-cabinet", "r-w3", 100), fix("b3", "base-cabinet", "r-w3", 160)],
+             objects=[obj("s1", "storage", 30, 100), obj("s2", "storage", 80, 100), obj("s3", "storage", 200, 100),
+                      obj("c1", "chair", 60, 40), obj("c2", "chair", 120, 160)])
+    ccw, cw = Namer(r, ROOMS), Namer(clockwise(r), ROOMS)
+    assert cw.names == ccw.names
+    # facing the north wall from inside, west is on the left: b3 (offset 160, the west end) is the leftmost
+    assert cw.names["b3"].startswith("the 1st") and cw.names["b2"].startswith("the 2nd") and cw.names["b1"].startswith("the 3rd")
+
+
+def test_a_door_with_no_to_makes_every_door_a_landmark_that_needs_its_own_name():
+    ops = [door("d1", "r-w1", 20, to="hall"), door("d2", "r-w1", 100, to=None), door("d3", "r-w1", 180, to="exterior")]
+    ops[1].pop("to")
+    r = room(openings=ops, objects=[obj("s1", "storage", 116, 10), obj("s2", "storage", 118, 10)])
+    got = names(r)
+    assert got["s1"] == got["s2"]
+    assert re.search(r"of the door on wall W1$", got["s1"]), got["s1"]        # not just "the door"
+    assert len({got["d1"], got["d2"], got["d3"]}) == 3
+
+
+def test_nearest_is_said_only_of_the_nearest_unit_of_its_kind():
+    # two sofas: only the one nearer the door may be "nearest" it. A table 26 in from the sink is not "nearest the sink"
+    # when a pair of tables the scanner counted twice stands against it.
+    r = room(openings=[door("d1", "r-w4", 90, to="exterior")], fixtures=[fix("sink", "sink", "r-w1", 150, 30)],
+             objects=[obj("so1", "sofa", 40, 100, 60, 30), obj("so2", "sofa", 190, 100, 60, 30),
+                      obj("t1", "table", 160, 60, 20, 20), obj("t2", "table", 160, 30, 20, 20), obj("t3", "table", 163, 30, 20, 20)])
+    got = names(r)
+    assert "nearest the door" in got["so1"] and "nearest the door" not in got["so2"]
+    assert "nearest the sink" not in got["t1"]
+
+
+def test_stools_at_an_islands_end_and_side_are_told_by_which_is_which():
+    isl = {"id": "isl", "kind": "island", "position": [120, 100], "width": 80, "depth": 30, "height": 36}
+    got = names(room(fixtures=[isl], objects=[obj("st1", "stool", 175, 100, 16, 16), obj("st2", "stool", 120, 125, 16, 16)]))
+    assert got["st1"] == "the stool at the island's east end"
+    assert got["st2"] == "the stool at the island's south side" or got["st2"] == "the stool at the island's north side"
+
+
+def test_four_chairs_in_a_north_south_row_are_ordered_from_the_south():
+    objs = [obj(f"c{k}", "chair", 100, y, 16, 16) for k, y in enumerate((40, 80, 120, 160))]
+    got = names(room(objects=objs))
+    assert [got[f"c{k}"] for k in range(4)] == ["the southernmost chair", "the 2nd chair from the south",
+                                                 "the 3rd chair from the south", "the northernmost chair"]

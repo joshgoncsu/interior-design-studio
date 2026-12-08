@@ -172,7 +172,7 @@ def wall_hint(wall_id: str, fixtures: list[dict], openings: list[dict], walls: d
     """A landmark that tells the owner which wall this is, or one next to it."""
     mark = _landmark(wall_id, fixtures, openings)
     if mark:
-        return f" ({mark})" if mark.startswith("behind") else f" (the one {mark})"
+        return f" (the wall {mark})"
     if walls and wall_id in walls:
         ends = (walls[wall_id]["from"], walls[wall_id]["to"])
         for other in walls.values():
@@ -228,47 +228,49 @@ def island_aisle_target(room_id: str, island_id: str, side: str) -> str:
     return f"{room_id}:{island_id.removeprefix(room_id + '-')}-{side}-aisle"
 
 
-def island_aisle_pairs(island: dict, fixtures: list[dict], shapes: dict) -> list[dict]:
-    """For each side of an island or peninsula, the nearest scanned fixture straight across that side: the pair the
-    capture item asks about, and the only pair a taped reading of that side applies to (a scan error can move a tape
-    from one pair to another, so the checker never picks the pair by comparing numbers). Each entry has `side`,
-    `normal` (the side's outward direction), `gap` (inches), `fixture` and `span` (the island edge's length)."""
-    poly = shapes.get(island["id"])
-    if poly is None:
+FACING_DEFAULTS = {"facing_cutoff_deg": 10.0, "min_facing_overlap_in": 6.0, "lookahead_in": 72.0}
+
+
+def facing_values(rules_dir: Path | None = None) -> dict:
+    """The facing rule's values (KIT-01 in the rules file), the ones the checker uses to decide which fronts face."""
+    path = Path(rules_dir or Path(__file__).resolve().parent.parent / "rules") / "kitchen.yaml"
+    try:
+        rule = next(r for r in (load_yaml(path) or {}).get("rules", []) if r.get("id") == "KIT-01")
+    except (OSError, StopIteration, yaml.YAMLError):
+        rule = {}
+    return {k: rule.get(k, v) for k, v in FACING_DEFAULTS.items()}
+
+
+def island_aisle_pairs(island: dict, fixtures: list[dict], shapes: dict, walls: dict, room_poly: Polygon,
+                       values: dict | None = None, noise: float = 0.25) -> list[dict]:
+    """For each side of an island or peninsula, the nearest scanned fixture facing that side: the pair the capture
+    item asks about, and the only pair a taped reading of that side applies to (a scan error can move a tape from
+    one pair to another, so the checker never picks the pair by comparing numbers). "Facing" is the checker's own
+    rule (`facing.facing_between`, with the KIT-01 values), so the capture checklist never asks about a pair the
+    checker will not evaluate. Each entry has `side`, `gap` (inches), `fixture`."""
+    from facing import facing_between, front_edges_of
+    v = values or facing_values()
+    shape = shapes.get(island["id"])
+    if shape is None:
         return []
-    others = [f for f in fixtures if f["kind"] in FLOOR_KINDS and f["kind"] not in ("island", "peninsula")
-              and shapes.get(f["id"]) is not None]
-    cx, cy = poly.centroid.x, poly.centroid.y
-    coords = list(poly.exterior.coords)[:-1]
-    out: list[dict] = []
-    for a, b in zip(coords, coords[1:] + coords[:1]):
-        ex, ey = b[0] - a[0], b[1] - a[1]
-        span = math.hypot(ex, ey)
-        ux, uy = ex / span, ey / span
-        nx, ny = -uy, ux
-        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-        if (mx - cx) * nx + (my - cy) * ny < 0:
-            nx, ny = -nx, -ny
-        best = None
-        for f in others:
-            pts = list(shapes[f["id"]].exterior.coords)
-            along = [(p[0] - a[0]) * ux + (p[1] - a[1]) * uy for p in pts]
-            ahead = [(p[0] - a[0]) * nx + (p[1] - a[1]) * ny for p in pts]
-            if max(along) <= 1 or min(along) >= span - 1 or max(ahead) <= 0.5:
+    best: dict[str, dict] = {}
+    for ea in front_edges_of(shape, island, walls, room_poly):
+        side = compass(*ea.n)
+        for f in fixtures:
+            if f["kind"] not in FLOOR_KINDS or f["kind"] in ("island", "peninsula") or shapes.get(f["id"]) is None:
                 continue
-            gap = max(0.0, min(ahead))
-            if best is None or gap < best[0]:
-                best = (gap, f)
-        if best is not None:
-            out.append({"side": compass(nx, ny), "normal": (nx, ny), "gap": best[0], "fixture": best[1], "span": span})
-    return out
+            for eb in front_edges_of(shapes[f["id"]], f, walls, room_poly):
+                hit = facing_between(ea, eb, v["facing_cutoff_deg"], v["min_facing_overlap_in"], v["lookahead_in"], noise)
+                if hit and (side not in best or hit[0] < best[side]["gap"]):
+                    best[side] = {"side": side, "gap": hit[0], "fixture": f}
+    return list(best.values())
 
 
-def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly) -> list[Item]:
+def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly, values=None) -> list[Item]:
     items: list[Item] = []
     islands = [f for f in fixtures if f["kind"] in ("island", "peninsula") and shapes.get(f["id"]) is not None]
     for isl in islands:
-        for pair in island_aisle_pairs(isl, fixtures, shapes):
+        for pair in island_aisle_pairs(isl, fixtures, shapes, walls, room_poly, values):
             gap, f, side = pair["gap"], pair["fixture"], pair["side"]
             if gap > TIGHT_GAP_IN:
                 continue
@@ -625,7 +627,8 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
 
 
 def to_markdown(checklist: dict) -> str:
-    lines = [f"Capture checklist: {len(checklist['items'])} items, about {checklist['minutes']:.0f} min"]
+    lines = [f"Capture checklist: {len(checklist['items'])} items, about {checklist['minutes']:.0f} min",
+             "Left and right mean as you face the wall from inside the room."]
     for it in checklist["items"]:
         now = ", ".join(f"{v:g} in" for v in it["current"].values() if v is not None)
         conf = it["conf"] or "missing"

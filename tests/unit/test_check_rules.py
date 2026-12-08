@@ -1109,8 +1109,8 @@ def test_names_do_not_repeat_the_item_in_its_own_hint_and_show_rooms_by_name():
     names = all_names(rooms["kitchen"], rooms)
     assert names["kitchen-range"] == "the range on wall W2"
     assert names["kitchen-sink"] == "the sink on wall W3"
-    assert names["kitchen-fridge"] == "the fridge on wall W2 (behind the range)"
-    assert names["kitchen-w3-win1"] == "the window on wall W3 (behind the sink)"
+    assert names["kitchen-fridge"] == "the fridge on wall W2 (the wall behind the range)"
+    assert names["kitchen-w3-win1"] == "the window on wall W3 (the wall behind the sink)"
     assert names["kitchen-w4-door1"].startswith("the passage to the dining room on wall W4")
     assert "to dining " not in " ".join(names.values())
 
@@ -1286,7 +1286,8 @@ def test_circ01_three_doorways_where_only_one_route_fails(house):
 def test_circ01_every_route_from_a_door_only_when_it_is_true(house):
     edit_yaml(house / KITCHEN, lambda d: three_doors(d, 25, 36))
     (f,) = hits(run(house), "CIRC-01")
-    assert len(f["values"]["routes"]) == 2 and "Every route from the passage on wall W3" in f["detail"] or "1 other route from the passage on wall W3 passes here too" in f["detail"]
+    assert len(f["values"]["routes"]) == 2
+    assert "Every route from the passage on wall W3" in f["detail"] or "1 other route from the passage on wall W3 passes here too" in f["detail"]
     # a fourth doorway whose route passes elsewhere: not "every" any more
     def four(d):
         three_doors(d, 25, 36)
@@ -1374,8 +1375,9 @@ def test_a_tape_applies_to_the_pair_the_capture_item_asked_about_not_the_one_nea
     import capture_checklist as cc
     room = cr.load_model(house)[1]["kitchen"]
     walls = {w["id"]: w for w in room["walls"]}
-    shapes = {f["id"]: cc.footprint(f, walls, cc.Polygon(room["polygon"])) for f in room["fixtures"]}
-    pairs = cc.island_aisle_pairs(next(f for f in room["fixtures"] if f["id"] == "kitchen-island"), room["fixtures"], shapes)
+    poly = cc.Polygon(room["polygon"])
+    shapes = {f["id"]: cc.footprint(f, walls, poly) for f in room["fixtures"]}
+    pairs = cc.island_aisle_pairs(next(f for f in room["fixtures"] if f["id"] == "kitchen-island"), room["fixtures"], shapes, walls, poly)
     assert {p["side"]: p["fixture"]["id"] for p in pairs}["east"] == "kitchen-tall-free"
 
 
@@ -1649,3 +1651,122 @@ def test_every_hint_in_brackets_is_given_once_per_line_for_every_rule(house):
     for f in run(house)["findings"]:
         hints = re.findall(r" [(](?:next to |behind |the )[^()]*[)]", f["detail"])
         assert len(hints) == len(set(hints)), f["detail"]
+
+
+# --------------------------------------------------------------------------- round 4: CIRC-01 text and grading, tape pair, reach-over width
+
+def pinch_room(d, gap, south, north):
+    """A partition across the room at y = 100 with a `gap` in wide gap (x 70 to 70 + gap); doors given as
+    (wall, offset, width) lists on the south wall (kitchen-w1) and the north wall (kitchen-w3)."""
+    clear_room(d)
+    ops = [o for o in d["openings"] if o["kind"] == "window"]
+    for k, (off, w) in enumerate(south):
+        ops.append({"id": f"kitchen-w1-door{k + 1}", "kind": "passage", "wall": "kitchen-w1", "offset": off, "width": w})
+    for k, (off, w) in enumerate(north):
+        ops.append({"id": f"kitchen-w3-door{k + 1}", "kind": "passage", "wall": "kitchen-w3", "offset": off, "width": w})
+    d["openings"] = ops
+    right = 168 - (70 + gap)
+    d["objects"] = [{"id": "kitchen-part-a", "kind": "partition", "position": [35, 100], "width": 70, "depth": 4, "height": 72},
+                    {"id": "kitchen-part-b", "kind": "partition", "position": [168 - right / 2, 100], "width": right, "depth": 4, "height": 72}]
+
+
+def test_circ01_every_route_from_a_door_is_said_only_when_every_route_from_it_passes(house):
+    # south: a 40 in door and a 20 in one; north: two 40 in doors; a 30 in pinch. The 20 in door's routes (it can only
+    # expect 19 in) pass; the 40 in door's two routes fail. Three routes leave the 40 in door (one is to the other south
+    # door, which doesn't cross the pinch), so "every route" would be wrong.
+    edit_yaml(house / KITCHEN, lambda d: pinch_room(d, 30, [(8, 40), (100, 20)], [(0, 40), (115, 40)]))
+    (f,) = hits(run(house), "CIRC-01")
+    assert len(f["values"]["routes"]) == 2 and "every route" not in f["detail"].lower()
+    assert re.search(r"2 routes from the 40-in passage on wall W1 pass here\.", f["detail"]), f["detail"]
+
+
+def test_circ01_a_capped_error_says_the_ideal_is_the_minimum_not_ideal(house):
+    # two 20 in passages: a route can expect at most 19 in, so the 24 in minimum is held to 19; a 15 in pinch is an ERROR
+    edit_yaml(house / KITCHEN, lambda d: pinch_room(d, 15, [(8, 20)], [(120, 20)]))
+    (f,) = hits(run(house), "CIRC-01")
+    assert f["severity"] == "ERROR"
+    assert "only 15 in gets through, less than the 19 in the doors on the route from" in f["detail"]
+    assert "(24 in is the minimum)" in f["detail"] and "ideal" not in f["detail"]
+
+
+@pytest.mark.parametrize("gap, severity", [(24.0, "WARN"), (23.8, "ERROR"), (24.2, "WARN")])
+def test_circ01_a_gap_of_exactly_24_in_is_not_below_24(house, gap, severity):
+    edit_yaml(house / KITCHEN, lambda d: part_gap(d, gap))
+    (f,) = hits(run(house), "CIRC-01")
+    assert f["severity"] == severity
+
+
+def test_json_values_are_not_rounded_to_one_decimal(house):
+    edit_yaml(house / KITCHEN, lambda d: part_gap(d, 26.84))
+    (f,) = hits(run(house), "CIRC-01")
+    assert abs(f["values"]["clear_in"] - 26.84) < 0.02            # one decimal would be 26.8
+
+
+def test_win01_a_low_counter_counts_for_the_reach_over_check_by_its_width_from_the_rules_file(house, tmp_path):
+    # a 30 in deep unit 14 in wide under the window: counted at 12 in (default), not when the rules file says 20 in
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-sink").update(depth=30, width=14))
+    assert hits(run(house), "WIN-01", "WARN")
+    import shutil
+    rules = tmp_path / "rules"
+    shutil.copytree(ENGINE_ROOT / "rules", rules)
+    edit_yaml(rules / "general.yaml", lambda d: next(r for r in d["rules"] if r["id"] == "WIN-01").update(reach_over_width_in=20))
+    assert not hits(run(house, rules_dir=rules), "WIN-01", "WARN")
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-sink").update(width=10))          # narrower than 12 in
+    assert not hits(run(house), "WIN-01", "WARN")
+
+
+def asked_east(house):
+    import capture_checklist as cc
+    room = cr.load_model(house)[1]["kitchen"]
+    walls = {w["id"]: w for w in room["walls"]}
+    poly = cc.Polygon(room["polygon"])
+    shapes = {f["id"]: cc.footprint(f, walls, poly) for f in room["fixtures"]}
+    isl = next(f for f in room["fixtures"] if f["id"] == "kitchen-island")
+    return next(p for p in cc.island_aisle_pairs(isl, room["fixtures"], shapes, walls, poly) if p["side"] == "east")
+
+
+def test_a_tall_cabinet_overlapping_the_island_by_3_in_is_not_a_facing_pair_so_the_tape_is_the_ranges(house):
+    # the island spans y 42-78; a tall cabinet at x 130 (28 in off its east edge) spans y 75-99: it overlaps the island's
+    # east side by 3 in, under the 6 in facing minimum. The checker does not pair them, so the capture checklist must not
+    # ask about that pair either; the 39 in tape is the range's.
+    edit_yaml(house / KITCHEN, lambda d: free_tall(d, 140, 87, w=20, depth=24, rotation=0))
+    set_tape(house, "kitchen:island-east-aisle", 39)
+    kit = hits(run(house), "KIT-01")
+    assert not [f for f in kit if f["entities"] == ["kitchen-island", "kitchen-tall-free"]]
+    rng = next(f for f in kit if f["entities"] == ["kitchen-range", "kitchen-island"])
+    assert rng["values"]["clear_in"] == 39 and "(taped)" in rng["detail"]
+    assert asked_east(house)["fixture"]["id"] == "kitchen-range"
+    # with a 7 in overlap the cabinet faces the island, is nearer, and is the pair asked about (and taped)
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-tall-free").update(position=[140, 83]))
+    assert asked_east(house)["fixture"]["id"] == "kitchen-tall-free"
+    kit = {tuple(f["entities"]): f for f in hits(run(house), "KIT-01") if f["severity"] != "INFO"}
+    assert kit[("kitchen-island", "kitchen-tall-free")]["values"]["clear_in"] == 39
+    assert "target" not in kit[("kitchen-range", "kitchen-island")]["values"]
+
+
+def test_a_finding_for_a_pair_that_is_not_the_asked_one_carries_no_island_target_and_no_tape_note(house):
+    edit_yaml(house / KITCHEN, lambda d: free_tall(d, 141, 51))
+    set_tape(house, "kitchen:island-east-aisle", 39)
+    kit = {tuple(f["entities"]): f for f in hits(run(house), "KIT-01") if f["severity"] != "INFO"}
+    rng = kit[("kitchen-range", "kitchen-island")]
+    assert "target" not in rng["values"] and "tape check" not in rng["detail"]
+    assert kit[("kitchen-island", "kitchen-tall-free")]["values"]["target"] == "kitchen:island-east-aisle"
+
+
+def test_tape_is_for_branches(house):
+    # a run member other than the asked fixture is the same run; an island facing an island and a side with no asked
+    # pair take the tape
+    from facing import Edge
+    rooms = cr.load_model(house)[1]
+    ctx = cr.Ctx(rooms["kitchen"], rooms, cr.load_rules(ENGINE_ROOT / "rules"), {}, {}, 1.0)
+    fxs = {f["id"]: f for f in ctx.fixtures}
+    edge = Edge((0, 0), (1, 0), 1.0, (1.0, 0.0), (0.0, 1.0))        # an edge facing east
+    isl, e1, e2 = fxs["kitchen-island"], fxs["kitchen-base-e1"], fxs["kitchen-base-e2"]
+    target = "kitchen:island-east-aisle"
+    run_member = cr.Facing(isl, edge, e2, edge, 40.0, 0, 6)           # e2 is in e1's run along wall W2
+    assert cr.tape_is_for(ctx, run_member, {target: e1})
+    other_run = cr.Facing(isl, edge, fxs["kitchen-base-n1"], edge, 40.0, 0, 6)
+    assert not cr.tape_is_for(ctx, other_run, {target: e1})
+    assert cr.tape_is_for(ctx, run_member, {})                          # no asked pair for this side
+    two_islands = dict(isl, id="kitchen-island-b")
+    assert cr.tape_is_for(ctx, cr.Facing(isl, edge, two_islands, edge, 40.0, 0, 6), {target: e1})

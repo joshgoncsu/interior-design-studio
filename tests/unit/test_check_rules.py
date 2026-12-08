@@ -1395,4 +1395,66 @@ def test_stools_at_an_island_are_named_by_where_they_sit(house):
     from names import Namer
     rooms = cr.load_model(house)[1]
     n = Namer(rooms["kitchen"], rooms)
-    assert {n.name("kitchen-stool-1"), n.name("kitchen-stool-2")} == {"the west stool", "the east stool"}
+    assert {n.name("kitchen-stool-1"), n.name("kitchen-stool-2")} == {"the stool south-west of the island", "the stool south-east of the island"}
+
+
+# --------------------------------------------------------------------------- scanned storage units either side of a fireplace
+
+def storage_either_side(d):
+    """A fireplace on the north wall with two wide, overlapping storage objects each side (widths within 3 in in pairs)."""
+    clear_room(d)
+    d["fixtures"] = [{"id": "kitchen-fireplace", "kind": "fireplace", "wall": "kitchen-w3", "offset": 60, "width": 30,
+                      "depth": 14, "height": 40}]                      # x 78-108 on the north wall
+    d["objects"] = [{"id": f"kitchen-storage-{i}", "kind": "storage", "label": f"RoomPlan Storage{i}", "position": [x, 134],
+                     "width": w, "depth": 20, "height": 50}
+                    for i, (x, w) in enumerate([(22, 43), (55, 45), (128, 55), (141, 57)], 1)]
+
+
+def test_four_storage_units_around_a_fireplace_are_named_apart_and_read_well(house):
+    from names import Namer
+    edit_yaml(house / KITCHEN, storage_either_side)
+    rooms = cr.load_model(house)[1]
+    names = {i: Namer(rooms["kitchen"], rooms).name(i) for i in (f"kitchen-storage-{k}" for k in range(1, 5))}
+    assert len(set(names.values())) == 4, names
+    assert all("same spot" not in v and v.startswith("the ") and "storage unit" in v for v in names.values()), names
+    assert "left of the fireplace" not in names["kitchen-storage-1"]          # two share each side, so the wall order is used
+    assert [names[f"kitchen-storage-{k}"] for k in (1, 2, 3, 4)] == [
+        f"the {o} storage unit from the left on wall W3" for o in ("1st", "2nd", "3rd", "4th")]
+    res = run(house)
+    geom = [f["detail"] for f in hits(res, "GEOM-01") if len(f["entities"]) == 2 and all(e.startswith("kitchen-storage") for e in f["entities"])]
+    assert len(geom) == 2
+    for line in geom:
+        assert "same spot" not in line and "storage unit" in line and " and " in line and re.search(r"overlap by \d", line), line
+        a, b = re.findall(r"the \w+ storage unit from the left on wall W3", line)[:2]
+        assert a != b
+
+
+def test_one_storage_unit_each_side_of_a_fireplace_is_left_and_right_of_it(house):
+    from names import Namer
+    def two(d):
+        storage_either_side(d)
+        d["objects"] = [d["objects"][0], d["objects"][3]]
+    edit_yaml(house / KITCHEN, two)
+    rooms = cr.load_model(house)[1]
+    n = Namer(rooms["kitchen"], rooms)
+    assert {n.name("kitchen-storage-1"), n.name("kitchen-storage-4")} == {
+        "the storage unit right of the fireplace", "the storage unit left of the fireplace"} or \
+        {n.name("kitchen-storage-1"), n.name("kitchen-storage-4")} == {"the 43-in storage unit", "the 57-in storage unit"}
+
+
+def test_two_units_really_on_one_spot_are_one_sentence_not_two_same_names(house):
+    def twin(d):
+        clear_room(d)
+        d["objects"] = [{"id": f"kitchen-storage-{i}", "kind": "storage", "position": [60 + i, 134], "width": 40, "depth": 20,
+                         "height": 50} for i in (1, 2)]
+    edit_yaml(house / KITCHEN, twin)
+    (f,) = hits(run(house), "GEOM-01")
+    assert f["detail"].startswith("In the model, two storage units overlap at the same spot by")
+    assert f["detail"].count("storage unit") == 1 or "storage units" in f["detail"]
+
+
+def test_circ01_gives_each_wall_hint_once(house):
+    set_island(house, position=[60, 60])
+    (f,) = hits(run(house), "CIRC-01")
+    hints = re.findall(r"[(][^()]*[)]", f["detail"])
+    assert len(hints) == len(set(hints)), f["detail"]

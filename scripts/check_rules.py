@@ -52,7 +52,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from names import Namer
+from names import SAME_SPOT_IN, Namer, kind_word, plural
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint, lowest,
                                wall_hint, wall_label)
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
@@ -948,7 +948,13 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
             if sev is None:
                 continue
             na, nb = ctx.nice(a, short=True), ctx.nice(b, short=True)
-            if sev == "ERROR":
+            ca, cb = ctx.namer._centre(a), ctx.namer._centre(b)
+            if a["kind"] == b["kind"] and ca and cb and math.dist(ca, cb) < SAME_SPOT_IN:
+                # really one spot: say so once, instead of two names for the same place
+                two = f"two {plural(kind_word(a['kind']))}"
+                detail = (f"{up(two)} overlap at the same spot by {fmt(depth)}." if sev == "ERROR" else
+                          f"In the model, {two} overlap at the same spot by {fmt(depth)}; {ctx.off_note([a, b])}.")
+            elif sev == "ERROR":
                 detail = f"{up(na)} overlaps {nb} by {fmt(depth)}."
             else:
                 detail = f"In the model, {na} and {nb} overlap by {fmt(depth)}; {ctx.off_note([a, b])}."
@@ -958,6 +964,18 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
 
 
 # --------------------------------------------------------------------------- CIRC-01
+
+def once_each_hint(text: str) -> str:
+    """A wall hint in brackets, such as (next to the wall behind the sink), is given once per finding at most."""
+    seen: set[str] = set()
+
+    def keep(m: re.Match) -> str:
+        if m.group(0) in seen:
+            return ""
+        seen.add(m.group(0))
+        return m.group(0)
+    return re.sub(r" [(](?:next to |behind |the )[^()]*[)]", keep, text)
+
 
 def half(v: float) -> str:
     """A width or threshold as shown to the owner: to the nearest half inch."""
@@ -1086,7 +1104,7 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
                     f"({half(rule['ideal_in'])} is ideal).")
         else:
             lead = f"Between {between} there's {shown} to walk through, below the {line} ideal"
-        detail = f"{lead}; {who}.{tail}"
+        detail = once_each_hint(f"{lead}; {who}.{tail}")
         values = {"clear_in": round(raw * 2) / 2, "min_in": eff["min_in"], "ideal_in": eff["ideal_in"],
                   "doorways": sorted(c["doors"]), "routes": [list(p) for p in pairs]}
         entities = sorted(c["doors"]) + [src[1] for src in near if src[0] == "item"]

@@ -28,12 +28,18 @@ from validate import num
 
 KIND_WORDS = {"base-cabinet": "base cabinet", "wall-cabinet": "wall cabinet", "refrigerator": "fridge",
               "tall-cabinet": "tall cabinet", "wall-oven": "wall oven", "wine-cooler": "wine cooler",
-              "other": "other fixture"}
+              "other": "other fixture", "storage": "storage unit"}
+SAME_WALL_IN = 6.0      # a loose item this close to a wall is standing against it
+SAME_SPOT_IN = 6.0      # centres this close are one spot
 ORDINAL = {1: "1st", 2: "2nd", 3: "3rd"}
 
 
 def kind_word(kind: str) -> str:
     return KIND_WORDS.get(kind, kind.replace("-", " "))
+
+
+def plural(word: str) -> str:
+    return word + ("es" if word.endswith(("s", "sh", "ch", "x")) else "s")
 
 
 def ordinal(n: int) -> str:
@@ -88,6 +94,31 @@ class Namer:
             return None
         return min(self.walls, key=lambda w: LineString([self.walls[w]["from"], self.walls[w]["to"]]).distance(Point(c)))
 
+    def _wall_of(self, item: dict) -> str | None:
+        """The wall an item is on: its own, or (for a loose item) the wall its back is within 6 in of."""
+        if item.get("wall") in self.walls:
+            return item["wall"]
+        if item in self.openings or not self.walls:
+            return None
+        shape = footprint(item, self.walls, self.poly)
+        if shape is None:
+            return None
+        near = {w: LineString([v["from"], v["to"]]) for w, v in self.walls.items()}
+        near = {w: line for w, line in near.items() if line.distance(shape) <= SAME_WALL_IN}
+        if not near:
+            return None
+        # the wall it lies along: most of its area within reach of the wall (a corner unit touches two)
+        return max(near, key=lambda w: (shape.intersection(near[w].buffer(SAME_WALL_IN)).area, w))
+
+    def _right(self, wall_id: str, point: tuple[float, float]) -> tuple[float, float]:
+        """The right-hand direction of someone facing the wall (the room's inward normal, turned)."""
+        (ax, ay), (bx, by) = self.walls[wall_id]["from"], self.walls[wall_id]["to"]
+        length = math.hypot(bx - ax, by - ay)
+        n = (-(by - ay) / length, (bx - ax) / length)
+        if not self.poly.contains(Point(point[0] + n[0] * 2, point[1] + n[1] * 2)):
+            n = (-n[0], -n[1])
+        return (-n[1], n[0])
+
     def _room_name(self, room_id: str) -> str:
         other = self.rooms.get(room_id)
         return (other["name"].lower() if other and other.get("name") else room_id.replace("-", " "))
@@ -126,13 +157,14 @@ class Namer:
         for b, ids in groups.items():
             if len(ids) > 1:
                 final.update(self._tell_apart(ids, by_id, parts, base))
-        # last guard, for things on the very same spot: say which is the second one there
+        # last guard, only for things on the very same spot (centres within SAME_SPOT_IN): number them there
         seen: dict[str, list[str]] = {}
         for i, n in final.items():
             seen.setdefault(n, []).append(i)
         for n, ids in seen.items():
-            for k, i in enumerate(sorted(ids, key=lambda x: self._key(by_id[x]))[1:], 2):
-                final[i] = f"{n}, another one at the same spot" if k == 2 else f"{n}, one more at the same spot"
+            for k, i in enumerate(sorted(ids, key=lambda x: self._key(by_id[x])), 1):
+                if len(ids) > 1:
+                    final[i] = f"{n} ({ordinal(k)} of {len(ids)} at that spot)"
         self.names = final
 
     def _key(self, item: dict):
@@ -169,7 +201,7 @@ class Namer:
             end = f"the corner with wall {wall_label(ends[0]['id'])}" if ends else "the start of the wall"
             order = sorted(items, key=lambda it: (self._along(it), it["id"]))
             return {it["id"]: f"{base[it['id']]}, {ordinal(k + 1)} from {end}" for k, it in enumerate(order)}
-        # 3. free things: the nearest landmark, else the nearer wall
+        # 3. free things: the nearest landmark (with its side when several share one), then their order along the wall
         unique = {i: n for i, n in base.items() if list(base.values()).count(n) == 1 and self._centre(by_id[i])}
         lm: dict[str, str | None] = {}
         for it in items:
@@ -180,7 +212,21 @@ class Namer:
             named = {i: self._near(parts[i][0], by_id[i], lm[i], by_id, base) for i in ids}
             if len(set(named.values())) == len(named):
                 return named
-        if not any(it.get("wall") in self.walls for it in items):
+            sided = {i: self._beside(parts[i][0], by_id[i], lm[i], by_id, base) for i in ids}
+            if len(set(sided.values())) == len(sided):
+                return sided
+        walls = {self._wall_of(it) for it in items}
+        if len(walls) == 1 and None not in walls:
+            wid = walls.pop()
+            cs = {it["id"]: self._centre(it) for it in items}
+            if all(cs.values()):
+                right = self._right(wid, next(iter(cs.values())))
+                order = sorted(items, key=lambda it: (round(cs[it["id"]][0] * right[0] + cs[it["id"]][1] * right[1], 1), it["id"]))
+                where = f"on wall {wall_label(wid)}"
+                if len(order) == 2:
+                    return {it["id"]: f"the {side} {parts[it['id']][0]} {where}" for side, it in zip(("left", "right"), order)}
+                return {it["id"]: f"the {ordinal(k + 1)} {parts[it['id']][0]} from the left {where}" for k, it in enumerate(order)}
+        if not any(self._wall_of(it) for it in items):
             near = {it["id"]: self._nearest_wall(it) for it in items}
             if None not in near.values() and len(set(near.values())) == len(items):
                 return {i: f"the {parts[i][0]} nearer wall {wall_label(near[i])}" for i in ids}
@@ -204,7 +250,25 @@ class Namer:
                     out[it["id"]] = (f"the {low}ernmost {kw}" if k == 0 else f"the {high}ernmost {kw}" if k == len(order) - 1
                                      else f"the {kw} {ordinal(k + 1)} from the {low}")
                 return out
+            # equal along that direction: the other one breaks the tie, so far-apart things never end up "at one spot"
+            other = 1 - axis
+            order = sorted(items, key=lambda it: (round(cs[it["id"]][axis], 1), round(cs[it["id"]][other], 1), it["id"]))
+            if len({(round(cs[it["id"]][axis], 1), round(cs[it["id"]][other], 1)) for it in items}) == len(items) and \
+                    not any(math.dist(cs[a["id"]], cs[b["id"]]) < SAME_SPOT_IN for a in items for b in items if a is not b):
+                return {it["id"]: f"the {parts[it['id']][0]} {ordinal(k + 1)} from the {low}" for k, it in enumerate(order)}
         return {}
+
+    def _beside(self, kw: str, item: dict, lm_id: str, by_id: dict, base: dict) -> str:
+        """`the storage unit left of the fireplace`: which side of the landmark, as you face its wall, else by compass."""
+        lm = by_id[lm_id]
+        name = re.sub(r" on wall \S+", "", re.sub(r" [(].*?[)]", "", base[lm_id]))
+        c, lc = self._centre(item), self._centre(lm)
+        wid = self._wall_of(lm)
+        if wid is not None:
+            right = self._right(wid, lc)
+            side = "right" if (c[0] - lc[0]) * right[0] + (c[1] - lc[1]) * right[1] > 0 else "left"
+            return f"the {kw} {side} of {name}"
+        return f"the {kw} {self._compass8(c[0] - lc[0], c[1] - lc[1])} of {name}"
 
     def _near(self, kw: str, item: dict, lm_id: str, by_id: dict, base: dict) -> str:
         lm = by_id[lm_id]

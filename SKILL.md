@@ -90,14 +90,14 @@ A brief names the task, the SPEC sections, the files to touch, what "done" means
 
 `scripts/check_rules.py <model-dir> [--room <id> ...] [--format text|json]` checks each room against `rules/kitchen.yaml` and `rules/general.yaml` and prints `SEVERITY RULE-ID: detail`, naming walls and fixtures the way the capture checklist does. Exit 0 means no ERROR, 1 means at least one, 2 means a usage or data problem (one line, no traceback). Report it as four groups, worst first:
 
-- **ERROR** is a physical conflict: a collision with a planned item, a blocked door or route, a covered window, or a work aisle under 36 in. Say what collides and where.
+- **ERROR** is a physical conflict: a collision with a planned item, an as-built door arc, appliance door or covered window by more than 2 in, a blocked route (under 24 in), or a work aisle under 36 in. Say what collides and where.
 - **WARN** is below a rule's ideal value. Cite the rule ID and its source (NKBA values are from the older free guide and not yet checked against the 5th edition; say so when it matters).
-- **INFO** is worth knowing, such as an overlap within the 1 in scan tolerance.
+- **INFO** is worth knowing: a conflict between as-built items (two things in the same space, a fixture in a doorway) or an in-use conflict within 2 in, where the scan or model is probably off; or a scan and a tape that differ.
 - **SKIP** means the model lacks the data (door swing, appliance door depth, window sill, number of cooks). Turn the SKIPs into capture items or one question, never into guesses.
 
-A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A taped island aisle always replaces the scan's value. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped (that count is a question for the owner, not a capture item).
+A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A taped island aisle replaces the scan's value for the pair it was measured for; an INFO says when the two differ by more than the tolerance. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped (that count is a question for the owner, not a capture item).
 
-As-built policy: only a planned item (prov `src: proposal`, on the entity or a field) makes a conflict a flat ERROR. Between as-built items, a static conflict (GEOM-01, a fixture in a doorway) is INFO, and an in-use conflict (door arc, appliance door, covered window) is INFO within 2 in and an ERROR above; say the scan or model is probably off and offer a tape check.
+As-built policy: only a planned item (`src: proposal` anywhere inside it: its prov, a field, a nested block) makes a conflict a flat ERROR. Between as-built items, a static conflict (GEOM-01, a fixture standing in a doorway) is INFO, and an in-use conflict (door arc, appliance door, covered window) is INFO within 2 in and an ERROR above. For an INFO, say the scan (or, if the geometry isn't from a scan, the model) is probably off, and offer a tape check where the reading could be taped. CIRC-01 is graded on width, not on this policy.
 
 Missing door swings and appliance door data come up in the capture checklist (after scan-review items). The owner's answer goes in the room file, in the opening's `swing` block or the fixture's `door` block, never in a tape session; `validate.py` rejects a measurement targeting `.swing` or `.door`. `--format json` is always a list of room objects.
 

@@ -56,6 +56,8 @@ The owner has 1–2 hours a week, mostly on a phone. Every question must be easy
 
 RoomTrace (RoomPlan) scans import with `scripts/import_roomtrace.py SCAN.json --usdz SCAN.usdz --out rooms/<id>.yaml --room-id <id> --room-name "<name>" --evidence <ev-id> --date <scan date>`. It squares the plan to the house frame (plan north = the wall axis nearest the compass), drops RoomPlan stub walls, types cabinets from RoomPlan's boxes, carries zones over from the existing room file (or `--zones-from`), and exits 2 if the outline's area is more than 1% off the scan (GT-01). Re-import instead of hand-editing geometry; tape checks override single values.
 
+After every scan import, run the scan review (CAP-52, SPEC §6.2): `scripts/scan_review.py <data-repo> --room <id>`. If it reports `LESSON` flags, a re-import brought back something the owner corrected; re-run with `--apply-lessons` and commit. Rescan requests and fact questions go to the owner on one question card; tape items join the capture checklist (`scripts/capture_checklist.py ... --scan-review`, which the viewer's Capture tab uses too). Log every owner correction of a scan in the data repo's `decisions/lessons.yaml`, with a `match` (kind, center, width, `tol_in`) so it can be re-applied.
+
 ## Changing the model
 
 1. Helper models return JSON proposals (see `agents/`). Validate each against its output schema in `schema/agents/`. The layout-drafter's schema arrives in Phase 3 with the rules checker.
@@ -82,7 +84,7 @@ If a Haiku result fails its contract or comes back with low confidence, retry it
 |---|---|---|
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
-| `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id>` | Phase 1 |
+| `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review` | Phase 1 |
 | `check <scenario>` | Run validation and the rules checker on a scenario | Phase 3 |
 | `propose <room>` | Draft layout options, run checks, send to the reviewer, then present | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |

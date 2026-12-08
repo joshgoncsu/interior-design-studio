@@ -1,6 +1,6 @@
-# Interior Design Studio: SPEC v1.4 (draft)
+# Interior Design Studio: SPEC v1.5 (draft)
 
-**Status:** v1.4 draft (viewer layout from the mockup review; scan review, CAP-52). Merging its PR is the owner's approval. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
+**Status:** v1.5 draft (scan review thresholds, as built). Merging its PR is the owner's approval. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -292,16 +292,16 @@ The owner asked for it on 2026-12-07, after spotting cabinets that looked crooke
 
 | ID | Check | Flag when |
 |---|---|---|
-| SCAN-01 | Corners are square. RoomPlan-based exports can square every wall, so this is judged from a mesh scan or a 3-4-5 tape check. | A corner is more than 0.5° off 90° |
+| SCAN-01 | Corners are square. RoomPlan-based exports can square every wall, so this is judged from a mesh scan or a 3-4-5 tape check. When every wall of a scan sits exactly on the house axes, each corner with built-ins on both walls gets a 3-4-5 tape item. | A corner is more than 0.5° off 90° |
 | SCAN-02 | Built-ins run parallel to the wall they sit on | More than 0.5° off |
-| SCAN-03 | Built-ins sit against their wall | Base cabinets and appliances more than 1 in off the wall; wall cabinets more than 0.5 in |
-| SCAN-04 | Sizes are in the normal range for their kind | E.g. counter height outside 34–38 in, base depth outside 23–27 in, wall-cabinet depth outside 11–15 in, door width outside 24–36 in, ceiling outside 90–110 in |
-| SCAN-05 | Labels fit the house | E.g. a "window" where the house has a chimney, an item running through a wall |
+| SCAN-03 | Built-ins sit against their wall | Base cabinets, sinks, ranges and dishwashers more than 1 in off the wall; refrigerators 2 in (they need a vent gap); wall cabinets 0.5 in |
+| SCAN-04 | Sizes are in the normal range for their kind | Base cabinet height outside 34–38 in or depth outside 23–27 in; island height outside counter (34.5–37 in) and bar (40–43 in) heights; wall cabinet depth outside 11–15 in or bottom outside 50–60 in off the floor (over a refrigerator: up to 25 in deep, 64–84 in up); range width outside 19.5–36.5 in; door width outside 23.5–36.5 in (or 46–74 in for a double door); ceiling outside 90–110 in |
+| SCAN-05 | Labels fit the house | A "window" over a fireplace, where a chimney or flue usually runs; an item reaching more than 2 in past the room's outline; a wall more than 6 in shorter than the ceiling (a soffit?) |
 | SCAN-06 | Scans of the same space agree | Two scans differ by more than the ±1 in tolerance (§4.4) |
 
-- **What happens to a flag.** Each one becomes a finding (`SEVERITY SCAN-ID: detail`). A single doubtful number becomes a tape item. A whole area in doubt becomes a rescan request. A question about what something is becomes a fact question. Nothing in the model changes until the owner answers.
-- **Owner corrections survive re-imports.** A correction such as "that window is a TV" is logged in the lessons file (§10, L4), and re-applied after the next import of the same space, so a rescan can't quietly bring the old mistake back.
-- **Phase:** MVP Phase 2b, after the viewer and before the kitchen rules (§12), because the rules need numbers the owner can trust.
+- **What happens to a flag.** Each one becomes a finding (`SEVERITY SCAN-ID: detail`). A single doubtful number becomes a tape item, at the top of the capture checklist (CAP-37) unless the checklist already measures it. Three or more doubtful built-ins on one wall put that whole run in doubt, so it becomes a rescan request for the run, with how to rescan it. A question about what something is becomes a fact question. Nothing in the model changes until the owner answers.
+- **Owner corrections survive re-imports.** A correction such as "that window is a TV" is logged in the lessons file (§10, L4) with where to find it again (kind, position and size, within 6 in). After a re-import, the review flags anything that came back (`LESSON`) and re-applies the correction when asked, so a rescan can't quietly bring the old mistake back.
+- **Phase:** MVP Phase 2b, after the viewer and before the kitchen rules (§12), because the rules need numbers the owner can trust. Built in two parts: the model checks (SCAN-01 squared-scan detection, SCAN-02 to SCAN-05, lessons) first, then the mesh checks (SCAN-01 corner angles measured from a mesh scan, SCAN-06).
 
 ## 7. Interaction design
 
@@ -576,3 +576,4 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - §7.3: viewer layout from the owner's mockup review: bottom tabs (Plan · 3D · Capture · Review), plan colored by zone, a read-only capture checklist, feet and inches on the plan. Snapshot builder named.
   - §6.2 and §6: new CAP-52, scan review, in the MVP as Phase 2b (§12), with checks SCAN-01 to SCAN-06 and golden test GT-15 (§11.1). The owner asked for it after spotting cabinets that looked crooked in the viewer mockups; a mesh scan of the same room showed they weren't.
   - §16: defaults 15 (scan review) and 16 (viewer snapshot). §17: the scope-creep row counts CAP-52.
+- **v1.5 draft** (2026-12-07): §6.2 thresholds as built and run on the first real scan: refrigerators may stand 2 in off the wall; the size ranges are listed in full (island counter or bar height; wall cabinets over a refrigerator); three or more doubtful built-ins on one wall make a rescan request; scan tape items lead the capture checklist; lessons are matched by kind, position and size; Phase 2b is built in two parts (model checks, then mesh checks).

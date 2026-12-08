@@ -70,9 +70,34 @@ class Item:
     current: dict[str, float] = field(default_factory=dict)   # model value per target, if any
     tightness: float = 0.0    # smaller = tighter (aisles), for ordering inside a priority
     entities: list[str] = field(default_factory=list)   # model IDs the item measures (viewer links)
+    # Per-target instruction parts (target -> text), so `where` can be re-rendered when the item gives up
+    # a target to an earlier item (the first keeps it) or a target turns out to be taped already.
+    parts: dict[str, str] = field(default_factory=dict)
+    lead: str = ""            # words before the parts ("Measure "); empty = capitalise the first part
+    tail: str = "."           # after the parts when one is left
+    tail_multi: str = ""      # after the parts when several are left (default: same as tail)
 
     def key(self) -> tuple:
         return (CONF_RANK[self.conf], self.priority, self.tightness)
+
+    def render(self) -> None:
+        """Rebuild `where` from the parts that are left (no-op for items without parts)."""
+        if not self.parts:
+            return
+        text = ", then ".join(self.parts.values())
+        text = self.lead + text if self.lead else text[:1].upper() + text[1:]
+        self.where = text + (self.tail_multi if len(self.parts) > 1 and self.tail_multi else self.tail)
+
+    def drop_targets(self, gone: set[str]) -> None:
+        """Remove targets (settled, or measured by an earlier item) and what the instructions ask for them."""
+        self.targets = [t for t in self.targets if t not in gone]
+        self.current = {t: v for t, v in self.current.items() if t in self.targets}
+        if self.parts:
+            self.parts = {t: p for t, p in self.parts.items() if t in self.targets}
+            self.render()
+
+
+ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi")   # not part of the output
 
 
 # --------------------------------------------------------------------------- model helpers
@@ -278,13 +303,16 @@ def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
         if not need:
             continue
         targets = [f"{isl['id']}.{k}" for k in need]
-        where = ", then ".join(steps[k] for k in need)
-        items.append(Item(targets=targets, what="Island size and height",
-                          where=where[0].upper() + where[1:] + ".",
-                          rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
-                          current={t: num(isl.get(k)) for t, k in zip(targets, need)}, entities=[isl["id"]]))
+        it = Item(targets=targets, what="Island size and height", where="",
+                  rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
+                  current={t: num(isl.get(k)) for t, k in zip(targets, need)}, entities=[isl["id"]],
+                  parts={t: steps[k] for t, k in zip(targets, need)})
+        it.render()
+        items.append(it)
     return items
 
+
+FOCUS_WALL_MIN_IN = 12.0   # how much of a wall must lie in the focus zone's buffer for the wall to count
 
 TALL_IN = 60.0   # a fixture or object this tall against a wall blocks a tape run along it
 
@@ -339,11 +367,12 @@ def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> l
         if not need:
             continue
         targets = [f"{o['id']}.{k}" for k in need]
-        where = ", then ".join(steps[k] for k in need)
-        items.append(Item(targets=targets, what=f"Window on wall {wall_label(o['wall'])}",
-                          where=where[0].upper() + where[1:] + ".", rules=["WIN-01"], conf=lowest(*need.values()),
-                          priority=6, minutes=1.5, current={t: num(o.get(k)) for t, k in zip(targets, need)},
-                          entities=[o["id"]]))
+        it = Item(targets=targets, what=f"Window on wall {wall_label(o['wall'])}", where="", rules=["WIN-01"],
+                  conf=lowest(*need.values()), priority=6, minutes=1.5,
+                  current={t: num(o.get(k)) for t, k in zip(targets, need)}, entities=[o["id"]],
+                  parts={t: steps[k] for t, k in zip(targets, need)})
+        it.render()
+        items.append(it)
     return items
 
 
@@ -408,7 +437,9 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
         from scan_review import review   # imported here: scan_review builds on this module
         in_zone_ids = {f["id"] for f in fixtures} | {room_id}
         near = zone_poly.buffer(6)
-        focus_walls = {w["id"] for w in walls.values() if near.intersects(LineString([w["from"], w["to"]]))}
+        # a wall is in the focus only when a real stretch of it (not just an end point) lies within the buffer
+        focus_walls = {w["id"] for w in walls.values()
+                       if near.intersection(LineString([w["from"], w["to"]])).length >= FOCUS_WALL_MIN_IN}
         focus_openings = {o["id"] for o in openings if o["wall"] in focus_walls}
 
         def in_focus(it: Item) -> bool:
@@ -417,16 +448,14 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
     # a target already taped is settled; an item whose targets are all settled drops out
     # (multi-part items already left their taped parts out of the instructions)
     for it in items:
-        it.targets = [t for t in it.targets if t not in done]
-        it.current = {t: v for t, v in it.current.items() if t in it.targets}
+        it.drop_targets(done)
     items = [it for it in items if it.targets and it.conf != "H"]
     items.sort(key=Item.key)
     seen: set[str] = set()
     kept = []
     for it in items:
         if set(it.targets) & seen:     # an earlier item already measures part of this: ask only the rest
-            it.targets = [t for t in it.targets if t not in seen]
-            it.current = {t: v for t, v in it.current.items() if t in it.targets}
+            it.drop_targets(seen)
             if not it.targets:
                 continue
         seen |= set(it.targets)
@@ -436,7 +465,7 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
         "room": room_id,
         "zone": sorted(zone_ids) or None,
         "minutes": sum(i.minutes for i in items),
-        "items": [{"n": n, **{k: v for k, v in asdict(i).items() if k not in ("priority", "tightness")}}
+        "items": [{"n": n, **{k: v for k, v in asdict(i).items() if k not in ITEM_PRIVATE}}
                   for n, i in enumerate(items, start=1)],
     }
 

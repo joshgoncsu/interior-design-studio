@@ -1,6 +1,6 @@
-# Interior Design Studio: SPEC v1.4 (draft)
+# Interior Design Studio: SPEC v1.5 (draft)
 
-**Status:** v1.4 draft (viewer layout from the mockup review; scan review, CAP-52). Merging its PR is the owner's approval. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
+**Status:** v1.5 draft (scan review thresholds, as built; delegation rule). Merging its PR is the owner's approval. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -82,6 +82,12 @@ capture (scan · photos · tape · documents)
 
 **Escalation [DEF]:** if a Haiku result fails the schema or comes back with low confidence, it is retried once and then escalated to Sonnet.
 
+**Delegation [D]** (owner, 2026-12-07): the orchestrator hands work to the lowest model in the table that can do it, and does itself only what needs its judgment.
+- **The orchestrator keeps:** conversation with the owner and question cards; design judgment and decisions; owning SPEC.md; briefing helpers and checking what they return; merging and committing to the data repo; small follow-ups (about 30 lines or less, such as a wording fix or a one-line bug found while checking a helper's work).
+- **It hands off:** writing or fixing code for a phase task, and acting on a reviewer's findings, to `builder` (Sonnet); pulling data out of photos and documents, lookups and arithmetic checks to Haiku; drafting layouts and research to Sonnet; every review of a PR or proposal to `reviewer` (Opus, fresh context, never the agent that did the work).
+- **Each hand-off is a written brief:** the task, the SPEC sections, the files to touch, what "done" means (tests, validator, privacy guard), and what the helper must not touch (the data repo, other branches).
+- **PR descriptions say who did what:** which parts a helper built, and which rounds of review ran.
+
 ### 4.4 Write and merge rules [DEF]
 - Only the orchestrator commits to the data repo's `main`. Workers return patches.
 - **Precedence:** tape (H) > scan (starts at M; promoted to H if the bake-off shows it is within tolerance) > dated document > photo estimate (L) > assumed. Owner statements rank with dated documents. A derived value takes the lowest confidence of its inputs.
@@ -160,8 +166,9 @@ engine (public)                      data (private)
 ├─ THIRD_PARTY_NOTICES.md            ├─ evidence/index.yaml
 ├─ agents/                           ├─ evidence/photos/  evidence/scans/
 ├─ schema/                           ├─ measurements/
-├─ rules/  (kitchen.yaml, general.yaml)  ├─ scenarios/  (briefs; one branch each)
+├─ rules/  (scan.yaml now; kitchen.yaml, general.yaml in Phase 3)  ├─ scenarios/  (briefs; one branch each)
 ├─ scripts/                          ├─ decisions/log.yaml
+│                                    ├─ decisions/lessons.yaml  scan-answers.yaml
 │                                    ├─ library/  (finishes, assets, manuals)
 │                                    ├─ infrastructure/
 │                                    ├─ ideas/   household.yaml   roadmap.yaml
@@ -288,20 +295,20 @@ Releases after the MVP were re-sequenced in v1.1 so that no release carries too 
 The owner asked for it on 2026-12-07, after spotting cabinets that looked crooked in the viewer mockups. A mesh scan of the same room showed they weren't.
 - **What it does.** After every scan import, the studio checks the scan against normal building practice and against the other scans of the same space. When something looks off, it asks the owner to confirm it: a fact question on a question card, a tape item on the capture checklist, or a request to rescan part of the room, with instructions for how.
 - **Why.** RoomPlan-based scans can force every wall square, and they fit cabinet and appliance boxes on their own, so a scan can look tidy and still be wrong, or look crooked when the house is fine. Mesh scans (e.g. Polycam) measure the real surfaces but label nothing. The two catch each other's mistakes.
-- **Checks v0 [DEF]** (thresholds are defaults the owner can change):
+- **Checks v0 [DEF]:** thresholds are defaults the owner can change; the full table is `rules/scan.yaml` in the engine repo.
 
 | ID | Check | Flag when |
 |---|---|---|
-| SCAN-01 | Corners are square. RoomPlan-based exports can square every wall, so this is judged from a mesh scan or a 3-4-5 tape check. | A corner is more than 0.5° off 90° |
-| SCAN-02 | Built-ins run parallel to the wall they sit on | More than 0.5° off |
-| SCAN-03 | Built-ins sit against their wall | Base cabinets and appliances more than 1 in off the wall; wall cabinets more than 0.5 in |
-| SCAN-04 | Sizes are in the normal range for their kind | E.g. counter height outside 34–38 in, base depth outside 23–27 in, wall-cabinet depth outside 11–15 in, door width outside 24–36 in, ceiling outside 90–110 in |
-| SCAN-05 | Labels fit the house | E.g. a "window" where the house has a chimney, an item running through a wall |
+| SCAN-01 | Corners are square. RoomPlan-based exports can square every wall, so this is judged from a mesh scan or a 3-4-5 tape check. When every wall of a scan sits exactly on the house axes, each corner with built-ins on both walls gets a 3-4-5 tape item. | A corner is more than 0.5° off 90° |
+| SCAN-02 | Built-ins the scan placed run parallel to the wall they sit on | More than 0.5° off. A box turned more than 15° is set at an angle on purpose (a corner cabinet) and isn't checked |
+| SCAN-03 | Built-ins sit against their wall | Most built-ins more than 1 in off the wall, or reaching more than 1 in into it; refrigerators 2 in (they need a vent gap); wall cabinets, hoods and microwaves 0.5 in. Anything reaching more than 2 in past the room's outline is left to SCAN-05 |
+| SCAN-04 | Sizes are in the usual range for their kind | E.g. an island between counter height (34.5–37 in) and bar height (40–43 in); a wall cabinet deeper than 15 in, or with its bottom outside 50–60 in off the floor (higher, and over a refrigerator deeper, when it hangs over a refrigerator, range or cooktop); a door narrower than 23.5 in; a ceiling outside 90–110 in |
+| SCAN-05 | Labels fit the house | A "window" over a fireplace (one within 24 in of that wall), where a chimney or flue usually runs; an item reaching more than 2 in past the room's outline; a wall more than 6 in shorter than the ceiling (a soffit?) |
 | SCAN-06 | Scans of the same space agree | Two scans differ by more than the ±1 in tolerance (§4.4) |
 
-- **What happens to a flag.** Each one becomes a finding (`SEVERITY SCAN-ID: detail`). A single doubtful number becomes a tape item. A whole area in doubt becomes a rescan request. A question about what something is becomes a fact question. Nothing in the model changes until the owner answers.
-- **Owner corrections survive re-imports.** A correction such as "that window is a TV" is logged in the lessons file (§10, L4), and re-applied after the next import of the same space, so a rescan can't quietly bring the old mistake back.
-- **Phase:** MVP Phase 2b, after the viewer and before the kitchen rules (§12), because the rules need numbers the owner can trust.
+- **What happens to a flag.** Each one becomes a finding (`SEVERITY SCAN-ID: detail`). A single doubtful number becomes a tape item on the capture checklist (CAP-37), where it sorts with the rest by confidence and comes first among items of the same confidence; when two items measure the same thing, the first keeps it. Three or more doubtful built-ins on one wall put that run in doubt, so it becomes a rescan request (the whole room, slowly along that wall). A question about what something is becomes a fact question. Anything already taped is settled and isn't asked again, and so is a fact question the owner has answered: the answer is logged in the data repo's `decisions/scan-answers.yaml` (what it is about, which check, the answer, date and evidence), and the flag stays in the review as INFO with that answer. A malformed answer is reported (`ANSWER`), never a crash. Nothing in the model changes until the owner answers.
+- **Owner corrections survive re-imports.** A correction such as "that window is a TV" is logged in the lessons file (§10, L4) with an action (today: `remove-opening`) and where to find it again (kind, position and size, within 6 in). After a re-import, the review flags anything that came back (`LESSON`) and re-applies the correction when asked. A lesson without an action, or one that would remove something that has tape values, is reported for a check by hand and never applied.
+- **Phase:** MVP Phase 2b, after the viewer and before the kitchen rules (§12), because the rules need numbers the owner can trust. Built in two parts: the model checks (SCAN-01 squared-scan detection, SCAN-02 to SCAN-05, lessons) first, then the mesh checks (SCAN-01 corner angles measured from a mesh scan, SCAN-06).
 
 ## 7. Interaction design
 
@@ -576,3 +583,5 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - §7.3: viewer layout from the owner's mockup review: bottom tabs (Plan · 3D · Capture · Review), plan colored by zone, a read-only capture checklist, feet and inches on the plan. Snapshot builder named.
   - §6.2 and §6: new CAP-52, scan review, in the MVP as Phase 2b (§12), with checks SCAN-01 to SCAN-06 and golden test GT-15 (§11.1). The owner asked for it after spotting cabinets that looked crooked in the viewer mockups; a mesh scan of the same room showed they weren't.
   - §16: defaults 15 (scan review) and 16 (viewer snapshot). §17: the scope-creep row counts CAP-52.
+- **v1.5 draft** (2026-12-07): §6.2 as built and run on the first real scan. SCAN-01: a scan whose walls all sit on the house axes gets a 3-4-5 tape item per corner with built-ins on both walls. SCAN-02: boxes turned more than 15° are deliberate. SCAN-03: refrigerators 2 in; wall cabinets, hoods and microwaves 0.5 in; everything else 1 in. SCAN-04: the full table moves to `rules/scan.yaml` (door widths 23.5–36.5 in, or 46–74 in for double doors; higher wall cabinets over a refrigerator, range or cooktop, and fridge-deep ones over a refrigerator). SCAN-05: its three concrete triggers. SCAN-03 also flags a built-in reaching into its wall. Three or more doubtful built-ins on one wall make a rescan request; taped values settle flags, and so do the owner's answers to fact questions (`decisions/scan-answers.yaml`, §5.4); lessons need an action and never remove taped items. Phase 2b is built in two parts (model checks, then mesh checks).
+  - §4.3: delegation rule (owner request, 2026-12-07): the orchestrator keeps the owner conversation, judgment, SPEC.md, briefing and checking helpers, and small follow-ups; code and review fixes go to `builder` (Sonnet), extraction and lookups to Haiku, research and layout drafts to Sonnet, reviews to a fresh Opus `reviewer`.

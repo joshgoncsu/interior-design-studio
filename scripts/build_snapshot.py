@@ -261,7 +261,7 @@ def island_clearances(room, fixtures, shapes, walls, room_poly, taped) -> dict[s
 def room_checklist(model_dir: Path, room: dict, built: dict) -> dict | None:
     if not any(z.get("kind") == "kitchen" for z in room.get("zones", [])):
         return None
-    cl = build_checklist(model_dir, room["id"])
+    cl = build_checklist(model_dir, room["id"], scan_review=True)
     known = {room["id"]} | {e["id"] for k in ("walls", "openings", "items", "zones") for e in built[k]}
     for it in cl["items"]:   # the checklist names the model IDs each item measures
         it["entities"] = [e for e in it.get("entities", []) if e in known] or [room["id"]]

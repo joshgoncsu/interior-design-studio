@@ -27,7 +27,7 @@ This repo is the **engine**: specification, schema, rules, scripts, agent defini
 | `sample-house/` | A small synthetic house used for tests and demos |
 | `tests/` | Unit tests and golden tests (SPEC §11) |
 | `agents/`, `SKILL.md` | Agent contracts and the studio skill |
-| `rules/` | Design rule tables (from Phase 3) |
+| `rules/` | Design rule tables: `scan.yaml` (scan review thresholds) now; kitchen and general rules from Phase 3 |
 | `viewer/` | Phone-first 2D/3D viewer (from Phase 2) |
 
 ## Privacy

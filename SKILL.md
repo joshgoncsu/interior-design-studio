@@ -56,6 +56,8 @@ The owner has 1–2 hours a week, mostly on a phone. Every question must be easy
 
 RoomTrace (RoomPlan) scans import with `scripts/import_roomtrace.py SCAN.json --usdz SCAN.usdz --out rooms/<id>.yaml --room-id <id> --room-name "<name>" --evidence <ev-id> --date <scan date>`. It squares the plan to the house frame (plan north = the wall axis nearest the compass), drops RoomPlan stub walls, types cabinets from RoomPlan's boxes, carries zones over from the existing room file (or `--zones-from`), and exits 2 if the outline's area is more than 1% off the scan (GT-01). Re-import instead of hand-editing geometry; tape checks override single values.
 
+After every scan import, run the scan review (CAP-52, SPEC §6.2): `scripts/scan_review.py <data-repo> --room <id>`. If it reports `LESSON` flags, a re-import brought back something the owner corrected; re-run with `--apply-lessons` and commit. Fact questions go to the owner on question cards (`to_cards`, at most 4 questions each) and rescan requests in the same message; tape items join the capture checklist (`scripts/capture_checklist.py ... --scan-review`, which the viewer's Capture tab uses too). Log every owner correction of a scan in the data repo's `decisions/lessons.yaml`. To have it re-applied after re-imports, give it `reapply_after_reimport: true`, an `action` (today only `remove-opening`) and a `match` (room, opening_kind, center, width_in, tol_in); anything else is reported for a check by hand. Wrong types in a lesson (a number where text belongs, and the like) are reported the same way, never a crash. When the owner answers a fact question, record it in `decisions/scan-answers.yaml` as `answers: [{about: <model id>, check: SCAN-05, answer: <text>, date: YYYY-MM-DD, source: <evidence id>}]`; the review then stops asking that (about, check), keeps the flag as INFO ("answered <date>: <answer>"), and reports a malformed entry as a WARN (`ANSWER`) instead of failing. Items the review names for the owner (tape items, questions, rescans) tell same-kind built-ins on one wall apart by what they hang over or by width and place in line.
+
 ## Changing the model
 
 1. Helper models return JSON proposals (see `agents/`). Validate each against its output schema in `schema/agents/`. The layout-drafter's schema arrives in Phase 3 with the rules checker.
@@ -76,13 +78,21 @@ RoomTrace (RoomPlan) scans import with `scripts/import_roomtrace.py SCAN.json --
 
 If a Haiku result fails its contract or comes back with low confidence, retry it once, then escalate to Sonnet.
 
+**Hand work down (SPEC §4.3, Delegation).** As the orchestrator, keep only what needs your judgment: talking with the owner, question cards, design calls, SPEC.md, briefing helpers and checking their work, data-repo commits, and small follow-ups of about 30 lines or less. Everything else goes to the lowest model that can do it:
+- code for a phase task, and fixes for a reviewer's findings → `builder` (Sonnet), one brief per branch;
+- extraction from photos and documents, lookups, arithmetic checks → Haiku;
+- research and layout drafts → Sonnet;
+- every PR or proposal → a fresh `reviewer` (Opus) that didn't do the work.
+
+A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built and which rounds of review ran.
+
 ## Session commands (SPEC §9)
 
 | Command | Does | From |
 |---|---|---|
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
-| `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id>` | Phase 1 |
+| `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review` | Phase 1 |
 | `check <scenario>` | Run validation and the rules checker on a scenario | Phase 3 |
 | `propose <room>` | Draft layout options, run checks, send to the reviewer, then present | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |

@@ -11,7 +11,7 @@ golden:
   - {id: GT-08, release: MVP, phase: 0, status: implemented, file: tests/golden/test_gt08_privacy.py, check: "A commit with a photo, scan or private string is blocked from the engine repo"}
   - {id: GT-09, release: MVP, phase: 0, status: implemented, file: tests/golden/test_gt09_question_card.py, check: "A generated question card follows SPEC §7.1 (structure automated; judgment via docs/rubrics/question-card.md)"}
   - {id: GT-10, release: MVP, phase: 1, status: implemented, file: tests/golden/test_gt10_capture_checklist.py, check: "Capture checklist targets blocking low-confidence values; at most 10 items"}
-  - {id: GT-15, release: MVP, phase: 2b, status: pending, check: "Scan review flags a tilted, off-wall synthetic cabinet run (SCAN-02, SCAN-03) and passes a square, flush one"}
+  - {id: GT-15, release: MVP, phase: 2b, status: implemented, file: tests/golden/test_gt15_scan_review.py, check: "Scan review flags a tilted, off-wall synthetic cabinet run (SCAN-02, SCAN-03) and passes a square, flush one"}
   - {id: GT-11, release: R2, status: pending, check: "Ask the house answers with source and date, or says 'not recorded yet'"}
   - {id: GT-12, release: R3, status: pending, check: "Will-it-fit names the correct pinch point on a synthetic path"}
   - {id: GT-13, release: R3, status: pending, check: "Computed sun position matches a reference table within 1 degree"}

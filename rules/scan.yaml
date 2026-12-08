@@ -1,0 +1,40 @@
+# Scan review thresholds (CAP-52, SPEC §6.2). These are defaults: change a number here to
+# change what the review flags. Lengths in inches, angles in degrees.
+version: 1
+
+parallel_deg: 0.5            # SCAN-02: a built-in placed by the scan may sit this far off parallel to its wall
+deliberate_angle_deg: 15     # SCAN-02: turned more than this is on purpose (e.g. a corner cabinet at 45°), not scan tilt
+flush_in:                    # SCAN-03: farthest a built-in may stand off its wall
+  default: 1.0               #   base cabinets, sinks, ranges, dishwashers, tall cabinets and the rest
+  refrigerator: 2.0          #   they need a vent gap
+  wall-cabinet: 0.5
+  hood: 0.5
+  microwave: 0.5
+squared_eps_deg: 0.01        # SCAN-01: every wall this close to the house axes = the scanner squared the room
+through_wall_in: 2.0         # SCAN-05: an item reaching this far past the room's outline
+soffit_gap_in: 6.0           # SCAN-05: a wall this much shorter than the ceiling
+fireplace_reach_in: 24.0     # SCAN-05: a fireplace this close to a wall sits on it
+rescan_items: 3              # this many doubtful built-ins on one wall = rescan, not tape
+lesson_tol_in: 6.0           # how close a re-imported item must be to a logged correction to match it
+
+# SCAN-04: usual ranges by kind, [low, high]; several ranges = any of them is usual.
+sizes:
+  base-cabinet: {height: [[34, 38]], depth: [[23, 27]]}
+  sink: {height: [[34, 38]], depth: [[23, 27]]}
+  island: {height: [[34.5, 37], [40, 43]], depth: [[24, 60]]}      # counter or bar height
+  peninsula: {height: [[34.5, 37], [40, 43]]}
+  wall-cabinet: {depth: [[11, 15]], mount_height: [[50, 60]]}
+  range: {width: [[19.5, 48.5]], height: [[34.5, 37.5]]}
+  dishwasher: {width: [[17.5, 24.5]], height: [[32.5, 38]]}       # scan boxes often reach the counter top
+  refrigerator: {width: [[23, 49]], height: [[60, 84]]}
+
+# A wall cabinet hanging over one of these may sit higher (and over a fridge, be fridge-deep).
+over:
+  refrigerator: {mount_height: [[64, 84]], depth: [[11, 25]]}
+  range: {mount_height: [[60, 84]]}
+  cooktop: {mount_height: [[60, 84]]}
+
+openings:
+  door: {width: [[23.5, 36.5], [46, 74]], height: [[78, 96]]}    # single or double door
+
+ceiling: [[90, 110]]

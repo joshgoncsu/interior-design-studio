@@ -70,9 +70,40 @@ class Item:
     current: dict[str, float] = field(default_factory=dict)   # model value per target, if any
     tightness: float = 0.0    # smaller = tighter (aisles), for ordering inside a priority
     entities: list[str] = field(default_factory=list)   # model IDs the item measures (viewer links)
+    # Per-target instruction parts (target -> text), so `where` can be re-rendered when the item gives up
+    # a target to an earlier item (the first keeps it) or a target turns out to be taped already.
+    parts: dict[str, str] = field(default_factory=dict)
+    lead: str = ""            # words before the parts ("Measure "); empty = capitalise the first part
+    tail: str = "."           # after the parts when one is left
+    tail_multi: str = ""      # after the parts when several are left (default: same as tail)
+    # Title words per target, so `what` follows the targets that are left ("Island size and height" -> "Island size").
+    what_parts: dict[str, str] = field(default_factory=dict)
+    what_lead: str = ""
 
     def key(self) -> tuple:
         return (CONF_RANK[self.conf], self.priority, self.tightness)
+
+    def render(self) -> None:
+        """Rebuild `what` and `where` from what is left (no-op for items without what_parts or parts)."""
+        words = [w for t, w in self.what_parts.items() if t in self.targets]
+        if words:
+            self.what = self.what_lead + " and ".join(dict.fromkeys(words))
+        if not self.parts:
+            return
+        text = ", then ".join(self.parts.values())
+        text = self.lead + text if self.lead else text[:1].upper() + text[1:]
+        self.where = text + (self.tail_multi if len(self.parts) > 1 and self.tail_multi else self.tail)
+
+    def drop_targets(self, gone: set[str]) -> None:
+        """Remove targets (settled, or measured by an earlier item) and what the instructions ask for them."""
+        self.targets = [t for t in self.targets if t not in gone]
+        self.current = {t: v for t, v in self.current.items() if t in self.targets}
+        if self.parts:
+            self.parts = {t: p for t, p in self.parts.items() if t in self.targets}
+        self.render()
+
+
+ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead")   # not part of the output
 
 
 # --------------------------------------------------------------------------- model helpers
@@ -278,13 +309,18 @@ def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
         if not need:
             continue
         targets = [f"{isl['id']}.{k}" for k in need]
-        where = ", then ".join(steps[k] for k in need)
-        items.append(Item(targets=targets, what="Island size and height",
-                          where=where[0].upper() + where[1:] + ".",
-                          rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
-                          current={t: num(isl.get(k)) for t, k in zip(targets, need)}, entities=[isl["id"]]))
+        it = Item(targets=targets, what="Island size and height", where="",
+                  rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
+                  current={t: num(isl.get(k)) for t, k in zip(targets, need)}, entities=[isl["id"]],
+                  parts={t: steps[k] for t, k in zip(targets, need)},
+                  what_parts={t: "height" if k == "height" else "size" for t, k in zip(targets, need)},
+                  what_lead="Peninsula " if isl["kind"] == "peninsula" else "Island ")
+        it.render()
+        items.append(it)
     return items
 
+
+FOCUS_WALL_MIN_IN = 12.0   # how much of a wall must lie in the focus zone's buffer for the wall to count
 
 TALL_IN = 60.0   # a fixture or object this tall against a wall blocks a tape run along it
 
@@ -339,11 +375,12 @@ def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> l
         if not need:
             continue
         targets = [f"{o['id']}.{k}" for k in need]
-        where = ", then ".join(steps[k] for k in need)
-        items.append(Item(targets=targets, what=f"Window on wall {wall_label(o['wall'])}",
-                          where=where[0].upper() + where[1:] + ".", rules=["WIN-01"], conf=lowest(*need.values()),
-                          priority=6, minutes=1.5, current={t: num(o.get(k)) for t, k in zip(targets, need)},
-                          entities=[o["id"]]))
+        it = Item(targets=targets, what=f"Window on wall {wall_label(o['wall'])}", where="", rules=["WIN-01"],
+                  conf=lowest(*need.values()), priority=6, minutes=1.5,
+                  current={t: num(o.get(k)) for t, k in zip(targets, need)}, entities=[o["id"]],
+                  parts={t: steps[k] for t, k in zip(targets, need)})
+        it.render()
+        items.append(it)
     return items
 
 
@@ -358,7 +395,12 @@ def measured_targets(model_dir: Path) -> set[str]:
     return done
 
 
-def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS) -> dict:
+def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS,
+          scan_review: bool = False) -> dict:
+    """The next capture checklist. With scan_review, the scan review's tape items for the focus area
+    (CAP-52: corner checks, sizes outside the usual range, built-ins on short runs) join the list.
+    Items sort by confidence, then priority (scan items have the top priority); when two items
+    measure the same target, the one that sorts first keeps it."""
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
     done = measured_targets(model_dir)
@@ -399,19 +441,39 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
              + windows(room, zone_poly, openings, walls, done))
+    if scan_review:
+        from scan_review import review   # imported here: scan_review builds on this module
+        in_zone_ids = {f["id"] for f in fixtures} | {room_id}
+        near = zone_poly.buffer(6)
+        # a wall is in the focus only when a real stretch of it (not just an end point) lies within the buffer
+        focus_walls = {w["id"] for w in walls.values()
+                       if near.intersection(LineString([w["from"], w["to"]])).length >= FOCUS_WALL_MIN_IN}
+        focus_openings = {o["id"] for o in openings if o["wall"] in focus_walls}
+
+        def in_focus(it: Item) -> bool:
+            return not zone_ids or any(e in in_zone_ids | focus_walls | focus_openings for e in it.entities)
+        items = [it for it in review(model_dir, room_id).tape if in_focus(it)] + items
     # a target already taped is settled; an item whose targets are all settled drops out
     # (multi-part items already left their taped parts out of the instructions)
     for it in items:
-        it.targets = [t for t in it.targets if t not in done]
-        it.current = {t: v for t, v in it.current.items() if t in it.targets}
+        it.drop_targets(done)
     items = [it for it in items if it.targets and it.conf != "H"]
     items.sort(key=Item.key)
-    items = items[:max_items]
+    seen: set[str] = set()
+    kept = []
+    for it in items:
+        if set(it.targets) & seen:     # an earlier item already measures part of this: ask only the rest
+            it.drop_targets(seen)
+            if not it.targets:
+                continue
+        seen |= set(it.targets)
+        kept.append(it)
+    items = kept[:max_items]
     return {
         "room": room_id,
         "zone": sorted(zone_ids) or None,
         "minutes": sum(i.minutes for i in items),
-        "items": [{"n": n, **{k: v for k, v in asdict(i).items() if k not in ("priority", "tightness")}}
+        "items": [{"n": n, **{k: v for k, v in asdict(i).items() if k not in ITEM_PRIVATE}}
                   for n, i in enumerate(items, start=1)],
     }
 
@@ -432,11 +494,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--room", required=True)
     ap.add_argument("--zone", help="focus zone (default: the room's kitchen zones, else the whole room)")
     ap.add_argument("--max", type=int, default=MAX_ITEMS, dest="max_items")
+    ap.add_argument("--scan-review", action="store_true", help="put the scan review's tape items first (CAP-52)")
     ap.add_argument("--format", choices=("md", "json", "yaml"), default="md")
     args = ap.parse_args(argv)
     if not 1 <= args.max_items <= MAX_ITEMS:
         ap.error(f"--max must be 1..{MAX_ITEMS} (SPEC §6.1)")
-    checklist = build(args.model_dir, args.room, args.zone, args.max_items)
+    checklist = build(args.model_dir, args.room, args.zone, args.max_items, scan_review=args.scan_review)
     if args.format == "json":
         print(json.dumps(checklist, indent=2))
     elif args.format == "yaml":

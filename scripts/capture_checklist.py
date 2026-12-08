@@ -437,7 +437,9 @@ def measured_targets(model_dir: Path) -> set[str]:
 def dedupe_readings(items: list[Item], aliases: dict[str, str], share_rules: bool = False) -> list[Item]:
     """One ask per measurement. A reading several items ask stays in the item with the most context (`ctx`; the
     earlier item on a tie) and the others give it up and re-render. With share_rules, the keeper takes on the rules
-    of the item that gave a reading up. Items left with no target are dropped."""
+    each giver had when it came in (not rules the giver itself took on from a third item), so an item's rules stay
+    those of the readings it holds whatever the order. Items left with no target are dropped."""
+    original = {id(it): list(it.rules) for it in items}
     owner: dict[str, Item] = {}
     for it in items:
         for t in it.targets:
@@ -452,7 +454,7 @@ def dedupe_readings(items: list[Item], aliases: dict[str, str], share_rules: boo
             if owner[c] is not it or c in seen:
                 gone.add(t)
                 if share_rules and owner[c] is not it:
-                    owner[c].rules = sorted(set(owner[c].rules) | set(it.rules))
+                    owner[c].rules = sorted(set(owner[c].rules) | set(original[id(it)]))
             seen.add(c)
         if gone:
             it.drop_targets(gone)
@@ -465,7 +467,8 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
     (CAP-52: corner checks, sizes outside the usual range, built-ins on short runs) join the list.
     `mesh` (a .glb path or evidence ID) adds the mesh scan's checks to that review (it implies scan_review).
     Items sort by confidence, then priority (scan items have the top priority); when two items
-    measure the same target, the one that sorts first keeps it."""
+    ask the same reading, the one with the most context keeps it (a mesh run item, then a SCAN-03/SCAN-02 item, then
+    a SCAN-04 item), and the earlier item wins a tie."""
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
     done = measured_targets(model_dir)

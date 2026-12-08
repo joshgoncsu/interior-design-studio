@@ -66,6 +66,8 @@ NAMES = {"base-cabinet": "base cabinet", "wall-cabinet": "wall cabinet", "refrig
 DIM_WORD = {"height": "height", "depth": "depth", "width": "width", "mount_height": "height off the floor"}
 HOW = {"height": "Floor to the top", "depth": "Wall to the front of the doors", "width": "Side to side across the front",
        "mount_height": "Floor to the bottom of the cabinet"}
+LEFT_END = "at the left end (as you face the wall)"
+LEFT_END_OTHER = "at the left end (as you face the wall; the right end is measured separately)"
 LESSON_ACTIONS = {"remove-opening"}
 AGREE_IN = 1.0                  # SPEC §4.4 tolerance: two scans further apart than this disagree
 ORDINAL = {1: "1st", 2: "2nd", 3: "3rd"}
@@ -98,6 +100,9 @@ class Review:
     # `<id>-wall-to-face-left` of a built-in whose depth is off -> the SCAN-04 note ("the scan says 18.0 in there;
     # usual is 11-15 in"); whichever item keeps that reading carries the note
     depth_asks: dict[str, str] = field(default_factory=dict)
+    # the same left-end reading -> the `-right` reading of that built-in, so a SCAN-04 depth item that stands alone can
+    # say its end is not the one the owner measures at the right end
+    depth_ends: dict[str, str] = field(default_factory=dict)
     # (rescan request, the readings of the run's tape item): the request says the checklist asks for a tape measure
     # only when an item still holds one of those readings
     rescan_tape: list[tuple[dict, list[str]]] = field(default_factory=list)
@@ -403,12 +408,17 @@ def check_sizes(c: Ctx, rv: Review) -> None:
                 continue
             rv.flags.append(Flag("INFO", "SCAN-04", fx["id"], f"{name(fx)} {DIM_WORD[dim]} {v:.1f} in is outside the "
                                  f"usual {fmt_ranges(ranges)}", "tape", readings=[target]))
-            how = "Floor to the top of the countertop" if dim == "height" and fx["kind"] in ("island", "peninsula") \
-                else HOW[dim]
+            how = HOW[dim]
+            if fx["kind"] in ("island", "peninsula"):
+                how = {"height": "Floor to the top of the countertop",
+                       "depth": "Countertop width, front edge to back edge"}.get(dim, how)
+            elif on_wall:
+                how = f"{HOW[dim]} {LEFT_END}"
             label = cap(where_is(c, fx)) if fx.get("wall") in c.walls else cap(name(fx))
             rv.tape.append(size_item(c, target, f"{label}: {DIM_WORD[dim]}", how, shown, ranges,
                                      fx.get(dim), fx.get("prov"), [fx["id"]]))
             if on_wall:
+                rv.depth_ends[target] = reading(c, fx["id"], "right")
                 rv.depth_asks[target] = f"the scan says {shown:.1f} in there; usual is {fmt_ranges(ranges)}"
     for o in c.openings:
         for dim, ranges in RULES["openings"].get(o["kind"], {}).items():
@@ -953,6 +963,7 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
         existing = [t for t in rv.tape if target in t.targets]
         for t in existing:
             t.where = t.where.rstrip(".") + f". The mesh scan says {top:.1f} in"
+            t.rules = sorted(set(t.rules) | {"SCAN-06"})
         if not existing:
             rv.tape.append(Item(targets=[target], rules=["SCAN-06"], conf=conf_of(fx.get("height"), fx.get("prov"), room.get("prov")),
                                 priority=0, minutes=1, current={target: round(h, 2)}, entities=[fx["id"]],
@@ -1056,6 +1067,11 @@ def settle(c: Ctx, rv: Review) -> None:
             holder.notes[target] = text
             holder.rules = sorted(set(holder.rules) | {"SCAN-04"})
             holder.render()
+    for target, right in rv.depth_ends.items():
+        alone = next((it for it in rv.tape if it.targets == [target] and it.rules == ["SCAN-04"] and not it.parts), None)
+        if alone is not None and LEFT_END in alone.where \
+                and (right in c.done or any(right in it.targets for it in rv.tape)):
+            alone.where = alone.where.replace(LEFT_END, LEFT_END_OTHER, 1)
     for it in rv.tape:
         if it.where.strip() and not it.where.rstrip().endswith((".", "?")):
             it.where = it.where.rstrip() + "."
@@ -1064,9 +1080,14 @@ def settle(c: Ctx, rv: Review) -> None:
         if f.ask == "tape" and f.readings and not set(f.readings) & held:
             f.ask = "none"
             f.detail += "; settled by tape"
+    noted: set[int] = set()
     for r, readings in rv.rescan_tape:
-        if set(readings) & held:
+        if set(readings) & held and id(r) not in noted:
+            noted.add(id(r))
             r["why"] += ". A tilt the mesh shows stays after a rescan, so the checklist also asks for a tape measure"
+    for r in rv.rescans:
+        if not r["why"].rstrip().endswith("."):
+            r["why"] = r["why"].rstrip() + "."
 
 
 def to_cards(rv: Review) -> list[dict]:

@@ -155,6 +155,7 @@ def test_glb_round_trip(tmp_path):
     assert np.allclose(v2, v) and (f2 == f).all()
 
 
+@pytest.mark.registration
 def test_registration_finds_the_scanner_frame(tmp_path):
     room = yaml.safe_load((SAMPLE / "rooms/kitchen.yaml").read_text())
     reg = sm.register(sm.load_mesh(kitchen(tmp_path)), room, fronts=fronts_of(room))
@@ -184,6 +185,7 @@ def test_depth_and_island_height_disagreements_are_flagged(tmp_path):
     assert any("island height" in d and "38.0 in in the mesh" in d for d in details), details
 
 
+@pytest.mark.registration
 def test_a_mesh_of_somewhere_else_is_refused(tmp_path):
     s = Scan()
     s.flat(0, 0, 400, 30, 0)
@@ -251,6 +253,7 @@ POSES = [(27.0, (1.3, -0.4, 2.2)), (0.0, (0, 0, 0)), (90.0, (5.0, 0.0, -3.0)), (
          (180.0, (0, 0, 0)), (-70.0, (3.0, -1.0, 1.0)), (200.0, (1.0, 0.0, 1.0)), (310.0, (-4.0, 2.0, 2.0))]
 
 
+@pytest.mark.registration
 @pytest.mark.parametrize("corner", [3.0, 2.5, 4.0])
 def test_a_crooked_corner_never_registers_half_a_turn_out(tmp_path, corner):
     """The rectangle fits its walls as well turned 180 degrees; the built-ins say which way round it is."""
@@ -268,6 +271,7 @@ def test_a_crooked_corner_never_registers_half_a_turn_out(tmp_path, corner):
     assert seen.count("right") >= len(POSES) - 1, seen        # refusing is allowed, but not as the usual answer
 
 
+@pytest.mark.registration
 def test_a_rectangle_without_built_ins_to_tell_the_ends_apart_is_ambiguous(tmp_path, house):
     edit_yaml(house / "rooms/kitchen.yaml", lambda d: d.update(fixtures=[f for f in d["fixtures"] if f["kind"] == "island"]))
     rv = review(tmp_path, house=house)
@@ -275,6 +279,7 @@ def test_a_rectangle_without_built_ins_to_tell_the_ends_apart_is_ambiguous(tmp_p
     assert "no built-ins to settle it" in refused(rv)[0].detail
 
 
+@pytest.mark.registration
 def test_a_model_symmetric_under_half_a_turn_is_ambiguous(tmp_path, house):
     def galley(d):      # the same base run on the north and the south wall
         d["fixtures"] = [f for f in d["fixtures"] if f["id"] == "kitchen-island"] + [
@@ -294,6 +299,7 @@ def test_a_model_symmetric_under_half_a_turn_is_ambiguous(tmp_path, house):
     assert "built-ins don't settle it" in refused(rv)[0].detail
 
 
+@pytest.mark.registration
 def test_a_mesh_that_shows_none_of_the_models_built_ins_is_refused(tmp_path):
     rv = review(tmp_path, cabinets=False)
     assert refused(rv) and "built-ins aren't where the mesh shows them" in refused(rv)[0].detail
@@ -301,6 +307,7 @@ def test_a_mesh_that_shows_none_of_the_models_built_ins_is_refused(tmp_path):
     assert corner_items(rv)
 
 
+@pytest.mark.registration
 def test_a_mirrored_room_is_refused(tmp_path):
     rv = review(tmp_path, mirror=True, turn_deg=30.0)
     assert refused(rv) and "mirrored" in refused(rv)[0].detail
@@ -363,6 +370,7 @@ def test_an_island_item_the_model_checks_made_gets_the_mesh_number_once(tmp_path
     rv = review(tmp_path, house=house)
     items = [t for t in rv.tape if t.targets == ["kitchen-island.height"]]
     assert len(items) == 1 and items[0].where.count("The mesh scan says 36.0 in") == 1
+    assert {"SCAN-04", "SCAN-06"} <= set(items[0].rules)
 
 
 def test_a_taped_island_height_is_not_asked_again(tmp_path, house):
@@ -549,7 +557,7 @@ def test_a_run_of_two_deep_cabinets_asks_its_ends_and_the_inner_depth_on_its_own
     assert item.where.count("the scan says 18.0 in there; usual is 11–15 in") == 1       # on n2's left end only
     assert {"SCAN-04", "SCAN-06"} <= set(item.rules)
     own = next(t for t in rv.tape if t.rules == ["SCAN-04"])                 # n1's left end is a different spot
-    assert own.targets == [N1_L] and own.where == "Wall to the front of the doors. The scan says 18.0 in; usual is 11–15 in."
+    assert own.targets == [N1_L] and own.where == "Wall to the front of the doors at the left end (as you face the wall; the right end is measured separately). The scan says 18.0 in; usual is 11–15 in."
     no_target_twice(rv)
     cl = cc.build(house, "kitchen", scan_review=True, mesh=str(path))
     for target in (N2_L, N1_R, N1_L):
@@ -733,8 +741,28 @@ def test_a_deep_cabinet_that_is_not_off_its_wall_gets_a_depth_item_that_asks_the
     edit_yaml(house / "rooms/kitchen.yaml", deep_wall_cabinet)
     rv = sr.review(house, "kitchen")
     assert len(rv.tape) == 2 and rv.tape[1].targets == [N2_L] and rv.tape[1].rules == ["SCAN-04"]
-    assert rv.tape[1].where == "Wall to the front of the doors. The scan says 18.0 in; usual is 11–15 in."
+    assert rv.tape[1].where == "Wall to the front of the doors at the left end (as you face the wall). The scan says 18.0 in; usual is 11–15 in."
     assert rv.tape[1].current == {N2_L: 18.0}
+
+
+def test_a_depth_item_says_it_is_the_other_end_once_the_right_end_is_taped(tmp_path, house):
+    edit_yaml(house / "rooms/kitchen.yaml", deep_wall_cabinet)
+    taped(house, N2_R)
+    rv = sr.review(house, "kitchen")
+    item = next(t for t in rv.tape if t.rules == ["SCAN-04"])
+    assert item.targets == [N2_L]
+    assert item.where == ("Wall to the front of the doors at the left end (as you face the wall; the right end is "
+                          "measured separately). The scan says 18.0 in; usual is 11–15 in.")
+
+
+def test_an_islands_depth_item_does_not_mention_a_wall(house):
+    def deep_island(d):
+        next(f for f in d["fixtures"] if f["kind"] == "island")["depth"] = 70
+    edit_yaml(house / "rooms/kitchen.yaml", deep_island)
+    rv = sr.review(house, "kitchen")
+    item = next(t for t in rv.tape if t.rules == ["SCAN-04"] and t.targets[0].endswith(".depth"))
+    assert item.where == "Countertop width, front edge to back edge. The scan says 70.0 in; usual is 24–60 in."
+    assert item.where.startswith("Countertop width, front edge to back edge.") and "wall" not in item.where.lower()
 
 
 # --- a flag whose readings are all taped stops asking
@@ -1014,6 +1042,7 @@ def test_grid_lookups_take_the_nearest_cell():
     assert got.tolist() == [0.0, 1.0, 17.0, 99.0, 0.0]       # 10.9 is nearer cell 0, 11.1 nearer cell 1 (not the floor)
 
 
+@pytest.mark.registration
 def test_the_refusal_names_the_test_that_failed():
     reg = sm.Registration(0.0, (0, 0), 0.31, 4.2, False, "")
     room = yaml.safe_load((SAMPLE / "rooms/kitchen.yaml").read_text())
@@ -1139,3 +1168,35 @@ def test_non_triangle_modes_are_named(tmp_path):
     a = g.accessor(g.view(TRI.tobytes()), 5126, "VEC3", 3)
     v, _ = mesh_glb.read_glb(g.save(tmp_path / "pts.glb", [{"mesh": 0}], [{"primitives": [prim(a), prim(a, mode=0)]}]))
     assert len(v) == 3
+
+
+# --- an item's rules are the rules of the readings it holds
+
+def test_rules_do_not_travel_along_a_de_dupe_chain(tmp_path, house):
+    """The right end of the base run is 30 in deep and 1.5 in off its wall, with the mesh base tilted: n1's SCAN-04 ask
+    for its left end goes to its SCAN-03 item, whose right end goes to the run item. The run holds no depth reading."""
+    edit_yaml(house / "rooms/kitchen.yaml", base_off_wall("kitchen-base-n1"))
+    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path, base_tilt=1.5)))
+    run = next(t for t in rv.tape if "ase run on wall W3" in t.what)
+    assert run.targets == [B2_L, B1_R] and "SCAN-04" not in run.rules and {"SCAN-02", "SCAN-03"} <= set(run.rules)
+    own = holders(rv, B1_L)[0]
+    assert {"SCAN-03", "SCAN-04"} <= set(own.rules)
+    # whatever the order the items come in, the rules are the same
+    import capture_checklist as cc
+    import copy
+    items = copy.deepcopy(rv.tape)
+    got = cc.dedupe_readings(list(reversed(items)), {}, share_rules=True)
+    assert all("SCAN-04" not in i.rules for i in got if i.targets == run.targets)
+
+
+def test_a_rescan_covering_two_tilted_runs_says_the_tape_sentence_once(tmp_path, house):
+    def edits(d):
+        from test_scan_review import place
+        place(d, ["kitchen-base-n1", "kitchen-sink", "kitchen-base-n2"], 2.0, 0.0)
+    edit_yaml(house / "rooms/kitchen.yaml", edits)
+    rv = sr.review(house, "kitchen", mesh=str(kitchen(tmp_path, base_tilt=1.5, cab_from=84, cab_tilt=1.5)))
+    resc = next(r for r in rv.rescans if r["wall"] == "kitchen-w3")
+    sentence = "A tilt the mesh shows stays after a rescan, so the checklist also asks for a tape measure"
+    assert resc["why"].count(sentence) == 1
+    assert resc["why"].endswith(".") and ".." not in resc["why"]
+    assert all(r["why"].endswith(".") for r in rv.rescans)

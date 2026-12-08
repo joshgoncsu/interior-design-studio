@@ -351,11 +351,11 @@ def test_an_item_that_gives_up_a_target_stops_asking_for_it(house):
     edit_yaml(house / "rooms/kitchen.yaml",
               lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-island").update(height=38.5))
     merged = cc.build(house, "kitchen", scan_review=True)
-    size = next(it for it in merged["items"] if it["what"] == "Island size and height")
+    size = next(it for it in merged["items"] if it["what"] == "Island size")     # no longer "and height"
     assert "kitchen-island.height" not in size["targets"]
     assert "top of the countertop" not in size["where"] and "height" not in size["where"].lower()
     assert size["where"] == "Countertop length, then countertop width."
-    assert "parts" not in size and "tail" not in size
+    assert "parts" not in size and "tail" not in size and "what_parts" not in size
     # the wall-to-face item (left and right ends) drops one end the same way
     edit_yaml(house / "rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1"], 0, 2.5))
     it = next(t for t in sr.review(house, "kitchen").tape if "kitchen-base-n1" in t.entities)

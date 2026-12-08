@@ -62,7 +62,7 @@ def test_h_confidence_value_drops_out(house):
         for k in ("width", "depth", "height"):
             isl[k] = measured(isl[k])
     edit_yaml(house / "rooms/kitchen.yaml", tape_the_island)
-    assert "Island size and height" not in items_by_what(house)
+    assert not [w for w in items_by_what(house) if w.startswith("Island")]
 
 
 def test_zone_focus_limits_the_list(house):
@@ -123,6 +123,6 @@ def test_partly_taped_item_only_asks_for_the_rest(house):
     edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].extend([
         {"id": "c8", "target": "kitchen-island.width", "value": 60.25},
         {"id": "c9", "target": "kitchen-island.depth", "value": 36}]))
-    isl = items_by_what(house)["Island size and height"]
+    isl = items_by_what(house)["Island height"]          # the title follows what is left to measure
     assert isl["targets"] == ["kitchen-island.height"]
     assert isl["where"] == "Floor to the top of the countertop."

@@ -55,6 +55,8 @@ PLAIN = {"base-cabinet": "counter", "refrigerator": "fridge", "range": "range", 
          "sink": "sink", "tall-cabinet": "tall cabinet", "pantry": "pantry", "wall-oven": "wall oven",
          "wine-cooler": "wine cooler", "freezer": "freezer", "counter": "counter", "cooktop": "cooktop",
          "island": "island", "peninsula": "peninsula"}
+BUILT_IN = {"base-cabinet", "sink", "dishwasher", "range", "refrigerator", "wall-cabinet", "tall-cabinet",
+            "pantry", "wall-oven", "cooktop", "wine-cooler", "freezer", "hood", "microwave"}
 FACE = {"refrigerator": "the fridge door face (not the handle)", "range": "the oven door face",
         "dishwasher": "the dishwasher door face", "wall-oven": "the oven door face"}
 
@@ -80,6 +82,10 @@ class Item:
     # Title words per target, so `what` follows the targets that are left ("Island size and height" -> "Island size").
     what_parts: dict[str, str] = field(default_factory=dict)
     what_lead: str = ""
+    # How much context the item carries when several items ask the same reading (see dedupe_readings): the one with
+    # the most keeps it. 0 = plain; the scan review sets 1 for a model check item and 2 for a mesh run item.
+    ctx: int = 0
+    notes: dict[str, str] = field(default_factory=dict)   # target -> a note for its part of the instructions
 
     def key(self) -> tuple:
         return (CONF_RANK[self.conf], self.priority, self.tightness)
@@ -91,20 +97,28 @@ class Item:
             self.what = self.what_lead + " and ".join(dict.fromkeys(words))
         if not self.parts:
             return
-        text = ", then ".join(self.parts.values())
+        text = ", then ".join(self.part_text(t) for t in self.parts)
         text = self.lead + text if self.lead else text[:1].upper() + text[1:]
         self.where = text + (self.tail_multi if len(self.parts) > 1 and self.tail_multi else self.tail)
+
+    def part_text(self, target: str) -> str:
+        """One target's part of the instructions, with its note: inside the closing bracket when the part ends in one."""
+        part, note = self.parts[target], self.notes.get(target)
+        if not note:
+            return part
+        return f"{part[:-1]}; {note})" if part.endswith(")") else f"{part} ({note})"
 
     def drop_targets(self, gone: set[str]) -> None:
         """Remove targets (settled, or measured by an earlier item) and what the instructions ask for them."""
         self.targets = [t for t in self.targets if t not in gone]
         self.current = {t: v for t, v in self.current.items() if t in self.targets}
+        self.notes = {t: n for t, n in self.notes.items() if t in self.targets}
         if self.parts:
             self.parts = {t: p for t, p in self.parts.items() if t in self.targets}
         self.render()
 
 
-ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead")   # not part of the output
+ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead", "ctx", "notes")   # not part of the output
 
 
 # --------------------------------------------------------------------------- model helpers
@@ -385,15 +399,64 @@ def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> l
     return items
 
 
+def depth_aliases(model_dir: Path) -> dict[str, str]:
+    """`<id>.depth` -> `<room>:<short id>-wall-to-face-left`, for each built-in standing on a wall. A built-in's depth
+    is measured wall to the front of its doors, which is the wall-to-face reading at its left end."""
+    out: dict[str, str] = {}
+    for path in sorted((Path(model_dir) / "rooms").glob("*.yaml")):
+        try:
+            room = load_yaml(path) or {}
+            rid = room["id"]
+            wall_ids = {w["id"] for w in room.get("walls", [])}
+            for fx in room.get("fixtures", []):
+                if fx["kind"] in BUILT_IN and fx.get("wall") in wall_ids:
+                    out[f"{fx['id']}.depth"] = f"{rid}:{fx['id'].removeprefix(rid + '-')}-wall-to-face-left"
+        except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+            continue
+    return out
+
+
+def canonical(target: str, aliases: dict[str, str]) -> str:
+    """The one name a measurement goes by. Every wall-to-front-face reading is `<id>-wall-to-face-left` or `-right`;
+    `<id>.depth` of a built-in is accepted as another name of the left one, and nothing else is aliased."""
+    return aliases.get(target, target)
+
+
 def measured_targets(model_dir: Path) -> set[str]:
-    """Every target already checked in a tape or laser session."""
+    """Every target already checked in a tape or laser session, by its canonical name."""
+    aliases = depth_aliases(model_dir)
     done: set[str] = set()
     for path in sorted((Path(model_dir) / "measurements").glob("*.yaml")):
         data = load_yaml(path) or {}
         for chk in data.get("checks") or []:
             if isinstance(chk, dict) and isinstance(chk.get("target"), str):
-                done.add(chk["target"])
+                done.add(canonical(chk["target"], aliases))
     return done
+
+
+def dedupe_readings(items: list[Item], aliases: dict[str, str], share_rules: bool = False) -> list[Item]:
+    """One ask per measurement. A reading several items ask stays in the item with the most context (`ctx`; the
+    earlier item on a tie) and the others give it up and re-render. With share_rules, the keeper takes on the rules
+    of the item that gave a reading up. Items left with no target are dropped."""
+    owner: dict[str, Item] = {}
+    for it in items:
+        for t in it.targets:
+            c = canonical(t, aliases)
+            if c not in owner or it.ctx > owner[c].ctx:
+                owner[c] = it
+    for it in items:
+        seen: set[str] = set()
+        gone: set[str] = set()
+        for t in it.targets:
+            c = canonical(t, aliases)
+            if owner[c] is not it or c in seen:
+                gone.add(t)
+                if share_rules and owner[c] is not it:
+                    owner[c].rules = sorted(set(owner[c].rules) | set(it.rules))
+            seen.add(c)
+        if gone:
+            it.drop_targets(gone)
+    return [it for it in items if it.targets]
 
 
 def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS,
@@ -406,6 +469,7 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
     done = measured_targets(model_dir)
+    aliases = depth_aliases(model_dir)
     room_poly = Polygon(room["polygon"])
     walls = {w["id"]: w for w in room.get("walls", [])}
     openings = room.get("openings", [])
@@ -461,15 +525,7 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
         it.drop_targets(done)
     items = [it for it in items if it.targets and it.conf != "H"]
     items.sort(key=Item.key)
-    seen: set[str] = set()
-    kept = []
-    for it in items:
-        if set(it.targets) & seen:     # an earlier item already measures part of this: ask only the rest
-            it.drop_targets(seen)
-            if not it.targets:
-                continue
-        seen |= set(it.targets)
-        kept.append(it)
+    kept = dedupe_readings(items, aliases)
     items = kept[:max_items]
     return {
         "room": room_id,

@@ -85,7 +85,7 @@ capture (scan · photos · tape · documents)
 **Delegation [D]** (owner, 2026-12-07): the orchestrator hands work to the lowest model in the table that can do it, and does itself only what needs its judgment.
 - **The orchestrator keeps:** conversation with the owner and question cards; design judgment and decisions; owning SPEC.md; briefing helpers and checking what they return; merging and committing to the data repo; small follow-ups (about 30 lines or less, such as a wording fix or a one-line bug found while checking a helper's work).
 - **It hands off:** writing or fixing code for a phase task, and acting on a reviewer's findings, to `builder` (Sonnet); pulling data out of photos and documents, lookups and arithmetic checks to Haiku; drafting layouts and research to Sonnet; every review of a PR or proposal to `reviewer` (Opus, fresh context, never the agent that did the work).
-- **Each hand-off is a written brief:** the task, the SPEC sections, the files to touch, what "done" means (tests, validator, privacy guard), and what the helper must not touch (the data repo, other branches).
+- **Each hand-off is a written brief:** the task, the SPEC sections, the files to touch, what "done" means (tests, validator, privacy guard), and what the helper must not touch (the data repo, other branches). A brief to a helper who writes to the engine repo carries no house data: real findings are restated with made-up numbers and labels (2026-12-08: real output quoted in a brief reached SPEC.md and was scrubbed before push).
 - **PR descriptions say who did what:** which parts a helper built, and which rounds of review ran.
 
 ### 4.4 Write and merge rules [DEF]

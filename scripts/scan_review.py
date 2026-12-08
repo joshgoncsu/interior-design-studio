@@ -19,13 +19,20 @@ This script looks for the signs and turns each one into a request the owner can 
   LESSON   An owner correction from decisions/lessons.yaml that a re-import undid
            (SPEC §6.2: corrections survive re-imports). --apply-lessons re-applies it.
 
+With --mesh (a mesh scan of the same space: a .glb path, or its evidence ID), the mesh is lined
+up with the room and measured (scan_mesh.py):
+  SCAN-01  corner angles from the walls' surfaces; a corner the mesh shows square drops its
+           3-4-5 item, one it shows out of square keeps it with the mesh's number;
+  SCAN-02  each run of built-ins: is its front parallel to the measured wall?
+  SCAN-06  where the two scans disagree by more than ±1 in: walls, run depths, the island top.
+
 What happens to a flag (SPEC §6.2): a single doubtful number becomes a tape item; a wall run
 with three or more doubtful built-ins becomes a rescan request for that run; a question about
 what something is becomes a fact question for the owner's question card. Nothing in the model
 changes, except lessons re-applied with --apply-lessons.
 
 Usage:
-  python scripts/scan_review.py MODEL_DIR --room ROOM [--format md|json] [--apply-lessons]
+  python scripts/scan_review.py MODEL_DIR --room ROOM [--mesh GLB|EVIDENCE_ID] [--format md|json] [--apply-lessons]
 """
 
 from __future__ import annotations
@@ -37,6 +44,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import numpy as np
 import yaml
 from shapely.geometry import LineString, Point, Polygon
 
@@ -53,6 +61,7 @@ SOFFIT_GAP_IN = 6.0             # a wall this much shorter than the ceiling
 RUN_RESCAN_ITEMS = 3            # flagged built-ins on one wall that make the run a rescan request
 FIREPLACE_REACH_IN = 24.0       # a fireplace this close to a wall sits on it
 LESSON_TOL_IN = 6.0
+AGREE_IN = 1.0                  # SPEC §4.4 tolerance: two scans further apart than this disagree
 
 # Normal ranges by kind (inches). Several ranges = any of them is normal (counter or bar height).
 SIZE_NORMS: dict[str, dict[str, list[tuple[float, float]]]] = {
@@ -96,6 +105,7 @@ class Review:
     rescans: list[dict] = field(default_factory=list)
     questions: list[dict] = field(default_factory=list)
     lessons: list[dict] = field(default_factory=list)      # lessons a re-import undid
+    mesh: dict | None = None                                 # what the mesh checks measured
 
     def codes(self) -> set[str]:
         return {f.code for f in self.flags}
@@ -368,9 +378,146 @@ def apply_lessons(model_dir: Path, room_id: str, rv: Review) -> int:
     return len(gone)
 
 
+# --------------------------------------------------------------------------- mesh checks
+
+def resolve_mesh(model_dir: Path, ref: str) -> Path:
+    """A mesh path, or an evidence ID whose `path` points at one (relative to the data repo)."""
+    p = Path(ref)
+    if p.suffix.lower() == ".glb":
+        return p if p.is_absolute() or p.exists() else model_dir / p
+    index = model_dir / "evidence" / "index.yaml"
+    for ev in (load_yaml(index) or {}).get("evidence", []) if index.exists() else []:
+        if ev["id"] == ref and str(ev.get("path", "")).lower().endswith(".glb"):
+            return model_dir / ev["path"]
+    raise SystemExit(f"--mesh {ref}: not a .glb file or an evidence ID with a .glb path")
+
+
+def _runs(room: dict, fixtures: list[dict], walls: dict[str, dict], room_poly: Polygon) -> list[tuple]:
+    """Built-ins grouped by wall and level, with their extent along the wall and their model front."""
+    import scan_mesh as sm
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for fx in fixtures:
+        # refrigerators stand deeper than the cabinets beside them by design, so they'd skew a run's front
+        if fx["kind"] not in BUILT_IN or fx["kind"] == "refrigerator" or fx.get("wall") not in walls:
+            continue
+        shape = footprint(fx, walls, room_poly)
+        if shape is None:
+            continue
+        w = walls[fx["wall"]]
+        out = sm.outward_normal(w, room_poly)
+        a = w["from"]
+        L = math.dist(w["from"], w["to"])
+        u = ((w["to"][0] - a[0]) / L, (w["to"][1] - a[1]) / L)
+        pts = list(shape.exterior.coords)[:-1]
+        along = [(x - a[0]) * u[0] + (y - a[1]) * u[1] for x, y in pts]
+        into = [-((x - a[0]) * out[0] + (y - a[1]) * out[1]) for x, y in pts]
+        z0 = num(fx.get("mount_height")) or 0.0
+        level = "wall-cabinet" if z0 >= 40 else "base"
+        groups.setdefault((w["id"], level), []).append(
+            {"id": fx["id"], "s0": min(along), "s1": max(along), "z0": z0 if level != "base" else 0.0,
+             "z1": z0 + (num(fx.get("height")) or (30 if level != "base" else 36)), "front": max(into)})
+    return [(wid, level, items, sm.outward_normal(walls[wid], room_poly)) for (wid, level), items in groups.items()]
+
+
+def mesh_checks(model_dir: Path, room: dict, mesh_ref: str, rv: Review) -> None:
+    import scan_mesh as sm
+    path = resolve_mesh(model_dir, mesh_ref)
+    mesh = sm.load_mesh(path)
+    reg = sm.register(mesh, room)
+    rv.mesh = {"file": path.name, "turn_deg": round(reg.turn_deg, 2), "shift_in": [round(v, 1) for v in reg.shift],
+               "within_2in": round(reg.share_within_2in, 2), "walls": {}, "runs": [], "tops": {}}
+    if not reg.ok:
+        rv.flags.append(Flag("INFO", "SCAN-06", room["id"],
+                             f"couldn't line the mesh up with the walls (only {reg.share_within_2in:.0%} of its wall "
+                             "surfaces within 2 in); mesh checks skipped", "none"))
+        return
+    m = sm.transformed(mesh, reg.turn_deg, reg.shift)
+    walls = {w["id"]: w for w in room.get("walls", [])}
+    room_poly = Polygon(room["polygon"])
+    fixtures = room.get("fixtures", [])
+    openings = room.get("openings", [])
+    ceiling = num(room.get("ceiling_height")) or 96.0
+    fits = {}
+    for w in walls.values():
+        if math.dist(w["from"], w["to"]) < 24:
+            continue
+        f = sm.measure_wall(m, w, sm.outward_normal(w, room_poly), openings, ceiling)
+        if f is not None:
+            fits[w["id"]] = f
+            rv.mesh["walls"][w["id"]] = {"tilt_deg": round(f.tilt, 2), "offset_in": round(f.offset_in, 2),
+                                         "reliable": f.reliable}
+            if f.reliable and abs(f.offset_in) > AGREE_IN:
+                way = "further into the room" if f.offset_in > 0 else "further out"
+                rv.flags.append(Flag("INFO", "SCAN-06", w["id"],
+                                     f"the mesh has wall {wall_label(w['id'])} {abs(f.offset_in):.1f} in {way} "
+                                     "than this scan does", "none"))
+    # SCAN-01: corners the mesh can measure settle (or confirm) the 3-4-5 items
+    for t in [t for t in rv.tape if t.rules == ["SCAN-01"]]:
+        a, b = t.entities
+        fa, fb = fits.get(a), fits.get(b)
+        if fa and fb and fa.reliable and fb.reliable:
+            off = abs(fa.tilt - fb.tilt)
+            if off <= PARALLEL_DEG:
+                rv.tape.remove(t)
+                rv.flags.append(Flag("INFO", "SCAN-01", f"{a}/{b}", f"the mesh shows this corner square within "
+                                     f"{off:.2f}°; no 3-4-5 check needed", "none"))
+            else:
+                t.where += f". The mesh scan says about {off:.1f}° out of square"
+                rv.flags.append(Flag("WARN", "SCAN-01", f"{a}/{b}", f"the mesh shows this corner {off:.1f}° out of "
+                                     "square; the 3-4-5 check confirms it", "tape"))
+        else:
+            rv.flags.append(Flag("INFO", "SCAN-01", f"{a}/{b}", "the mesh doesn't show enough of both walls to "
+                                 "measure this corner; the 3-4-5 check stays", "tape"))
+    # SCAN-02 / SCAN-06 per run of built-ins
+    for wid, level, items, out in _runs(room, fixtures, walls, room_poly):
+        wf = fits.get(wid)
+        run = sm.measure_run(m, walls[wid], out, items, level, wf.offset_in if wf else 0.0)
+        if run is None:
+            continue
+        depth_mesh = run.front_in - (wf.offset_in if wf else 0.0)
+        depth_model = float(np.median([i["front"] for i in items]))
+        what = f"{'wall-cabinet' if level != 'base' else 'base'} run on wall {wall_label(wid)}"
+        entry = {"wall": wid, "level": level, "items": run.items, "depth_mesh_in": round(depth_mesh, 1),
+                 "depth_model_in": round(depth_model, 1)}
+        if wf and wf.reliable and run.reliable:
+            rel = run.tilt - wf.tilt
+            entry["tilt_vs_wall_deg"] = round(rel, 2)
+            if abs(rel) > PARALLEL_DEG:
+                rv.flags.append(Flag("WARN", "SCAN-02", wid, f"the mesh shows the {what} {abs(rel):.1f}° off parallel",
+                                     "tape", wid))
+            else:
+                rv.flags.append(Flag("INFO", "SCAN-02", wid, f"the mesh shows the {what} parallel to the wall "
+                                     f"within {abs(rel):.1f}°", "none"))
+        if abs(depth_mesh - depth_model) > AGREE_IN:
+            rv.flags.append(Flag("INFO", "SCAN-06", wid, f"the scans disagree on the {what}'s depth from the wall: "
+                                 f"{depth_model:.1f} in here, {depth_mesh:.1f} in in the mesh", "none"))
+        rv.mesh["runs"].append(entry)
+        for r in rv.rescans:
+            if r["wall"] == wid and set(run.items) & set(r["items"]):
+                r["why"] += (f". The mesh scan has the {what} {depth_mesh:.1f} in deep"
+                             + (f" and parallel within {abs(entry['tilt_vs_wall_deg']):.1f}°"
+                                if "tilt_vs_wall_deg" in entry and abs(entry["tilt_vs_wall_deg"]) <= PARALLEL_DEG else ""))
+    # SCAN-06: countertop heights of islands and peninsulas
+    for fx in fixtures:
+        if fx["kind"] not in ("island", "peninsula"):
+            continue
+        shape = footprint(fx, walls, room_poly)
+        top = sm.measure_top(m, shape, 26, 48) if shape is not None else None
+        h = num(fx.get("height"))
+        if top is None or h is None:
+            continue
+        rv.mesh["tops"][fx["id"]] = round(top, 1)
+        if abs(top - h) > AGREE_IN:
+            rv.flags.append(Flag("INFO", "SCAN-06", fx["id"], f"the scans disagree on the {name(fx)} height: "
+                                 f"{h:.1f} in here, {top:.1f} in in the mesh", "tape"))
+            for t in rv.tape:
+                if f"{fx['id']}.height" in t.targets:
+                    t.where += f". The mesh scan says {top:.1f} in"
+
+
 # --------------------------------------------------------------------------- review
 
-def review(model_dir: Path, room_id: str) -> Review:
+def review(model_dir: Path, room_id: str, mesh: str | None = None) -> Review:
     model_dir = Path(model_dir)
     room = load_yaml(model_dir / "rooms" / f"{room_id}.yaml")
     walls = {w["id"]: w for w in room.get("walls", [])}
@@ -385,6 +532,8 @@ def review(model_dir: Path, room_id: str) -> Review:
     check_labels(room, fixtures, walls, room_poly, [o for o in openings if not any(
         o["id"] == x["remove_opening"] for x in rv.lessons)], rv)
     group_runs(room, fixtures, openings, walls, rv)
+    if mesh:
+        mesh_checks(model_dir, room, mesh, rv)
     return rv
 
 
@@ -396,7 +545,7 @@ def to_card(rv: Review) -> dict | None:
 
 
 def to_dict(rv: Review) -> dict:
-    return {"room": rv.room, "flags": [asdict(f) for f in rv.flags],
+    return {"room": rv.room, "mesh": rv.mesh, "flags": [asdict(f) for f in rv.flags],
             "tape": [{k: v for k, v in asdict(t).items() if k not in ("priority", "tightness")} for t in rv.tape],
             "rescans": rv.rescans, "questions": rv.questions, "lessons": rv.lessons}
 
@@ -420,14 +569,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check an imported room against normal building practice (CAP-52).")
     ap.add_argument("model_dir", type=Path)
     ap.add_argument("--room", required=True)
+    ap.add_argument("--mesh", help="a mesh scan of the same space: .glb path or its evidence ID")
     ap.add_argument("--format", choices=("md", "json"), default="md")
     ap.add_argument("--apply-lessons", action="store_true", help="re-apply owner corrections a re-import undid")
     args = ap.parse_args(argv)
-    rv = review(args.model_dir, args.room)
+    rv = review(args.model_dir, args.room, args.mesh)
     if args.apply_lessons:
         n = apply_lessons(args.model_dir, args.room, rv)
         print(f"re-applied {n} correction(s) to rooms/{args.room}.yaml", file=sys.stderr)
-        rv = review(args.model_dir, args.room)
+        rv = review(args.model_dir, args.room, args.mesh)
     print(json.dumps(to_dict(rv), indent=1) if args.format == "json" else to_markdown(rv), end="")
     return 0
 

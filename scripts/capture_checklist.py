@@ -22,8 +22,8 @@ Each item names the measurement target(s) its answer fills, in the form
 measurements/<id>.yaml expects (`<entity-id>.<field>` or `<room-id>:<label>`).
 
 Usage:
-  python scripts/capture_checklist.py MODEL_DIR --room ROOM_ID [--zone ZONE_ID] [--max 10]
-                                      [--format md|json|yaml]
+  python scripts/capture_checklist.py MODEL_DIR --room ROOM_ID [--zone ZONE_ID] [--max 10] [--scan-review]
+                                      [--mesh GLB|EVIDENCE_ID] [--format md|json|yaml]
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ import yaml
 from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Point, Polygon, box
 
+from mesh_glb import GlbError
 from validate import load_yaml, num
 
 MAX_ITEMS = 10
@@ -54,6 +55,8 @@ PLAIN = {"base-cabinet": "counter", "refrigerator": "fridge", "range": "range", 
          "sink": "sink", "tall-cabinet": "tall cabinet", "pantry": "pantry", "wall-oven": "wall oven",
          "wine-cooler": "wine cooler", "freezer": "freezer", "counter": "counter", "cooktop": "cooktop",
          "island": "island", "peninsula": "peninsula"}
+BUILT_IN = {"base-cabinet", "sink", "dishwasher", "range", "refrigerator", "wall-cabinet", "tall-cabinet",
+            "pantry", "wall-oven", "cooktop", "wine-cooler", "freezer", "hood", "microwave"}
 FACE = {"refrigerator": "the fridge door face (not the handle)", "range": "the oven door face",
         "dishwasher": "the dishwasher door face", "wall-oven": "the oven door face"}
 
@@ -79,6 +82,10 @@ class Item:
     # Title words per target, so `what` follows the targets that are left ("Island size and height" -> "Island size").
     what_parts: dict[str, str] = field(default_factory=dict)
     what_lead: str = ""
+    # How much context the item carries when several items ask the same reading (see dedupe_readings): the one with
+    # the most keeps it. 0 = plain; the scan review sets 1 for a model check item and 2 for a mesh run item.
+    ctx: int = 0
+    notes: dict[str, str] = field(default_factory=dict)   # target -> a note for its part of the instructions
 
     def key(self) -> tuple:
         return (CONF_RANK[self.conf], self.priority, self.tightness)
@@ -90,20 +97,28 @@ class Item:
             self.what = self.what_lead + " and ".join(dict.fromkeys(words))
         if not self.parts:
             return
-        text = ", then ".join(self.parts.values())
+        text = ", then ".join(self.part_text(t) for t in self.parts)
         text = self.lead + text if self.lead else text[:1].upper() + text[1:]
         self.where = text + (self.tail_multi if len(self.parts) > 1 and self.tail_multi else self.tail)
+
+    def part_text(self, target: str) -> str:
+        """One target's part of the instructions, with its note: inside the closing bracket when the part ends in one."""
+        part, note = self.parts[target], self.notes.get(target)
+        if not note:
+            return part
+        return f"{part[:-1]}; {note})" if part.endswith(")") else f"{part} ({note})"
 
     def drop_targets(self, gone: set[str]) -> None:
         """Remove targets (settled, or measured by an earlier item) and what the instructions ask for them."""
         self.targets = [t for t in self.targets if t not in gone]
         self.current = {t: v for t, v in self.current.items() if t in self.targets}
+        self.notes = {t: n for t, n in self.notes.items() if t in self.targets}
         if self.parts:
             self.parts = {t: p for t, p in self.parts.items() if t in self.targets}
         self.render()
 
 
-ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead")   # not part of the output
+ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead", "ctx", "notes")   # not part of the output
 
 
 # --------------------------------------------------------------------------- model helpers
@@ -384,26 +399,80 @@ def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> l
     return items
 
 
+def depth_aliases(model_dir: Path) -> dict[str, str]:
+    """`<id>.depth` -> `<room>:<short id>-wall-to-face-left`, for each built-in standing on a wall. A built-in's depth
+    is measured wall to the front of its doors, which is the wall-to-face reading at its left end."""
+    out: dict[str, str] = {}
+    for path in sorted((Path(model_dir) / "rooms").glob("*.yaml")):
+        try:
+            room = load_yaml(path) or {}
+            rid = room["id"]
+            wall_ids = {w["id"] for w in room.get("walls", [])}
+            for fx in room.get("fixtures", []):
+                if fx["kind"] in BUILT_IN and fx.get("wall") in wall_ids:
+                    out[f"{fx['id']}.depth"] = f"{rid}:{fx['id'].removeprefix(rid + '-')}-wall-to-face-left"
+        except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+            continue
+    return out
+
+
+def canonical(target: str, aliases: dict[str, str]) -> str:
+    """The one name a measurement goes by. Every wall-to-front-face reading is `<id>-wall-to-face-left` or `-right`;
+    `<id>.depth` of a built-in is accepted as another name of the left one, and nothing else is aliased."""
+    return aliases.get(target, target)
+
+
 def measured_targets(model_dir: Path) -> set[str]:
-    """Every target already checked in a tape or laser session."""
+    """Every target already checked in a tape or laser session, by its canonical name."""
+    aliases = depth_aliases(model_dir)
     done: set[str] = set()
     for path in sorted((Path(model_dir) / "measurements").glob("*.yaml")):
         data = load_yaml(path) or {}
         for chk in data.get("checks") or []:
             if isinstance(chk, dict) and isinstance(chk.get("target"), str):
-                done.add(chk["target"])
+                done.add(canonical(chk["target"], aliases))
     return done
 
 
+def dedupe_readings(items: list[Item], aliases: dict[str, str], share_rules: bool = False) -> list[Item]:
+    """One ask per measurement. A reading several items ask stays in the item with the most context (`ctx`; the
+    earlier item on a tie) and the others give it up and re-render. With share_rules, the keeper takes on the rules
+    each giver had when it came in (not rules the giver itself took on from a third item), so an item's rules stay
+    those of the readings it holds whatever the order. Items left with no target are dropped."""
+    original = {id(it): list(it.rules) for it in items}
+    owner: dict[str, Item] = {}
+    for it in items:
+        for t in it.targets:
+            c = canonical(t, aliases)
+            if c not in owner or it.ctx > owner[c].ctx:
+                owner[c] = it
+    for it in items:
+        seen: set[str] = set()
+        gone: set[str] = set()
+        for t in it.targets:
+            c = canonical(t, aliases)
+            if owner[c] is not it or c in seen:
+                gone.add(t)
+                if share_rules and owner[c] is not it:
+                    owner[c].rules = sorted(set(owner[c].rules) | set(original[id(it)]))
+            seen.add(c)
+        if gone:
+            it.drop_targets(gone)
+    return [it for it in items if it.targets]
+
+
 def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS,
-          scan_review: bool = False) -> dict:
+          scan_review: bool = False, mesh: str | None = None) -> dict:
     """The next capture checklist. With scan_review, the scan review's tape items for the focus area
     (CAP-52: corner checks, sizes outside the usual range, built-ins on short runs) join the list.
+    `mesh` (a .glb path or evidence ID) adds the mesh scan's checks to that review (it implies scan_review).
     Items sort by confidence, then priority (scan items have the top priority); when two items
-    measure the same target, the one that sorts first keeps it."""
+    ask the same reading, the one with the most context keeps it (a mesh run item, then a SCAN-03/SCAN-02 item, then
+    a SCAN-04 item), and the earlier item wins a tie."""
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
     done = measured_targets(model_dir)
+    aliases = depth_aliases(model_dir)
     room_poly = Polygon(room["polygon"])
     walls = {w["id"]: w for w in room.get("walls", [])}
     openings = room.get("openings", [])
@@ -441,7 +510,7 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
              + windows(room, zone_poly, openings, walls, done))
-    if scan_review:
+    if scan_review or mesh:
         from scan_review import review   # imported here: scan_review builds on this module
         in_zone_ids = {f["id"] for f in fixtures} | {room_id}
         near = zone_poly.buffer(6)
@@ -452,22 +521,14 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
 
         def in_focus(it: Item) -> bool:
             return not zone_ids or any(e in in_zone_ids | focus_walls | focus_openings for e in it.entities)
-        items = [it for it in review(model_dir, room_id).tape if in_focus(it)] + items
+        items = [it for it in review(model_dir, room_id, mesh=mesh).tape if in_focus(it)] + items
     # a target already taped is settled; an item whose targets are all settled drops out
     # (multi-part items already left their taped parts out of the instructions)
     for it in items:
         it.drop_targets(done)
     items = [it for it in items if it.targets and it.conf != "H"]
     items.sort(key=Item.key)
-    seen: set[str] = set()
-    kept = []
-    for it in items:
-        if set(it.targets) & seen:     # an earlier item already measures part of this: ask only the rest
-            it.drop_targets(seen)
-            if not it.targets:
-                continue
-        seen |= set(it.targets)
-        kept.append(it)
+    kept = dedupe_readings(items, aliases)
     items = kept[:max_items]
     return {
         "room": room_id,
@@ -495,11 +556,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--zone", help="focus zone (default: the room's kitchen zones, else the whole room)")
     ap.add_argument("--max", type=int, default=MAX_ITEMS, dest="max_items")
     ap.add_argument("--scan-review", action="store_true", help="put the scan review's tape items first (CAP-52)")
+    ap.add_argument("--mesh", help="a mesh scan of the same space (.glb path or evidence ID): its checks join the scan review")
     ap.add_argument("--format", choices=("md", "json", "yaml"), default="md")
     args = ap.parse_args(argv)
     if not 1 <= args.max_items <= MAX_ITEMS:
         ap.error(f"--max must be 1..{MAX_ITEMS} (SPEC §6.1)")
-    checklist = build(args.model_dir, args.room, args.zone, args.max_items, scan_review=args.scan_review)
+    try:
+        checklist = build(args.model_dir, args.room, args.zone, args.max_items, scan_review=args.scan_review, mesh=args.mesh)
+    except GlbError as e:
+        print(f"capture_checklist: --mesh {e}", file=sys.stderr)
+        return 2
     if args.format == "json":
         print(json.dumps(checklist, indent=2))
     elif args.format == "yaml":

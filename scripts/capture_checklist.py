@@ -22,8 +22,8 @@ Each item names the measurement target(s) its answer fills, in the form
 measurements/<id>.yaml expects (`<entity-id>.<field>` or `<room-id>:<label>`).
 
 Usage:
-  python scripts/capture_checklist.py MODEL_DIR --room ROOM_ID [--zone ZONE_ID] [--max 10]
-                                      [--format md|json|yaml]
+  python scripts/capture_checklist.py MODEL_DIR --room ROOM_ID [--zone ZONE_ID] [--max 10] [--scan-review]
+                                      [--mesh GLB|EVIDENCE_ID] [--format md|json|yaml]
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ import yaml
 from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Point, Polygon, box
 
+from mesh_glb import GlbError
 from validate import load_yaml, num
 
 MAX_ITEMS = 10
@@ -359,9 +360,10 @@ def measured_targets(model_dir: Path) -> set[str]:
 
 
 def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: int = MAX_ITEMS,
-          scan_review: bool = False) -> dict:
+          scan_review: bool = False, mesh: str | None = None) -> dict:
     """The next capture checklist. With scan_review, the scan review's tape items for the focus area
     (CAP-52: corner checks, sizes outside the usual range, built-ins on short runs) join the list.
+    `mesh` (a .glb path or evidence ID) adds the mesh scan's checks to that review (it implies scan_review).
     Items sort by confidence, then priority (scan items have the top priority); when two items
     measure the same target, the one that sorts first keeps it."""
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
@@ -404,7 +406,7 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
              + windows(room, zone_poly, openings, walls, done))
-    if scan_review:
+    if scan_review or mesh:
         from scan_review import review   # imported here: scan_review builds on this module
         in_zone_ids = {f["id"] for f in fixtures} | {room_id}
         near = zone_poly.buffer(6)
@@ -413,7 +415,7 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
 
         def in_focus(it: Item) -> bool:
             return not zone_ids or any(e in in_zone_ids | focus_walls | focus_openings for e in it.entities)
-        items = [it for it in review(model_dir, room_id).tape if in_focus(it)] + items
+        items = [it for it in review(model_dir, room_id, mesh=mesh).tape if in_focus(it)] + items
     # a target already taped is settled; an item whose targets are all settled drops out
     # (multi-part items already left their taped parts out of the instructions)
     for it in items:
@@ -458,11 +460,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--zone", help="focus zone (default: the room's kitchen zones, else the whole room)")
     ap.add_argument("--max", type=int, default=MAX_ITEMS, dest="max_items")
     ap.add_argument("--scan-review", action="store_true", help="put the scan review's tape items first (CAP-52)")
+    ap.add_argument("--mesh", help="a mesh scan of the same space (.glb path or evidence ID): its checks join the scan review")
     ap.add_argument("--format", choices=("md", "json", "yaml"), default="md")
     args = ap.parse_args(argv)
     if not 1 <= args.max_items <= MAX_ITEMS:
         ap.error(f"--max must be 1..{MAX_ITEMS} (SPEC §6.1)")
-    checklist = build(args.model_dir, args.room, args.zone, args.max_items, scan_review=args.scan_review)
+    try:
+        checklist = build(args.model_dir, args.room, args.zone, args.max_items, scan_review=args.scan_review, mesh=args.mesh)
+    except GlbError as e:
+        print(f"capture_checklist: --mesh {e}", file=sys.stderr)
+        return 2
     if args.format == "json":
         print(json.dumps(checklist, indent=2))
     elif args.format == "yaml":

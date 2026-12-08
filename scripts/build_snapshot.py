@@ -20,7 +20,7 @@ house's snapshot inside the engine repo (SPEC §14): the snapshot goes into the 
 viewer page only.
 
 Usage:
-  python scripts/build_snapshot.py MODEL_DIR [--out FILE] [--built YYYY-MM-DD]
+  python scripts/build_snapshot.py MODEL_DIR [--out FILE] [--built YYYY-MM-DD] [--mesh ROOM=GLB_OR_EVIDENCE_ID ...]
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from typing import Any
 from shapely.geometry import Point, Polygon
 
 from capture_checklist import CONF_RANK, build as build_checklist, footprint, island_aisles
+from mesh_glb import GlbError
 from validate import DEFAULT_TOLERANCE_IN, ENGINE_ROOT, build_validators, load_yaml, num, polygon_area, validate
 
 SNAPSHOT_VERSION = 1
@@ -258,10 +259,10 @@ def island_clearances(room, fixtures, shapes, walls, room_poly, taped) -> dict[s
 
 # --------------------------------------------------------------------------- checklist
 
-def room_checklist(model_dir: Path, room: dict, built: dict) -> dict | None:
+def room_checklist(model_dir: Path, room: dict, built: dict, mesh: str | None = None) -> dict | None:
     if not any(z.get("kind") == "kitchen" for z in room.get("zones", [])):
         return None
-    cl = build_checklist(model_dir, room["id"], scan_review=True)
+    cl = build_checklist(model_dir, room["id"], scan_review=True, mesh=mesh)
     known = {room["id"]} | {e["id"] for k in ("walls", "openings", "items", "zones") for e in built[k]}
     for it in cl["items"]:   # the checklist names the model IDs each item measures
         it["entities"] = [e for e in it.get("entities", []) if e in known] or [room["id"]]
@@ -279,8 +280,11 @@ def short_commit(path: Path) -> str | None:
     return res.stdout.strip() or None if res.returncode == 0 else None
 
 
-def build(model_dir: Path, built: str | None = None) -> dict:
+def build(model_dir: Path, built: str | None = None, meshes: dict[str, str] | None = None) -> dict:
+    """The snapshot. `meshes` maps a room ID to a mesh scan of it (a .glb path or an evidence ID): the scan
+    review's mesh checks then feed that room's capture checklist."""
     model_dir = Path(model_dir)
+    meshes = meshes or {}
     house = load_yaml(model_dir / "house.yaml")
     taped, sessions, checks = tape_values(model_dir)
     evidence = {}
@@ -297,7 +301,7 @@ def build(model_dir: Path, built: str | None = None) -> dict:
         room = load_yaml(path)
         r = build_room(model_dir, room, taped)
         by_floor[room["floor"]]["rooms"].append(r)
-        cl = room_checklist(model_dir, room, r)
+        cl = room_checklist(model_dir, room, r, meshes.get(room["id"]))
         if cl:
             checklists[room["id"]] = cl
     floors.sort(key=lambda f: f["elevation"])
@@ -332,7 +336,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("model_dir", type=Path)
     ap.add_argument("--out", type=Path, help="write here (default: stdout)")
     ap.add_argument("--built", help="build date to record, YYYY-MM-DD (default: today)")
+    ap.add_argument("--mesh", action="append", default=[], metavar="ROOM=GLB_OR_EVIDENCE_ID",
+                    help="a mesh scan of a room (.glb path or evidence ID); its checks feed that room's capture "
+                         "checklist. Repeatable")
     args = ap.parse_args(argv)
+    meshes = {}
+    for spec in args.mesh:
+        room_id, sep, ref = spec.partition("=")
+        if not (sep and room_id and ref):
+            ap.error(f"--mesh {spec}: expected ROOM=GLB_OR_EVIDENCE_ID")
+        meshes[room_id] = ref
 
     report = validate(args.model_dir)
     errors = report.errors
@@ -345,7 +358,11 @@ def main(argv: list[str] | None = None) -> int:
         print("snapshot not built: a real house's snapshot can't be written inside the engine repo (SPEC §14)",
               file=sys.stderr)
         return 2
-    snapshot = build(args.model_dir, args.built)
+    try:
+        snapshot = build(args.model_dir, args.built, meshes)
+    except GlbError as e:
+        print(f"snapshot not built: --mesh {e}", file=sys.stderr)
+        return 2
     problems = check_snapshot(snapshot)
     if problems:
         print("\n".join(problems), file=sys.stderr)

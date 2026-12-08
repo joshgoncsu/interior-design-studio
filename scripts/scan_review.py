@@ -17,11 +17,15 @@ Thresholds live in rules/scan.yaml.
            --apply-lessons re-applies the ones that say how (action: remove-opening).
 
 With --mesh (a mesh scan of the same space: a .glb path, or its evidence ID), the mesh is lined
-up with the room and measured (scan_mesh.py):
-  SCAN-01  corner angles from the walls' surfaces; a corner the mesh shows square drops its
-           3-4-5 item, one it shows out of square keeps it with the mesh's number;
-  SCAN-02  each run of built-ins: is its front parallel to the measured wall?
-  SCAN-06  where the two scans disagree by more than ±1 in: walls, run depths, countertop tops.
+up with the room (using the walls and the built-ins' fronts) and measured (scan_mesh.py). A mesh
+that can't be lined up, or whose orientation is ambiguous, is reported and changes nothing.
+  SCAN-01  every corner whose two walls the mesh shows clearly: WARN when more than 0.5° out of
+           square (a tape item where both walls carry built-ins), INFO when square, which also
+           drops its 3-4-5 item; a model that isn't squared is compared with the mesh's angle;
+  SCAN-02  each run of built-ins: is its front parallel to the measured wall? (WARN = tape item)
+  SCAN-06  where the two scans disagree by more than ±1 in: wall positions, run depths (a tape
+           item for the run, when the wall and the run are both measured clearly) and
+           countertop heights (a tape item for the height).
 
 What happens to a flag (SPEC §6.2): a single doubtful number becomes a tape item for the
 capture checklist; a wall with `rescan_items` or more doubtful built-ins becomes a rescan
@@ -31,6 +35,9 @@ lessons re-applied with --apply-lessons.
 
 Usage:
   python scripts/scan_review.py MODEL_DIR --room ROOM [--mesh GLB|EVIDENCE_ID] [--format md|json] [--apply-lessons]
+
+Exits 2 with a one-line message when the --mesh file is missing, isn't an uncompressed binary glTF, or has no
+triangle lists.
 """
 
 from __future__ import annotations
@@ -47,6 +54,7 @@ import yaml
 from shapely.geometry import LineString, Point, Polygon
 
 from capture_checklist import Item, conf_of, footprint, measured_targets, wall_hint, wall_label
+from mesh_glb import GlbError
 from validate import ENGINE_ROOT, load_yaml, num
 
 RULES = load_yaml(ENGINE_ROOT / "rules" / "scan.yaml")
@@ -65,10 +73,10 @@ AGREE_IN = 1.0                  # SPEC §4.4 tolerance: two scans further apart 
 class Flag:
     severity: str                      # WARN | INFO
     code: str                          # SCAN-01..06, LESSON
-    where: str                         # model ID the flag is about
+    where: str                         # model ID the flag is about (a wall ID for run flags; a "wall/wall" pair for corners)
     detail: str
     ask: str                           # tape | rescan | question | apply | none
-    wall: str | None = None            # for grouping built-ins into runs
+    wall: str | None = None            # for grouping model-check built-ins into runs (mesh flags leave it empty)
 
     def line(self) -> str:
         return f"{self.severity} {self.code}: {self.where}: {self.detail}"
@@ -157,29 +165,44 @@ def outside_reach(shape, poly: Polygon) -> float:
 
 # --------------------------------------------------------------------------- checks
 
+def corner_target(c: Ctx, w: dict, v: dict) -> str:
+    return f"{c.room['id']}:corner-{short(c.room['id'], w['id'])}-{short(c.room['id'], v['id'])}-diagonal"
+
+
+def corner_item(c: Ctx, w: dict, v: dict, extra: str = "") -> Item:
+    target = corner_target(c, w, v)
+    return Item(
+        targets=[target], rules=["SCAN-01"], conf=None, priority=0, minutes=2,
+        what=f"Corner check where {wall_name(c, w['id'])} meets {wall_name(c, v['id'])}",
+        where=("On the countertop or backsplash, mark 36 in from the corner along one wall and 48 in along "
+               "the other, then measure between the marks. 60 in means square; each ½ in off is about 1°" + extra),
+        current={target: None}, entities=[w["id"], v["id"]])
+
+
+def meeting_walls(c: Ctx) -> list[tuple[dict, dict]]:
+    """Pairs of walls that meet at a corner (ends within 1 in) at roughly a right angle, by ID order."""
+    out = []
+    for w in c.walls.values():
+        for v in c.walls.values():
+            if w["id"] < v["id"] and any(math.dist(p, q) < 1.0 for p in (w["from"], w["to"]) for q in (v["from"], v["to"])) \
+                    and abs((wall_angle(w) - wall_angle(v)) % 180 - 90) <= 5:
+                out.append((w, v))
+    return out
+
+
 def check_squared(c: Ctx, rv: Review) -> None:
     walls = list(c.walls.values())
     if not walls or any(abs(off_axis(wall_angle(w))) > RULES["squared_eps_deg"] for w in walls):
         return
     with_builtins = {f.get("wall") for f in c.fixtures if f["kind"] in BUILT_IN and f.get("wall")}
     open_corners = 0
-    for w in walls:
-        for v in walls:
-            if not (w["id"] < v["id"] and {w["id"], v["id"]} <= with_builtins):
-                continue
-            meets = any(math.dist(p, q) < 1.0 for p in (w["from"], w["to"]) for q in (v["from"], v["to"]))
-            if not meets or abs((wall_angle(w) - wall_angle(v)) % 180 - 90) > 1:
-                continue
-            target = f"{c.room['id']}:corner-{short(c.room['id'], w['id'])}-{short(c.room['id'], v['id'])}-diagonal"
-            if settled(c, target):
-                continue
-            open_corners += 1
-            rv.tape.append(Item(
-                targets=[target], rules=["SCAN-01"], conf=None, priority=0, minutes=2,
-                what=f"Corner check where {wall_name(c, w['id'])} meets {wall_name(c, v['id'])}",
-                where=("On the countertop or backsplash, mark 36 in from the corner along one wall and 48 in along "
-                       "the other, then measure between the marks. 60 in means square; each ½ in off is about 1°"),
-                current={target: None}, entities=[w["id"], v["id"]]))
+    for w, v in meeting_walls(c):
+        if not {w["id"], v["id"]} <= with_builtins or abs((wall_angle(w) - wall_angle(v)) % 180 - 90) > 1:
+            continue
+        if settled(c, corner_target(c, w, v)):
+            continue
+        open_corners += 1
+        rv.tape.append(corner_item(c, w, v))
     rv.flags.append(Flag("INFO", "SCAN-01", c.room["id"],
                          "every wall sits exactly on the house axes, so the scanner squared the room and can't show "
                          f"whether a corner is out of square; {open_corners} corner(s) with built-ins on both walls "
@@ -450,12 +473,18 @@ def resolve_mesh(model_dir: Path, ref: str) -> Path:
     """A mesh path, or an evidence ID whose `path` points at one (relative to the data repo)."""
     p = Path(ref)
     if p.suffix.lower() == ".glb":
-        return p if p.is_absolute() or p.exists() else model_dir / p
-    index = model_dir / "evidence" / "index.yaml"
+        path = p if p.is_absolute() or p.exists() else Path(model_dir) / p
+        if not path.is_file():
+            raise GlbError(f"{ref}: no such file")
+        return path
+    index = Path(model_dir) / "evidence" / "index.yaml"
     for ev in (load_yaml(index) or {}).get("evidence", []) if index.exists() else []:
         if ev["id"] == ref and str(ev.get("path", "")).lower().endswith(".glb"):
-            return model_dir / ev["path"]
-    raise SystemExit(f"--mesh {ref}: not a .glb file or an evidence ID with a .glb path")
+            path = Path(model_dir) / ev["path"]
+            if not path.is_file():
+                raise GlbError(f"{ref}: its file {ev['path']} isn't in the data repo")
+            return path
+    raise GlbError(f"{ref}: not a .glb file or an evidence ID with a .glb path")
 
 
 def _runs(room: dict, fixtures: list[dict], walls: dict[str, dict], room_poly: Polygon) -> list[tuple]:
@@ -485,25 +514,67 @@ def _runs(room: dict, fixtures: list[dict], walls: dict[str, dict], room_poly: P
     return [(wid, level, items, sm.outward_normal(walls[wid], room_poly)) for (wid, level), items in groups.items()]
 
 
-def mesh_checks(model_dir: Path, room: dict, mesh_ref: str, rv: Review) -> None:
+def _fronts(runs: list[tuple], walls: dict[str, dict]) -> list[dict]:
+    """Each run's front as a segment in the room frame, for lining the mesh up (scan_mesh.found_share)."""
     import scan_mesh as sm
+    fronts = []
+    for wid, level, items, out in runs:
+        a, u, inward, _ = sm._wall_frame(walls[wid], out)
+        s0, s1 = min(i["s0"] for i in items), max(i["s1"] for i in items)
+        depth = float(np.median([i["front"] for i in items]))
+        if s1 - s0 < 12:
+            continue
+        z0, z1 = (sm.FRONT_BAND_IN if level == "base"
+                  else (min(i["z0"] for i in items) + 4, max(i["z1"] for i in items) - 4))
+        fronts.append({"a": tuple(a + u * s0 + inward * depth), "b": tuple(a + u * s1 + inward * depth),
+                       "inward": tuple(inward), "z0": z0, "z1": z1})
+    return fronts
+
+
+def _tape_for_run(c: Ctx, rv: Review, wid: str, level: str, items: list[dict], out, what: str, rules: list[str],
+                  numbers: str) -> bool:
+    """One tape item for a run the mesh doubts: wall to front at both ends. False when it's settled or already listed."""
+    import scan_mesh as sm
+    rid = c.room["id"]
+    a, u, inward, _ = sm._wall_frame(c.walls[wid], out)
+    left = np.array([inward[1], -inward[0]])        # facing the wall, the left-hand direction
+    ordered = sorted(items, key=lambda i: (i["s0"] + i["s1"]) * (-1 if u @ left > 0 else 1))
+    first, last = ordered[0]["id"], ordered[-1]["id"]
+    by_id = {fx["id"]: fx for fx in c.fixtures}
+    lt, rt = f"{rid}:{short(rid, first)}-wall-to-face-left", f"{rid}:{short(rid, last)}-wall-to-face-right"
+    if settled(c, lt) and settled(c, rt):
+        return False
+    if any({lt, rt} <= set(t.targets) for t in rv.tape):
+        return False
+    if any(r["wall"] == wid and {i["id"] for i in items} & set(r["items"]) for r in rv.rescans):
+        return False        # the wall is already being rescanned
+    where = ("Standing in the room facing the wall, measure from the wall to the front of the doors at the left end "
+             f"(the {name(by_id[first])}), then at the right end (the {name(by_id[last])}): two numbers. They match "
+             "within ¼ in when the run is square to the wall" + (f". {numbers}" if numbers else ""))
+    rv.tape.append(Item(targets=[lt, rt], rules=rules, conf="M", priority=0, minutes=1.5, current={lt: None, rt: None},
+                        what=f"{cap(what)}: wall to front face", where=where, entities=[first, last, wid]))
+    return True
+
+
+def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
+    import scan_mesh as sm
+    model_dir, room = c.model_dir, c.room
     path = resolve_mesh(model_dir, mesh_ref)
     mesh = sm.load_mesh(path)
-    reg = sm.register(mesh, room)
+    walls, room_poly, fixtures, openings = c.walls, c.poly, c.fixtures, c.openings
+    runs = _runs(room, fixtures, walls, room_poly)
+    reg = sm.register(mesh, room, fronts=_fronts(runs, walls))
     rv.mesh = {"file": path.name, "turn_deg": round(reg.turn_deg, 2), "shift_in": [round(v, 1) for v in reg.shift],
                "within_2in": round(reg.share_within_2in, 2), "walls": {}, "runs": [], "tops": {}}
+    if reg.found_share is not None:
+        rv.mesh["builtins_found"] = round(reg.found_share, 2)
     if not reg.ok:
         rv.flags.append(Flag("INFO", "SCAN-06", room["id"],
-                             f"couldn't line the mesh up with the walls (only {reg.share_within_2in:.0%} of its wall "
-                             "surfaces within 2 in); mesh checks skipped", "none"))
+                             f"couldn't line the mesh up with the walls ({reg.reason}); mesh checks skipped", "none"))
         return
     m = sm.transformed(mesh, reg.turn_deg, reg.shift)
-    walls = {w["id"]: w for w in room.get("walls", [])}
-    room_poly = Polygon(room["polygon"])
-    fixtures = room.get("fixtures", [])
-    openings = room.get("openings", [])
     ceiling = num(room.get("ceiling_height")) or 96.0
-    fits = {}
+    fits: dict[str, sm.WallFit] = {}
     for w in walls.values():
         if math.dist(w["from"], w["to"]) < 24:
             continue
@@ -517,52 +588,53 @@ def mesh_checks(model_dir: Path, room: dict, mesh_ref: str, rv: Review) -> None:
                 rv.flags.append(Flag("INFO", "SCAN-06", w["id"],
                                      f"the mesh has wall {wall_label(w['id'])} {abs(f.offset_in):.1f} in {way} "
                                      "than this scan does", "none"))
-    # SCAN-01: corners the mesh can measure settle (or confirm) the 3-4-5 items
-    for t in [t for t in rv.tape if t.rules == ["SCAN-01"]]:
-        a, b = t.entities
-        fa, fb = fits.get(a), fits.get(b)
-        if fa and fb and fa.reliable and fb.reliable:
-            off = abs(fa.tilt - fb.tilt)
-            if off <= RULES["parallel_deg"]:
-                rv.tape.remove(t)
-                rv.flags.append(Flag("INFO", "SCAN-01", f"{a}/{b}", f"the mesh shows this corner square within "
-                                     f"{off:.2f}°; no 3-4-5 check needed", "none"))
-            else:
-                t.where += f". The mesh scan says about {off:.1f}° out of square"
-                rv.flags.append(Flag("WARN", "SCAN-01", f"{a}/{b}", f"the mesh shows this corner {off:.1f}° out of "
-                                     "square; the 3-4-5 check confirms it", "tape"))
-        else:
-            rv.flags.append(Flag("INFO", "SCAN-01", f"{a}/{b}", "the mesh doesn't show enough of both walls to "
-                                 "measure this corner; the 3-4-5 check stays", "tape"))
+    mesh_corners(c, rv, fits)
     # SCAN-02 / SCAN-06 per run of built-ins
-    for wid, level, items, out in _runs(room, fixtures, walls, room_poly):
+    for wid, level, items, out in runs:
         wf = fits.get(wid)
-        run = sm.measure_run(m, walls[wid], out, items, level, wf.offset_in if wf else 0.0)
+        wall_ok = bool(wf and wf.reliable)
+        run = sm.measure_run(m, walls[wid], out, items, level, wf.offset_in if wall_ok else 0.0)
         if run is None:
             continue
-        depth_mesh = run.front_in - (wf.offset_in if wf else 0.0)
+        # the wall's fitted line at the run's own position, not the wall's median
+        wall_at = wf.offset_at(run.s_mid) if wall_ok else 0.0
+        depth_mesh = run.front_in - wall_at
         depth_model = float(np.median([i["front"] for i in items]))
+        depth_ok = wall_ok and run.reliable
         what = f"{'wall-cabinet' if level != 'base' else 'base'} run on wall {wall_label(wid)}"
         entry = {"wall": wid, "level": level, "items": run.items, "depth_mesh_in": round(depth_mesh, 1),
-                 "depth_model_in": round(depth_model, 1)}
-        if wf and wf.reliable and run.reliable:
+                 "depth_model_in": round(depth_model, 1), "depth_reliable": depth_ok}
+        rules: list[str] = []
+        numbers = ""
+        if depth_ok:
+            numbers = f"The scans put the run {depth_model:.1f} in deep here and {depth_mesh:.1f} in deep in the mesh"
+        if wall_ok and run.reliable:
             rel = run.tilt - wf.tilt
             entry["tilt_vs_wall_deg"] = round(rel, 2)
             if abs(rel) > RULES["parallel_deg"]:
                 rv.flags.append(Flag("WARN", "SCAN-02", wid, f"the mesh shows the {what} {abs(rel):.1f}° off parallel",
-                                     "tape", wid))
+                                     "tape"))
+                rules.append("SCAN-02")
+                numbers = (f"The mesh shows it {abs(rel):.1f}° off parallel to the wall" + (f". {numbers}" if numbers else ""))
             else:
                 rv.flags.append(Flag("INFO", "SCAN-02", wid, f"the mesh shows the {what} parallel to the wall "
                                      f"within {abs(rel):.1f}°", "none"))
-        if abs(depth_mesh - depth_model) > AGREE_IN:
+        if depth_ok and abs(depth_mesh - depth_model) > AGREE_IN:
             rv.flags.append(Flag("INFO", "SCAN-06", wid, f"the scans disagree on the {what}'s depth from the wall: "
-                                 f"{depth_model:.1f} in here, {depth_mesh:.1f} in in the mesh", "none"))
+                                 f"{depth_model:.1f} in here, {depth_mesh:.1f} in in the mesh", "tape"))
+            rules.append("SCAN-06")
+        elif not depth_ok and abs(depth_mesh - depth_model) > AGREE_IN:
+            rv.flags.append(Flag("INFO", "SCAN-06", wid, f"the {what}'s depth from the wall is rough in the mesh (the "
+                                 "wall or the run isn't in clear view), about "
+                                 f"{depth_mesh:.0f} in against {depth_model:.1f} in here; too rough to ask about", "none"))
+        if rules:
+            _tape_for_run(c, rv, wid, level, items, out, what, sorted(set(rules)), numbers)
         rv.mesh["runs"].append(entry)
         for r in rv.rescans:
             if r["wall"] == wid and set(run.items) & set(r["items"]):
-                r["why"] += (f". The mesh scan has the {what} {depth_mesh:.1f} in deep"
-                             + (f" and parallel within {abs(entry['tilt_vs_wall_deg']):.1f}°"
-                                if "tilt_vs_wall_deg" in entry and abs(entry["tilt_vs_wall_deg"]) <= RULES["parallel_deg"] else ""))
+                r["why"] += (f". The mesh scan has the {what} {depth_mesh:.1f} in deep" if depth_ok else "") \
+                    + (f"{' and' if depth_ok else '. The mesh scan has it'} parallel within {abs(entry['tilt_vs_wall_deg']):.1f}°"
+                       if "tilt_vs_wall_deg" in entry and abs(entry["tilt_vs_wall_deg"]) <= RULES["parallel_deg"] else "")
     # SCAN-06: countertop heights of islands and peninsulas
     for fx in fixtures:
         if fx["kind"] not in ("island", "peninsula"):
@@ -573,12 +645,70 @@ def mesh_checks(model_dir: Path, room: dict, mesh_ref: str, rv: Review) -> None:
         if top is None or h is None:
             continue
         rv.mesh["tops"][fx["id"]] = round(top, 1)
-        if abs(top - h) > AGREE_IN:
-            rv.flags.append(Flag("INFO", "SCAN-06", fx["id"], f"the scans disagree on the {name(fx)} height: "
-                                 f"{h:.1f} in here, {top:.1f} in in the mesh", "tape"))
-            for t in rv.tape:
-                if f"{fx['id']}.height" in t.targets:
-                    t.where += f". The mesh scan says {top:.1f} in"
+        target = f"{fx['id']}.height"
+        if abs(top - h) <= AGREE_IN or settled(c, target, fx.get("height")):
+            continue
+        existing = [t for t in rv.tape if target in t.targets]
+        for t in existing:
+            t.where += f". The mesh scan says {top:.1f} in"
+        if not existing:
+            rv.tape.append(Item(targets=[target], rules=["SCAN-06"], conf=conf_of(fx.get("height"), fx.get("prov"), room.get("prov")),
+                                priority=0, minutes=1, current={target: round(h, 2)}, entities=[fx["id"]],
+                                what=f"{cap(name(fx))}: height", where=f"Floor to the top of the countertop. The scan says "
+                                f"{h:.1f} in; the mesh says {top:.1f} in"))
+        rv.flags.append(Flag("INFO", "SCAN-06", fx["id"], f"the scans disagree on the {name(fx)} height: "
+                             f"{h:.1f} in here, {top:.1f} in in the mesh", "tape"))
+
+
+def mesh_corners(c: Ctx, rv: Review, fits: dict) -> None:
+    """SCAN-01 from the mesh: every corner whose two walls it measures clearly; the 3-4-5 items follow."""
+    rid = c.room["id"]
+    with_builtins = {f.get("wall") for f in c.fixtures if f["kind"] in BUILT_IN and f.get("wall")}
+    limit = RULES["corner_deg"]
+    for w, v in meeting_walls(c):
+        a, b = w["id"], v["id"]
+        target = corner_target(c, w, v)
+        item = next((t for t in rv.tape if t.rules == ["SCAN-01"] and set(t.entities) == {a, b}), None)
+        fa, fb = fits.get(a), fits.get(b)
+        if not (fa and fb and fa.reliable and fb.reliable):
+            if item:
+                rv.flags.append(Flag("INFO", "SCAN-01", f"{a}/{b}", "the mesh doesn't show enough of both walls to "
+                                     "measure this corner; the 3-4-5 check stays", "tape"))
+            continue
+        model_dev = (wall_angle(v) - wall_angle(w)) % 180 - 90          # this scan's corner, off 90°
+        mesh_dev = model_dev + (fb.tilt - fa.tilt)
+        mesh_dev = (mesh_dev + 90) % 180 - 90
+        out = abs(mesh_dev)
+        squared = abs(model_dev) <= RULES["squared_eps_deg"]
+        compare = "" if squared else f"; this scan has it at {90 + model_dev:.1f}°"
+        both = {a, b} <= with_builtins
+        disagree = not squared and abs(mesh_dev - model_dev) > limit
+        if out > limit or disagree:
+            note = (f"The mesh scan says about {out:.1f}° out of square" if out > limit else
+                    f"The mesh scan says it is square, but this scan has it {abs(model_dev):.1f}° out")
+            if item:
+                item.where += f". {note}"
+            elif both and not settled(c, target):
+                rv.tape.append(corner_item(c, w, v, f". {note}"))
+                item = rv.tape[-1]
+            tail = "; the 3-4-5 check confirms it" if item else ""
+            if out > limit:
+                detail = f"the mesh shows this corner {90 + mesh_dev:.1f}° ({out:.1f}° out of square){compare}{tail}"
+            else:
+                detail = f"the mesh shows this corner square within {out:.2f}°{compare}; the two scans disagree{tail}"
+            rv.flags.append(Flag("WARN", "SCAN-01", f"{a}/{b}", detail, "tape" if item else "none"))
+        else:
+            if item:
+                rv.tape.remove(item)
+            rv.flags.append(Flag("INFO", "SCAN-01", f"{a}/{b}", f"the mesh shows this corner square within "
+                                 f"{out:.2f}°" + ("; no 3-4-5 check needed" if item else ""), "none"))
+    # the model check's count of corners still needing a 3-4-5 check
+    left = sum(1 for t in rv.tape if t.rules == ["SCAN-01"])
+    for f in rv.flags:
+        if f.code == "SCAN-01" and f.where == rid and "scanner squared the room" in f.detail:
+            f.detail = f.detail.split("; ")[0] + (f"; {left} corner(s) with built-ins on both walls still need a "
+                                                  "3-4-5 check after the mesh checks")
+            f.ask = "tape" if left else "none"
 
 
 # --------------------------------------------------------------------------- review
@@ -600,7 +730,7 @@ def review(model_dir: Path, room_id: str, mesh: str | None = None) -> Review:
     check_labels(c, rv, {x["remove_opening"] for x in rv.lessons})
     group_runs(c, rv)
     if mesh:
-        mesh_checks(c.model_dir, c.room, mesh, rv)
+        mesh_checks(c, mesh, rv)
     return rv
 
 
@@ -639,11 +769,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--format", choices=("md", "json"), default="md")
     ap.add_argument("--apply-lessons", action="store_true", help="re-apply owner corrections a re-import undid")
     args = ap.parse_args(argv)
-    rv = review(args.model_dir, args.room, args.mesh)
-    if args.apply_lessons:
-        n = apply_lessons(args.model_dir, args.room, rv)
-        print(f"re-applied {n} correction(s) to rooms/{args.room}.yaml", file=sys.stderr)
+    try:
         rv = review(args.model_dir, args.room, args.mesh)
+        if args.apply_lessons:
+            n = apply_lessons(args.model_dir, args.room, rv)
+            print(f"re-applied {n} correction(s) to rooms/{args.room}.yaml", file=sys.stderr)
+            rv = review(args.model_dir, args.room, args.mesh)
+    except GlbError as e:
+        print(f"scan_review: --mesh {e}", file=sys.stderr)
+        return 2
     print(json.dumps(to_dict(rv), indent=1) if args.format == "json" else to_markdown(rv), end="")
     return 0
 

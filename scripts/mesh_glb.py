@@ -1,9 +1,10 @@
 """Minimal reader and writer for binary glTF (.glb) triangle meshes, with numpy only.
 
 Reads what mesh scanners such as Polycam export: one scene, nodes with optional matrix or
-TRS transforms, triangle primitives (mode 4) with float32 POSITION and optional indices.
+TRS transforms, triangle-list primitives (mode 4) with float32 POSITION and optional indices.
 Textures, normals and UVs are ignored. Compressed meshes (KHR_draco_mesh_compression,
-EXT_meshopt_compression) aren't supported and are refused with a clear message.
+EXT_meshopt_compression, KHR_mesh_quantization), triangle strips and fans, and files that
+aren't binary glTF 2.0 are refused with a one-line GlbError.
 
 glTF units are meters with +Y up. `read_glb` returns world-space vertices (meters) and
 triangle indices. `write_glb` exists for tests (synthetic scans) and writes the same subset.
@@ -22,8 +23,11 @@ WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 UNSUPPORTED = {"KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_mesh_quantization"}
 
 
+MODE_NAMES = {0: "points", 1: "lines", 2: "line loops", 3: "line strips", 5: "triangle strips", 6: "triangle fans"}
+
+
 class GlbError(ValueError):
-    pass
+    """A mesh file (or reference) that can't be read; the message is one line for the owner."""
 
 
 def _chunks(data: bytes) -> tuple[dict, bytes]:
@@ -58,12 +62,12 @@ def _accessor(gl: dict, binary: bytes, index: int) -> np.ndarray:
     count = acc["count"]
     start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
     stride = view.get("byteStride") or dtype.itemsize * width
-    if stride == dtype.itemsize * width:
-        arr = np.frombuffer(binary, dtype=dtype, count=count * width, offset=start).reshape(count, width)
-    else:   # interleaved
-        rows = np.frombuffer(binary, dtype=np.uint8, count=stride * (count - 1) + dtype.itemsize * width, offset=start)
-        arr = np.stack([np.frombuffer(rows[i * stride: i * stride + dtype.itemsize * width].tobytes(), dtype=dtype)
-                        for i in range(count)])
+    need = start + stride * (count - 1) + dtype.itemsize * width if count else start
+    if need > len(binary):
+        raise GlbError("the .glb's data runs past the end of its binary chunk (truncated file?)")
+    # a strided view handles tightly packed and interleaved attributes alike
+    arr = np.ndarray(shape=(count, width), dtype=dtype, buffer=binary, offset=start,
+                     strides=(stride, dtype.itemsize))
     return arr
 
 
@@ -88,34 +92,65 @@ def _matrix(node: dict) -> np.ndarray:
     return m
 
 
+def _scene_roots(gl: dict) -> list[int]:
+    if gl.get("scenes"):
+        return list(gl["scenes"][gl.get("scene", 0)].get("nodes", []))
+    children = {c for n in gl.get("nodes", []) for c in n.get("children", [])}
+    return [i for i in range(len(gl.get("nodes", []))) if i not in children]      # no scene: the nodes nobody owns
+
+
 def read_glb(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """World-space vertices (n, 3) in meters (+Y up) and triangles (m, 3) of every mesh in the scene."""
-    gl, binary = _chunks(Path(path).read_bytes())
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        raise GlbError(f"can't read {Path(path).name}: {e.strerror or e}") from e
+    try:
+        return _read(data)
+    except GlbError:
+        raise
+    except (KeyError, IndexError, TypeError, ValueError, struct.error, UnicodeDecodeError) as e:
+        raise GlbError(f"{Path(path).name} isn't a readable .glb ({type(e).__name__}: {e})") from e
+
+
+def _read(data: bytes) -> tuple[np.ndarray, np.ndarray]:
+    gl, binary = _chunks(data)
     bad = UNSUPPORTED & set(gl.get("extensionsRequired", []) + gl.get("extensionsUsed", []))
     if bad:
         raise GlbError(f"compressed meshes aren't supported ({', '.join(sorted(bad))}); export uncompressed GLB")
-    scene = gl.get("scenes", [{}])[gl.get("scene", 0)] if gl.get("scenes") else {"nodes": list(range(len(gl.get("nodes", []))))}
     verts, faces, base = [], [], 0
-    stack = [(n, np.eye(4)) for n in scene.get("nodes", [])]
+    seen: set[int] = set()
+    modes: set[int] = set()
+    stack = [(n, np.eye(4)) for n in reversed(_scene_roots(gl))]       # popped in the file's order
     while stack:
         ni, parent = stack.pop()
+        if ni in seen:
+            continue
+        seen.add(ni)
         node = gl["nodes"][ni]
         world = parent @ _matrix(node)
-        stack.extend((c, world) for c in node.get("children", []))
+        stack.extend((c, world) for c in reversed(node.get("children", [])))
         if "mesh" not in node:
             continue
         for prim in gl["meshes"][node["mesh"]]["primitives"]:
-            if prim.get("mode", 4) != 4:
-                continue        # points and lines carry no surfaces
+            mode = prim.get("mode", 4)
+            if mode != 4:
+                modes.add(mode)
+                continue
             pos = _accessor(gl, binary, prim["attributes"]["POSITION"]).astype(float)
             idx = (_accessor(gl, binary, prim["indices"]).reshape(-1).astype(np.int64) if "indices" in prim
                    else np.arange(len(pos), dtype=np.int64))
+            if len(idx) % 3:
+                raise GlbError("a triangle list's index count isn't a multiple of 3")
             pos = (np.c_[pos, np.ones(len(pos))] @ world.T)[:, :3]
             verts.append(pos)
             faces.append(idx.reshape(-1, 3) + base)
             base += len(pos)
-    if not verts:
-        raise GlbError("no triangle meshes in the scene")
+    surfaces = modes & {5, 6}
+    if surfaces or not verts:
+        found = ", ".join(MODE_NAMES.get(m, f"mode {m}") for m in sorted(surfaces or modes))
+        raise GlbError("only triangle lists (mode 4) are supported" + (f"; found {found}" if found else
+                                                                       "; this file has none"))
     return np.vstack(verts), np.vstack(faces)
 
 

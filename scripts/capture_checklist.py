@@ -57,6 +57,7 @@ PLAIN = {"base-cabinet": "counter", "refrigerator": "fridge", "range": "range", 
          "island": "island", "peninsula": "peninsula"}
 BUILT_IN = {"base-cabinet", "sink", "dishwasher", "range", "refrigerator", "wall-cabinet", "tall-cabinet",
             "pantry", "wall-oven", "cooktop", "wine-cooler", "freezer", "hood", "microwave"}
+APPLIANCE_DOOR_KINDS = {"dishwasher", "range", "wall-oven", "refrigerator", "freezer"}   # KIT-13 reads their `door` block
 FACE = {"refrigerator": "the fridge door face (not the handle)", "range": "the oven door face",
         "dishwasher": "the dishwasher door face", "wall-oven": "the oven door face"}
 
@@ -303,6 +304,51 @@ def doorways(room, zone_poly, openings, walls, fixtures) -> list[Item]:
     return items
 
 
+def door_swings(room, zone_poly, openings, walls, fixtures) -> list[Item]:
+    """Doors whose swing isn't recorded (a DOOR-01 SKIP): which way they open and which side they're hinged."""
+    items = []
+    for o in openings:
+        swing = o.get("swing") or {}
+        if o["kind"] != "door" or (swing.get("into") and swing.get("hinge")) or o["wall"] not in walls:
+            continue
+        (ax, ay), (bx, by) = walls[o["wall"]]["from"], walls[o["wall"]]["to"]
+        L = math.hypot(bx - ax, by - ay)
+        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
+        if not zone_poly.buffer(6).covers(Point(ax + (bx - ax) * t, ay + (by - ay) * t)):
+            continue
+        target = f"{o['id']}.swing"
+        items.append(Item(
+            targets=[target], what=f"Door swing on wall {wall_label(o['wall'])}{wall_hint(o['wall'], fixtures, openings, walls)}",
+            where=(f"Which way does the door on wall {wall_label(o['wall'])} open (into this room or away), and which "
+                   "side is the hinge as you face it from here?"),
+            rules=["DOOR-01"], conf=None, priority=1, minutes=0.5, tightness=1000, entities=[o["id"]]))
+    return items
+
+
+def appliance_doors(room, fixtures, walls, openings, shapes, zone_poly) -> list[Item]:
+    """Appliances whose door isn't recorded (a KIT-13 SKIP): the door type and how far it reaches when fully open."""
+    from scan_review import Ctx as SRCtx, where_is
+    ctx = SRCtx(model_dir=Path("."), room=room, walls=walls, fixtures=room.get("fixtures", []), openings=openings,
+                poly=Polygon(room["polygon"]), done=set())
+    items = []
+    for f in fixtures:
+        door = f.get("door") if isinstance(f.get("door"), dict) else {}
+        if f["kind"] not in APPLIANCE_DOOR_KINDS or door.get("type") == "none":
+            continue
+        if door.get("type") and num(door.get("swing_depth")) is not None:
+            continue
+        who = where_is(ctx, f)
+        who = who.removeprefix("the ")
+        who = who[:1].upper() + who[1:]
+        target = f"{f['id']}.door"
+        items.append(Item(
+            targets=[target], what=f"{PLAIN.get(f['kind'], f['kind'])} door".capitalize(),
+            where=(f"{who}: door type (drop-down, side-hinged left or right, french or drawer) and how far it reaches "
+                   "into the room when fully open."),
+            rules=["KIT-13"], conf=None, priority=1, minutes=1, tightness=1001, entities=[f["id"]]))
+    return items
+
+
 def ceiling(room, zone_name) -> list[Item]:
     value = room.get("ceiling_height")
     conf = conf_of(value, room["prov"])
@@ -506,6 +552,8 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + missing_sink(room, all_fx)
              + doorways(room, zone_poly, openings, walls, all_fx)
              + ceiling(room, zone_name)
+             + door_swings(room, zone_poly, openings, walls, all_fx)
+             + appliance_doors(room, fixtures, walls, openings, shapes, zone_poly)
              + island_size(room, fixtures, done)
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})

@@ -126,3 +126,74 @@ def test_partly_taped_item_only_asks_for_the_rest(house):
     isl = items_by_what(house)["Island height"]          # the title follows what is left to measure
     assert isl["targets"] == ["kitchen-island.height"]
     assert isl["where"] == "Floor to the top of the countertop."
+
+
+# --------------------------------------------------------------------------- missing data the rules need (DOOR-01, KIT-13 SKIPs)
+
+def _items(house, **kw):
+    return cc.build(house, "kitchen", **kw)["items"]
+
+
+def _drop_swing(d):
+    next(o for o in d["openings"] if o["id"] == "kitchen-w1-door1").pop("swing")
+
+
+def test_door_with_no_swing_becomes_a_capture_item(house):
+    from conftest import edit_yaml
+    edit_yaml(house / "rooms/kitchen.yaml", _drop_swing)
+    (it,) = [i for i in _items(house) if i["targets"] == ["kitchen-w1-door1.swing"]]
+    assert it["rules"] == ["DOOR-01"] and it["conf"] is None and it["entities"] == ["kitchen-w1-door1"]
+    assert it["where"] == ("Which way does the door on wall W1 open (into this room or away), and which side is the "
+                           "hinge as you face it from here?")
+
+
+def test_appliance_with_no_door_data_becomes_a_capture_item(house):
+    from conftest import edit_yaml
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-dishwasher").pop("door"))
+    (it,) = [i for i in _items(house) if i["targets"] == ["kitchen-dishwasher.door"]]
+    assert it["rules"] == ["KIT-13"] and it["conf"] is None
+    assert it["where"].startswith("Dishwasher on wall W3") and "door type" in it["where"] and "fully open" in it["where"]
+    assert "kitchen-dishwasher" not in it["where"]
+
+
+def test_door_type_without_a_depth_still_asks_and_type_none_does_not(house):
+    from conftest import edit_yaml
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-range").update(door={"type": "drop-down"}))
+    assert any(i["targets"] == ["kitchen-range.door"] for i in _items(house))
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-range").update(door={"type": "none"}))
+    assert not any(i["targets"] == ["kitchen-range.door"] for i in _items(house))
+
+
+def test_recorded_door_data_settles_the_items():
+    targets = {t for i in cc.build(SAMPLE, "kitchen")["items"] for t in i["targets"]}
+    assert not {t for t in targets if t.endswith(".swing") or t.endswith(".door")}
+
+
+def test_missing_data_items_sit_above_ordinary_low_confidence_items_and_below_scan_review_items(house):
+    from conftest import edit_yaml
+    edit_yaml(house / "rooms/kitchen.yaml", _drop_swing)
+    items = _items(house)
+    mine = next(n for n, i in enumerate(items) if i["targets"] == ["kitchen-w1-door1.swing"])
+    assert all(i["conf"] is None for i in items[:mine + 1]) and any(i["conf"] for i in items[mine + 1:])
+    reviewed = _items(house, scan_review=True)
+    pos = {t: n for n, i in enumerate(reviewed) for t in i["targets"]}
+    scan = [n for n, i in enumerate(reviewed) if any(r.startswith("SCAN-") for r in i["rules"])]
+    if scan:
+        assert max(scan) < pos["kitchen-w1-door1.swing"]
+
+
+def test_many_missing_data_items_keep_the_cap_of_ten(house):
+    from conftest import edit_yaml
+
+    def many(d):
+        d["openings"] += [{"id": f"kitchen-w1-extra{i}", "kind": "door", "wall": "kitchen-w1", "offset": 60 + 8 * i, "width": 6}
+                          for i in range(14)]
+        for f in d["fixtures"]:
+            f.pop("door", None)
+    edit_yaml(house / "rooms/kitchen.yaml", many)
+    items = _items(house)
+    assert len(items) == 10
+    ranks = [(i["conf"] is not None) for i in items]
+    assert ranks == sorted(ranks)

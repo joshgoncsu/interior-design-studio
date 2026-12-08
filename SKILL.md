@@ -78,6 +78,14 @@ After every scan import, run the scan review (CAP-52, SPEC §6.2): `scripts/scan
 
 If a Haiku result fails its contract or comes back with low confidence, retry it once, then escalate to Sonnet.
 
+**Hand work down (SPEC §4.3, Delegation).** As the orchestrator, keep only what needs your judgment: talking with the owner, question cards, design calls, SPEC.md, briefing helpers and checking their work, data-repo commits, and small follow-ups of about 30 lines or less. Everything else goes to the lowest model that can do it:
+- code for a phase task, and fixes for a reviewer's findings → `builder` (Sonnet), one brief per branch;
+- extraction from photos and documents, lookups, arithmetic checks → Haiku;
+- research and layout drafts → Sonnet;
+- every PR or proposal → a fresh `reviewer` (Opus) that didn't do the work.
+
+A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built.
+
 ## Session commands (SPEC §9)
 
 | Command | Does | From |

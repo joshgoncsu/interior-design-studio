@@ -1,6 +1,6 @@
 # Interior Design Studio: SPEC v1.5 (draft)
 
-**Status:** v1.5 draft (scan review thresholds, as built). Merging its PR is the owner's approval. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
+**Status:** v1.5 draft (scan review thresholds, as built; delegation rule). Merging its PR is the owner's approval. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -81,6 +81,12 @@ capture (scan · photos · tape · documents)
 | Reviewing proposals and PRs | Opus, fresh context |
 
 **Escalation [DEF]:** if a Haiku result fails the schema or comes back with low confidence, it is retried once and then escalated to Sonnet.
+
+**Delegation [D]** (owner, 2026-12-07): the orchestrator hands work to the lowest model in the table that can do it, and does itself only what needs its judgment.
+- **The orchestrator keeps:** conversation with the owner and question cards; design judgment and decisions; owning SPEC.md; briefing helpers and checking what they return; merging and committing to the data repo; small follow-ups (about 30 lines or less, such as a wording fix or a one-line bug found while checking a helper's work).
+- **It hands off:** writing or fixing code for a phase task, and acting on a reviewer's findings, to `builder` (Sonnet); pulling data out of photos and documents, lookups and arithmetic checks to Haiku; drafting layouts and research to Sonnet; every review of a PR or proposal to `reviewer` (Opus, fresh context, never the agent that did the work).
+- **Each hand-off is a written brief:** the task, the SPEC sections, the files to touch, what "done" means (tests, validator, privacy guard), and what the helper must not touch (the data repo, other branches).
+- **PR descriptions say who did what:** which parts a helper built, and which rounds of review ran.
 
 ### 4.4 Write and merge rules [DEF]
 - Only the orchestrator commits to the data repo's `main`. Workers return patches.
@@ -577,3 +583,4 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - §6.2 and §6: new CAP-52, scan review, in the MVP as Phase 2b (§12), with checks SCAN-01 to SCAN-06 and golden test GT-15 (§11.1). The owner asked for it after spotting cabinets that looked crooked in the viewer mockups; a mesh scan of the same room showed they weren't.
   - §16: defaults 15 (scan review) and 16 (viewer snapshot). §17: the scope-creep row counts CAP-52.
 - **v1.5 draft** (2026-12-07): §6.2 as built and run on the first real scan. SCAN-01: a scan whose walls all sit on the house axes gets a 3-4-5 tape item per corner with built-ins on both walls. SCAN-02: boxes turned more than 15° are deliberate. SCAN-03: refrigerators 2 in; wall cabinets, hoods and microwaves 0.5 in; everything else 1 in. SCAN-04: the full table moves to `rules/scan.yaml` (door widths 23.5–36.5 in, or 46–74 in for double doors; higher and deeper wall cabinets over a refrigerator, range or cooktop). SCAN-05: its three concrete triggers. Three or more doubtful built-ins on one wall make a rescan request; taped values settle flags; lessons need an action and never remove taped items. Phase 2b is built in two parts (model checks, then mesh checks).
+  - §4.3: delegation rule (owner request, 2026-12-07): the orchestrator keeps the owner conversation, judgment, SPEC.md, briefing and checking helpers, and small follow-ups; code and review fixes go to `builder` (Sonnet), extraction and lookups to Haiku, research and layout drafts to Sonnet, reviews to a fresh Opus `reviewer`.

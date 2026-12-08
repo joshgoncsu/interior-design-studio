@@ -195,7 +195,7 @@ def test_lessons_never_remove_taped_openings_or_act_without_an_action(house):
             {**tv_lesson([84.0, 144.0], 48), "id": "lesson-broken", "match": {"room": "kitchen"}})
     rv = sr.review(house, "kitchen")
     details = {f.where: f.detail for f in rv.flags if f.code == "LESSON"}
-    assert "has tape values" in details["kitchen-w3-win1"]
+    assert "has measured values" in details["kitchen-w3-win1"]
     assert "action must be" in details["lesson-size"] and "match is missing" in details["lesson-broken"]
     assert rv.lessons == []
     assert sr.apply_lessons(house, "kitchen", rv) == 0
@@ -244,3 +244,165 @@ def test_the_viewer_snapshot_carries_the_scan_items():
     corner = [it for it in items if it["rules"] == ["SCAN-01"]]
     assert len(corner) == 1 and set(corner[0]["entities"]) == {"kitchen-w2", "kitchen-w3"}
 
+
+
+# --------------------------------------------------------------------------- review round 2
+
+def test_same_kind_built_ins_on_one_wall_are_told_apart(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1", "kitchen-base-n2"], 1.5, 2.5))
+    rv = sr.review(house, "kitchen")
+    names = [t.what for t in rv.tape if t.rules and t.rules != ["SCAN-01"]]
+    assert len(names) == 2 and len(set(names)) == 2
+    n1 = next(t.what for t in rv.tape if "kitchen-base-n1" in t.entities)
+    n2 = next(t.what for t in rv.tape if "kitchen-base-n2" in t.entities)
+    # wall W3 starts at the corner with wall W2, so the east cabinet (offset 24) is first
+    assert "42-in one, 1st from the corner with wall W2" in n1
+    assert "42-in one, 2nd from the corner with wall W2" in n2
+    # a lone item keeps today's plain text
+    c = sr.context(house, "kitchen")
+    assert sr.where_is(c, next(f for f in c.fixtures if f["id"] == "kitchen-sink")) == "sink on wall W3 (behind the sink)"
+
+
+def test_wall_cabinets_over_the_fridge_or_range_are_named_by_what_they_hang_over(house):
+    def two(d):
+        d["fixtures"].append({"id": "kitchen-wall-e1", "kind": "wall-cabinet", "wall": "kitchen-w2", "offset": 6,
+                              "width": 36, "depth": 12, "height": 30, "mount_height": 54})
+        d["fixtures"].append({"id": "kitchen-wall-e2", "kind": "wall-cabinet", "wall": "kitchen-w2", "offset": 100,
+                              "width": 30, "depth": 12, "height": 30, "mount_height": 54})
+    edit_yaml(house / "rooms/kitchen.yaml", two)
+    c = sr.context(house, "kitchen")
+    by_id = {f["id"]: f for f in c.fixtures}
+    assert sr.where_is(c, by_id["kitchen-wall-e1"]).endswith("the one over the fridge")
+    assert sr.where_is(c, by_id["kitchen-wall-e2"]).endswith("the 30-in one, 2nd from the corner with wall W1")
+    assert sr.where_is(c, by_id["kitchen-wall-e1"]) != sr.where_is(c, by_id["kitchen-wall-e2"])
+
+
+def test_rescan_reasons_and_bump_out_questions_tell_twins_apart(house):
+    def odd(d):
+        place(d, RUN_W3, 1.5, 2.5)                       # four doubtful built-ins on W3: a rescan request
+        next(f for f in d["fixtures"] if f["id"] == "kitchen-base-n2")["position"][1] += 5.5   # reaches 3 in into w3
+    edit_yaml(house / "rooms/kitchen.yaml", odd)
+    rv = sr.review(house, "kitchen")
+    why = rv.rescans[0]["why"]
+    assert "1st from the corner with wall W2" in why and "2nd from the corner with wall W2" in why
+    q = next(q for q in rv.questions if q["about"] == "kitchen-base-n2")
+    assert "42-in one, 2nd from the corner with wall W2" in q["question"]
+
+
+def test_scan_03_uses_a_signed_distance(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1"], 0, -1.5))   # back 1.5 in into w3
+    rv = sr.review(house, "kitchen")
+    flag = next(f for f in rv.flags if f.code == "SCAN-03")
+    assert "reaches 1.5 in into wall W3" in flag.detail and "stands" not in flag.detail and flag.ask == "tape"
+    assert any("kitchen-base-n1" in t.entities for t in rv.tape)
+    import shutil
+    shutil.copytree(SAMPLE, house.parent / "house2")
+    edit_yaml(house.parent / "house2/rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1"], 0, 2.5))
+    flag = next(f for f in sr.review(house.parent / "house2", "kitchen").flags if f.code == "SCAN-03")
+    assert "stands 2.5 in off wall W3" in flag.detail
+
+
+BAD_LESSONS = {
+    "no id": {"id": None}, "numeric id": {"id": 7}, "missing id": {"id": "__drop__"},
+    "width text": {"match": {"room": "kitchen", "opening_kind": "window", "center": [1, 2], "width_in": "wide"}},
+    "center text": {"match": {"room": "kitchen", "opening_kind": "window", "center": ["a", "b"], "width_in": 40}},
+    "center short": {"match": {"room": "kitchen", "opening_kind": "window", "center": [1], "width_in": 40}},
+    "tol text": {"match": {"room": "kitchen", "opening_kind": "window", "center": [1, 2], "width_in": 40, "tol_in": "x"}},
+    "room number": {"match": {"room": 3, "opening_kind": "window", "center": [1, 2], "width_in": 40}},
+    "kind list": {"match": {"room": "kitchen", "opening_kind": ["window"], "center": [1, 2], "width_in": 40}},
+    "match list": {"match": [1, 2]},
+}
+
+
+def test_lessons_with_the_wrong_types_are_reported_not_crashed_on(house):
+    import build_snapshot as bs
+    entries = []
+    for key, change in BAD_LESSONS.items():
+        entry = tv_lesson([120.0, 0.0], 40)
+        entry.update(change)
+        if entry.get("id") == "__drop__":
+            del entry["id"]
+        assert sr.lesson_problem(entry), key
+        entries.append(entry)
+    entries.append("not a mapping")
+    lessons(house, *entries)
+    rv = sr.review(house, "kitchen")
+    assert len([f for f in rv.flags if f.code == "LESSON"]) == len(entries) and rv.lessons == []
+    assert cc.build(house, "kitchen", scan_review=True)["items"]
+    assert bs.build(house, built="2026-01-12")["checklists"]["kitchen"]["items"]
+    assert sr.lesson_problem(tv_lesson([120.0, 0.0], 40)) is None
+
+
+def test_zone_focus_needs_a_real_stretch_of_wall_not_a_touching_end(house):
+    def zone(d):                      # a sliver that reaches within 6 in of w2 along only about 9 in of it
+        next(z for z in d["zones"] if z["id"] == "kitchen-eat")["polygon"] = [[110, 60], [110, 100], [164, 100]]
+    edit_yaml(house / "rooms/kitchen.yaml", zone)
+    focus = cc.build(house, "kitchen", zone_id="kitchen-eat", scan_review=True)
+    assert not [it for it in focus["items"] if it["rules"] == ["SCAN-01"]]
+    # the sample's own seating zone, which sits on wall w1, still gets w1's items
+    def wide(d):
+        next(z for z in d["zones"] if z["id"] == "kitchen-eat")["polygon"] = [[110, 60], [110, 100], [168, 100]]
+    edit_yaml(house / "rooms/kitchen.yaml", wide)       # now it runs the full width to w2
+    assert [it for it in cc.build(house, "kitchen", zone_id="kitchen-eat", scan_review=True)["items"]
+            if it["rules"] == ["SCAN-01"]]
+
+
+def test_an_item_that_gives_up_a_target_stops_asking_for_it(house):
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-island").update(height=38.5))
+    merged = cc.build(house, "kitchen", scan_review=True)
+    size = next(it for it in merged["items"] if it["what"] == "Island size and height")
+    assert "kitchen-island.height" not in size["targets"]
+    assert "top of the countertop" not in size["where"] and "height" not in size["where"].lower()
+    assert size["where"] == "Countertop length, then countertop width."
+    assert "parts" not in size and "tail" not in size
+    # the wall-to-face item (left and right ends) drops one end the same way
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1"], 0, 2.5))
+    it = next(t for t in sr.review(house, "kitchen").tape if "kitchen-base-n1" in t.entities)
+    assert "left end, then" in it.where and "(two numbers)" in it.where
+    it.drop_targets({"kitchen:base-n1-wall-to-face-left"})
+    assert it.where == "Measure from the wall to the front of the doors at the right end."
+    assert it.targets == ["kitchen:base-n1-wall-to-face-right"]
+
+
+def answers(house, *entries, raw=None):
+    (house / "decisions").mkdir(exist_ok=True)
+    path = house / "decisions/scan-answers.yaml"
+    path.write_text(raw if raw is not None else yaml.safe_dump({"answers": list(entries)}))
+
+
+def fireplace_window(d):
+    d["fixtures"].append({"id": "kitchen-fireplace", "kind": "fireplace", "wall": "kitchen-w1", "offset": 60,
+                          "width": 50, "depth": 20, "height": 50})
+    d["openings"].append({"id": "kitchen-w1-win9", "kind": "window", "wall": "kitchen-w1", "offset": 65,
+                          "width": 40, "sill": 56, "head": 90})
+
+
+def test_an_answered_fact_question_is_not_asked_again(house):
+    edit_yaml(house / "rooms/kitchen.yaml", fireplace_window)
+    assert len(sr.review(house, "kitchen").questions) == 1
+    answers(house, {"about": "kitchen-w1-win9", "check": "SCAN-05", "answer": "A real window",
+                    "date": "2026-01-13", "source": "ev-tape-sample"})
+    rv = sr.review(house, "kitchen")
+    assert rv.questions == [] and sr.to_cards(rv) == []
+    flag = next(f for f in rv.flags if f.where == "kitchen-w1-win9")
+    assert flag.severity == "INFO" and flag.ask == "none" and "answered 2026-01-13: A real window" in flag.detail
+    # an unquoted YAML date works too, and an answer about something else doesn't settle this one
+    answers(house, raw="answers:\n  - {about: kitchen-w1-win9, check: SCAN-05, answer: A TV, date: 2026-01-13, source: ev-x}\n")
+    assert sr.review(house, "kitchen").questions == []
+    answers(house, {"about": "kitchen-w1-win9", "check": "SCAN-04", "answer": "x", "date": "2026-01-13", "source": "e"})
+    assert len(sr.review(house, "kitchen").questions) == 1
+
+
+def test_bad_answer_entries_become_warnings_not_crashes(house):
+    edit_yaml(house / "rooms/kitchen.yaml", fireplace_window)
+    good = {"about": "kitchen-w1-win9", "check": "SCAN-05", "answer": "A real window", "date": "2026-01-13", "source": "e"}
+    answers(house, "oops", {**good, "about": 5}, {**good, "date": "last week"}, {**good, "answer": ""},
+            {k: v for k, v in good.items() if k != "source"}, good)
+    rv = sr.review(house, "kitchen")
+    assert len([f for f in rv.flags if f.code == "ANSWER"]) == 5 and all(f.severity == "WARN" for f in rv.flags if f.code == "ANSWER")
+    assert rv.questions == []                              # the one good entry still counts
+    for raw in ("answers: [unclosed", "answers: 7\n", "- just\n- a list\n"):
+        answers(house, raw=raw)
+        rv = sr.review(house, "kitchen")
+        assert [f.code for f in rv.flags if f.code == "ANSWER"] == ["ANSWER"] and len(rv.questions) == 1

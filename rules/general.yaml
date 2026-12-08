@@ -23,19 +23,22 @@ rules:
   - id: WIN-01
     name: Access to operable windows
     applies: item
-    min_in: 24              # planhaus 60 cm; below -> ERROR (window blocked)
+    min_in: 24              # planhaus 60 cm; the clear approach below this is a WARN (it is no longer an ERROR)
     ideal_in: 30            # planhaus 75 cm; below -> WARN
     approach_width_in: 24   # how wide the clear stretch in front of the window must be (or the window's width)
     approach_width_in_source: studio
     reach_over_max_in: 25   # a counter lower than the sill, deeper than this -> WARN (hard to reach the window)
     reach_over_max_in_source: studio
-    sill_slack_in: 6        # an item no more than this above the sill counts as low (reach over it)
+    sill_slack_in: 1        # an item no more than this above the sill counts as low (reach over it)
     sill_slack_in_source: studio
+    flush_in: 2             # an item this close to the wall, in the glass, covers the window: an ERROR
+    flush_in_source: studio
     source: planhaus WIN-01 (Panero & Zelnik, Human Dimension & Interior Space; Karlen, Space Planning Basics)
     notes: >
       Clear approach in front of each operable window. Windows recorded as not operable are exempt; an
-      unrecorded operable flag is a SKIP. Items that reach above the sill and below the head block the window;
-      items lower than the sill only matter when the counter is deeper than reach_over_max_in.
+      unrecorded operable flag is a SKIP. An item flush against the wall (within flush_in) that covers part of the
+      opening between sill and head is an ERROR (a physical conflict, SPEC §8.1). A clear approach that is only too
+      narrow, or a counter lower than the sill but deeper than reach_over_max_in, is a WARN.
 
   - id: GEOM-01
     name: Geometry validity (collisions, bounds)

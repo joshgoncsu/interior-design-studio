@@ -15,7 +15,7 @@
     },
     "src": {
       "description": "Where a value came from.",
-      "enum": ["tape", "scan", "photo", "doc", "owner", "assumed", "derived"]
+      "enum": ["tape", "scan", "photo", "doc", "owner", "assumed", "derived", "proposal"]
     },
     "conf": {
       "description": "Confidence: H = measured or documented and current; M = documented but may be outdated; L = estimate or assumption.",

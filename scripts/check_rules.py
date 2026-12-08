@@ -47,11 +47,13 @@ from typing import Any, Callable
 
 import shapely
 import yaml
+from shapely.ops import nearest_points
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from capture_checklist import (FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint, lowest,
+import scan_review as sr
+from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint, lowest,
                                wall_hint, wall_label)
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
 
@@ -70,7 +72,12 @@ SEATING = {"stool", "barstool", "bar-stool", "chair", "bench"}      # tucked und
 TABLES = ("table", "desk", "counter")                               # object kinds seating tucks under
 NESTED = {("cooktop", "base-cabinet"), ("cooktop", "counter"), ("cooktop", "island"), ("cooktop", "peninsula"),
           ("sink", "counter")}                                      # set into another fixture: they overlap on purpose
-APPLIANCE_DOORS = {"dishwasher", "range", "wall-oven", "refrigerator", "freezer"}
+APPLIANCE_DOORS = APPLIANCE_DOOR_KINDS
+# Where an item's geometry comes from (its prov src, else its room's). As-built items exist today, so two of them
+# can't really overlap: such an overlap means the model is off (INFO). Planned items are a proposal or a scenario
+# edit, and a conflict with one is a real ERROR. Anything else (assumed, missing) is treated as as-built.
+PLANNED_SRC = {"proposal", "scenario"}
+AS_BUILT_SRC = {"scan", "tape", "photo", "doc", "owner", "derived"}
 LOW_Z_IN = 30.0          # items whose underside is higher than this don't stop a person at floor level (default)
 
 
@@ -267,19 +274,57 @@ class Ctx:
     def wall_ref(self, wall_id: str) -> str:
         return f"wall {wall_label(wall_id)}{wall_hint(wall_id, self.fixtures, self.openings, self.walls)}"
 
+    def src_of(self, item: dict) -> str | None:
+        return (item.get("prov") or self.room["prov"]).get("src")
+
+    def planned(self, item: dict) -> bool:
+        """True for an item that is a proposal or scenario edit (PLANNED_SRC); everything else is as-built."""
+        return self.src_of(item) in PLANNED_SRC
+
     def nice(self, item: dict) -> str:
+        """Kind-based words only, never the item's label or id: 'the base cabinet on wall W3 (behind the sink), the
+        42-in one, 2nd from the corner with wall W2'."""
         kind = item["kind"]
-        name = item.get("label") or PLAIN.get(kind, kind.replace("-", " "))
-        if item.get("wall"):
-            twins = [f for f in self.fixtures if f["kind"] == kind and f.get("wall") == item["wall"]]
-            tail = f" ({item['id']})" if len(twins) > 1 else ""
-            return f"the {name} on {self.wall_ref(item['wall'])}{tail}"
-        return f"the {name} ({item['id']})" if item in self.objects else f"the {name}"
+        if item in self.fixtures:
+            if not hasattr(self, "_sr"):
+                self._sr = sr.Ctx(model_dir=Path("."), room=self.room, walls=self.walls, fixtures=self.fixtures,
+                                  openings=self.openings, poly=self.poly, done=set())
+            text = sr.where_is(self._sr, item)
+            text = text if text.startswith("the ") else "the " + text
+            return re.sub(r"^the other\b", "the other fixture", text)
+        word = sr.NAMES.get(kind, kind.replace("-", " "))
+        peers = [o for o in self.objects if o["kind"] == kind]
+        if len(peers) > 1 and self.walls:
+            x, y = item["position"]
+            near = min(self.walls, key=lambda w: LineString([self.walls[w]["from"], self.walls[w]["to"]]).distance(Point(x, y)))
+            return f"the {word} nearest {self.wall_ref(near)}"
+        return f"the {word}"
 
     def opening_name(self, o: dict) -> str:
         to = o.get("to")
         where = f" to {to}" if to and to != "exterior" else (" to the outside" if to == "exterior" else "")
-        return f"the {o['kind']}{where} on {self.wall_ref(o['wall'])}"
+        return f"the {o['kind']}{where} on {self.wall_ref(o['wall'])}{self.single_out_opening(o)}"
+
+    def single_out_opening(self, o: dict) -> str:
+        """Words that tell this door from another of the same kind on the same wall: its width when that's unique,
+        else left or right as you face the wall (2nd from the left, and so on, when there are more than two)."""
+        peers = [p for p in self.openings if p["kind"] == o["kind"] and p["wall"] == o["wall"]]
+        if len(peers) < 2:
+            return ""
+        widths = [round(num(p.get("width")) or 0, 1) for p in peers]
+        mine = round(num(o.get("width")) or 0, 1)
+        if widths.count(mine) == 1:
+            return f", the {mine:g}-in one"
+        geo = {p["id"]: self.opening_geometry(p) for p in peers}
+        if any(g is None for g in geo.values()):
+            return ""
+        n = geo[o["id"]][3]
+        right = (-n[1], n[0])           # facing the wall from the room: the right-hand direction
+        order = sorted(peers, key=lambda p: (dot(geo[p["id"]][0], right), p["id"]))
+        i = order.index(o)
+        if len(peers) == 2:
+            return ", the left one as you face the wall" if i == 0 else ", the right one as you face the wall"
+        return f", the {sr.ORDINAL.get(i + 1, f'{i + 1}th')} from the left as you face the wall"
 
     def edge_name(self, item: dict, edge: Edge | None = None) -> str:
         """How the capture checklist names a fixture's edge for a tape reading (door face for appliances)."""
@@ -742,26 +787,46 @@ def check_door_swings(ctx: Ctx) -> list[Finding]:
         for it in ctx.fixtures:
             if in_the_way(ctx, it) and not any(f.entities == [o["id"], it["id"]] for f in out):
                 sev, depth = collision(threshold, ctx.shapes[it["id"]], ctx.tol)
-                if sev:
+                if sev and not (ctx.planned(it) or ctx.planned(o)):
+                    # a fixture and a door that both exist today can't share the doorway: the model is off
+                    out.append(Finding("INFO", "DOOR-01", f"In the model, {ctx.nice(it)} stands in the doorway of {name} "
+                                       f"({fmt(depth)} deep){AS_BUILT_TAIL}.", [o["id"], it["id"]],
+                                       rounded({"overlap_in": depth, "tolerance_in": ctx.tol, "planned": False}), rule["source"]))
+                elif sev:
                     add(sev, f"{name[0].upper() + name[1:]} is blocked by {ctx.nice(it)} standing in the doorway", o, it, depth)
     return out
 
 
 # --------------------------------------------------------------------------- GEOM-01
 
+AS_BUILT_TAIL = "; the scan is probably off there (the scan review asks about it)"
+
+
 def check_geometry(ctx: Ctx) -> list[Finding]:
+    """No overlaps and nothing outside the outline. Between as-built items that is a data problem (INFO: the model is
+    off); an ERROR needs at least one planned item (PLANNED_SRC), unless the overlap is within scan tolerance (INFO)."""
     rule = ctx.rule("GEOM-01")
     out: list[Finding] = []
     items = [it for it in ctx.fixtures + ctx.objects if ctx.shapes.get(it["id"]) is not None]
+
+    def severity(sev: str, planned: bool) -> str:
+        return sev if planned else "INFO"
+
+    def up(text: str) -> str:
+        return text[0].upper() + text[1:]
     for it in items:
-        shape = ctx.shapes[it["id"]]
-        outside = max((Point(p).distance(ctx.poly) for p in coords_of(shape)), default=0.0)
-        if outside > NOISE_IN:
-            sev = "INFO" if outside <= ctx.tol else "ERROR"
+        outside = max((Point(p).distance(ctx.poly) for p in coords_of(ctx.shapes[it["id"]])), default=0.0)
+        if outside <= NOISE_IN:
+            continue
+        sev = "INFO" if outside <= ctx.tol else "ERROR"
+        planned = ctx.planned(it)
+        if not planned:
+            detail = f"In the model, {ctx.nice(it)} sticks out of the room outline by {fmt(outside)}{AS_BUILT_TAIL}."
+        else:
             tail = f" (within the {fmt(ctx.tol)} scan tolerance)" if sev == "INFO" else ""
-            out.append(Finding(sev, "GEOM-01", f"{ctx.nice(it)[0].upper() + ctx.nice(it)[1:]} sticks out of the room outline by "
-                               f"about {fmt(outside)}{tail}.", [it["id"]],
-                               rounded({"outside_in": outside, "tolerance_in": ctx.tol}), rule["source"]))
+            detail = f"{up(ctx.nice(it))} sticks out of the room outline by about {fmt(outside)}{tail}."
+        out.append(Finding(severity(sev, planned), "GEOM-01", detail, [it["id"]],
+                           rounded({"outside_in": outside, "tolerance_in": ctx.tol, "planned": planned}), rule["source"]))
     for i, a in enumerate(items):
         for b in items[i + 1:]:
             ka, kb = a["kind"], b["kind"]
@@ -775,16 +840,24 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
             sev, depth = collision(ctx.shapes[a["id"]], ctx.shapes[b["id"]], ctx.tol)
             if sev is None:
                 continue
-            tail = f" (within the {fmt(ctx.tol)} scan tolerance)" if sev == "INFO" else ""
-            first = ctx.nice(a)
-            out.append(Finding(sev, "GEOM-01", f"{first[0].upper() + first[1:]} overlaps {ctx.nice(b)} by about {fmt(depth)}{tail}.",
-                               [a["id"], b["id"]], rounded({"overlap_in": depth, "tolerance_in": ctx.tol}), rule["source"]))
+            planned = ctx.planned(a) or ctx.planned(b)
+            if not planned:
+                detail = f"In the model, {ctx.nice(a)} and {ctx.nice(b)} overlap by {fmt(depth)}{AS_BUILT_TAIL}."
+            else:
+                tail = f" (within the {fmt(ctx.tol)} scan tolerance)" if sev == "INFO" else ""
+                detail = f"{up(ctx.nice(a))} overlaps {ctx.nice(b)} by about {fmt(depth)}{tail}."
+            out.append(Finding(severity(sev, planned), "GEOM-01", detail, [a["id"], b["id"]],
+                               rounded({"overlap_in": depth, "tolerance_in": ctx.tol, "planned": planned}), rule["source"]))
     return out
 
 
 # --------------------------------------------------------------------------- CIRC-01
 
 def check_circulation(ctx: Ctx) -> list[Finding]:
+    """CIRC-01: for each pair of doorways, the widest route between them. A route as wide as its narrower doorway
+    (less the scan tolerance) is fine: a narrow door is KIT-04's business, not this rule's. When a route is
+    narrower, the finding is the pinch point, once, named by what pinches it; the pairs whose routes pass through
+    the same pinch (within 12 in of each other) are listed in that one finding."""
     rule = ctx.rule("CIRC-01")
     ways = []
     for o in ctx.openings:
@@ -793,8 +866,10 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
             ways.append((o, geo))
     if len(ways) < 2:
         return []
-    obstacles = unary_union([ctx.shapes[it["id"]] for it in ctx.fixtures + ctx.objects
-                             if ctx.shapes.get(it["id"]) is not None and z_range(it)[0] < rule.get("ignore_above_in", LOW_Z_IN)])
+    limit = rule.get("ignore_above_in", LOW_Z_IN)
+    blockers = [(it, ctx.shapes[it["id"]]) for it in ctx.fixtures + ctx.objects
+                if ctx.shapes.get(it["id"]) is not None and z_range(it)[0] < limit]
+    obstacles = unary_union([sh for _, sh in blockers])
     mouths = []
     for o, (near, far, u, n) in ways:
         width = math.dist(near, far)
@@ -803,42 +878,68 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
         mouths.append((outside, Point(mid[0] + n[0] * 3, mid[1] + n[1] * 3), width))
     free = unary_union([ctx.poly] + [m[0] for m in mouths]).difference(obstacles)
 
-    def connected(a: int, b: int, w: float) -> bool:
+    def part_at(w: float, point: Point):
         eroded = free.buffer(-(w / 2))
-        parts = list(eroded.geoms) if hasattr(eroded, "geoms") else [eroded]
-        for part in parts:
-            if not part.is_empty and part.buffer(0.01).covers(mouths[a][1]):
-                return part.buffer(0.01).covers(mouths[b][1])
-        return False
+        parts = [g for g in (list(eroded.geoms) if hasattr(eroded, "geoms") else [eroded]) if not g.is_empty]
+        return next((g for g in parts if g.buffer(0.01).covers(point)), None)
 
-    out: list[Finding] = []
+    def connected(a: int, b: int, w: float) -> bool:
+        part = part_at(w, mouths[a][1])
+        return part is not None and part.buffer(0.01).covers(mouths[b][1])
+
+    sources: list[tuple[str, str, Any, Any]] = [("item", it["id"], it, sh) for it, sh in blockers]
+    sources += [("wall", wid, w, LineString([w["from"], w["to"]])) for wid, w in ctx.walls.items()]
+    tol = ctx.tol
+    clusters: list[dict] = []
     for i in range(len(ways)):
         for j in range(i + 1, len(ways)):
-            cap = min(mouths[i][2], mouths[j][2])           # a route is no wider than its narrower doorway
-            lo, hi = 0.0, cap
-            if connected(i, j, cap - 0.1):          # (a hair under, so a doorway's own jambs don't pinch it shut)
-                width = cap
-            elif not connected(i, j, 0.5):
+            cap = min(mouths[i][2], mouths[j][2])           # no route is wider than its narrower doorway
+            eff = {k: max(min(rule[k], cap - tol), 0.5) for k in ("min_in", "ideal_in")}
+            if connected(i, j, eff["ideal_in"] - 0.25):      # (a quarter inch of search resolution)
+                continue
+            if not connected(i, j, 0.5):
                 width = 0.0
             else:
-                for _ in range(14):
+                lo, hi = 0.5, eff["ideal_in"]
+                for _ in range(12):
                     mid = (lo + hi) / 2
                     lo, hi = (mid, hi) if connected(i, j, mid) else (lo, mid)
                 width = lo
-            width = round(width, 1)
-            eff = {k: min(rule[k], cap) for k in ("min_in", "ideal_in")}
-            severity = "ERROR" if width < eff["min_in"] else "WARN" if width < eff["ideal_in"] else None
-            if severity is None:
-                continue
-            key = "min_in" if severity == "ERROR" else "ideal_in"
-            a, b = ways[i][0], ways[j][0]
-            limit = f" (a route can't be wider than the narrower doorway, {fmt(cap)})" if cap < rule[key] else ""
-            what = ("is blocked: nothing wider than " + fmt(max(width, 0.5)) + " gets through"
-                    if severity == "ERROR" else f"is only {fmt(width)} wide at its narrowest")
-            detail = (f"The walking route between {ctx.opening_name(a)} and {ctx.opening_name(b)} {what}, below the "
-                      f"{fmt(eff[key])} {'minimum' if severity == 'ERROR' else 'ideal'}{limit}.")
-            values = {"clear_in": width, "min_in": eff["min_in"], "ideal_in": eff["ideal_in"]}
-            out.append(Finding(severity, "CIRC-01", detail, [a["id"], b["id"]], rounded(values), value_source(rule, key)))
+            # where it pinches: where the two sides fall apart one notch wider than the route can be
+            w_fail = max(width + 0.3, 0.5)
+            pa, pb = part_at(w_fail, mouths[i][1]), part_at(w_fail, mouths[j][1])
+            if pa is not None and pb is not None and pa is not pb and not pa.equals(pb):
+                p, q = nearest_points(pa, pb)
+                pinch = Point((p.x + q.x) / 2, (p.y + q.y) / 2)
+            else:
+                pinch = Point((mouths[i][1].x + mouths[j][1].x) / 2, (mouths[i][1].y + mouths[j][1].y) / 2)
+            cluster = next((c for c in clusters if c["pinch"].distance(pinch) < 12), None)
+            if cluster is None:
+                cluster = {"pinch": pinch, "width": width, "eff": eff, "pairs": [], "doors": {}}
+                clusters.append(cluster)
+            cluster["pairs"].append((ways[i][0]["id"], ways[j][0]["id"]))
+            cluster["doors"].update({ways[i][0]["id"]: ways[i][0], ways[j][0]["id"]: ways[j][0]})
+            if width < cluster["width"] or width == 0.0:
+                cluster.update(pinch=pinch, width=width, eff=eff)
+
+    out: list[Finding] = []
+    for c in clusters:
+        width, eff = round(c["width"], 1), c["eff"]
+        severity = "ERROR" if width < eff["min_in"] else "WARN"
+        key = "min_in" if severity == "ERROR" else "ideal_in"
+        near = sorted(sources, key=lambda src: src[3].distance(c["pinch"]))[:2]
+        names = [ctx.nice(src[2]) if src[0] == "item" else ctx.wall_ref(src[1]) for src in near]
+        between = " and ".join(names)
+        doors = ", ".join(ctx.opening_name(o) for o in sorted(c["doors"].values(), key=lambda o: o["id"]))
+        what = (f"is blocked between {between}: nothing wider than {fmt(max(width, 0.5))} gets through"
+                if severity == "ERROR" else f"narrows to {fmt(width)} between {between}")
+        held = f" (the {fmt(rule[key])} line, held to the narrower doorway less {fmt(tol)})" if eff[key] < rule[key] else ""
+        detail = (f"The walking route {what}, below the {fmt(eff[key])} {'minimum' if severity == 'ERROR' else 'ideal'}{held}. "
+                  f"Routes between these doorways pass through it: {doors}.")
+        values = {"clear_in": width, "min_in": eff["min_in"], "ideal_in": eff["ideal_in"],
+                  "doorways": sorted(c["doors"]), "routes": [list(p) for p in c["pairs"]]}
+        entities = sorted(c["doors"]) + [src[1] for src in near if src[0] == "item"]
+        out.append(Finding(severity, "CIRC-01", detail, entities, rounded(values), value_source(rule, key)))
     return out
 
 
@@ -868,10 +969,11 @@ def check_windows(ctx: Ctx) -> list[Finding]:
         w0 = wall["from"]
         s0, s1 = dot((near[0] - w0[0], near[1] - w0[1]), u), dot((far[0] - w0[0], far[1] - w0[1]), u)
         need = min(s1 - s0, rule.get("approach_width_in", 24))
+        covers: list[tuple[float, dict]] = []
         high: list[tuple[float, float, float, dict]] = []      # (from, to along the wall, near face distance, item)
         reach: tuple[float, dict] | None = None
         unknown: list[dict] = []
-        slack = rule.get("sill_slack_in", 6)
+        slack = rule.get("sill_slack_in", 1)
         for it in ctx.fixtures + ctx.objects:
             shape = ctx.shapes.get(it["id"])
             if shape is None:
@@ -886,6 +988,8 @@ def check_windows(ctx: Ctx) -> list[Finding]:
                 continue
             if z1 is None:
                 unknown.append(it)
+            elif z1 > sill + slack and d_near <= rule.get("flush_in", 2.0) and b - a >= 1.0:
+                covers.append((b - a, it))          # flush against the wall, in the glass: it covers part of the opening
             elif z1 > sill + slack:
                 high.append((a, b, d_near, it))
             elif b - a >= min(need, 12.0) and (reach is None or d_far > reach[0]):
@@ -893,6 +997,11 @@ def check_windows(ctx: Ctx) -> list[Finding]:
         for it in unknown:
             out.append(Finding("SKIP", "WIN-01", f"The height of {ctx.nice(it)} isn't recorded, so whether it blocks "
                                f"{name} can't be checked.", [o["id"], it["id"]], {"missing": "height"}, rule["source"]))
+        for width_covered, it in covers:
+            out.append(Finding("ERROR", "WIN-01", f"{ctx.nice(it)[0].upper() + ctx.nice(it)[1:]} covers {fmt(width_covered)} of "
+                               f"{name}, flush against the wall between its sill and head, so that part of the window "
+                               f"can't be opened or reached.", [o["id"], it["id"]],
+                               rounded({"covered_in": width_covered, "sill_in": sill, "head_in": head}), rule["source"]))
         high.sort(key=lambda h: h[2])
         clear: float | None = None
         for k in range(len(high)):
@@ -906,10 +1015,11 @@ def check_windows(ctx: Ctx) -> list[Finding]:
         if clear is not None:
             blocker = next(h[3] for h in high if h[2] == clear)
             severity, key = grade(rule, clear)
+            severity = "WARN" if severity else None      # too little room to approach is a WARN; only a cover is an ERROR
             if severity:
                 detail = (f"Access to {name}: {ctx.nice(blocker)} stands {fmt(clear)} in front of it and reaches above the "
                           f"sill, leaving {fmt(clear)} to approach it, below the {fmt(rule[key])} "
-                          f"{'minimum, so the window is blocked' if severity == 'ERROR' else 'ideal'}.")
+                          f"{'minimum' if clear < rule['min_in'] else 'ideal'}.")
                 conf = lowest(conf_of(o.get("sill"), o.get("prov"), ctx.room["prov"]), ctx.conf(blocker))
                 values = {"clear_in": clear, "min_in": rule.get("min_in"), "ideal_in": rule.get("ideal_in"), "confidence": conf}
                 note = tolerance_note(rule, clear, conf, ctx.tol)

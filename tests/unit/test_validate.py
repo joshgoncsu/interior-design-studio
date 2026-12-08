@@ -139,6 +139,15 @@ def test_measurement_target_must_exist(house):
     assert "VAL-REF" in validate(house).codes("ERROR")
 
 
+@pytest.mark.parametrize("field", ["swing", "door"])
+def test_door_answers_are_not_measurements(house, field):
+    edit_yaml(house / "measurements/tape-sample-1.yaml",
+              lambda d: d["checks"].append({"id": "c9", "target": f"kitchen-w1-door1.{field}", "value": 1}))
+    rep = validate(house)
+    assert "VAL-TARGET" in rep.codes("ERROR")
+    assert "record it in the room file" in " ".join(f.line() for f in rep.errors)
+
+
 @pytest.mark.parametrize("polygon", [
     [[-144, 0], [0, 132], [0, 0], [-144, 132]],                 # edges cross
     [[-144, 0], [0, 0], [0, 0], [0, 132], [-144, 132]],         # repeated corner

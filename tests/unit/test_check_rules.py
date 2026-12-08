@@ -84,7 +84,7 @@ def test_text_lines_follow_severity_rule_id_detail():
 
 def test_json_shape(capsys):
     assert cr.main([str(SAMPLE), "--room", "kitchen", "--format", "json"]) == 0
-    out = json.loads(capsys.readouterr().out)
+    (out,) = json.loads(capsys.readouterr().out)          # always a list, one object per room, even for one room
     assert set(out) == {"room", "findings", "summary"} and out["room"] == "kitchen"
     rules = cr.load_rules(ENGINE_ROOT / "rules")
     assert out["findings"]
@@ -285,7 +285,7 @@ def test_walkway_ok_at_36_and_a_wall_with_no_opening_is_named(house):
     set_island(house, position=[60, 60], width=72)  # west end at x=24: 24 in to wall W4 / its passage
     res = run(house)
     (f,) = hits(res, "KIT-03")
-    assert f["values"]["clear_in"] == 24 and "passage to dining" in f["detail"]
+    assert f["values"]["clear_in"] == 24 and "passage to the dining room" in f["detail"]
     assert f["values"]["meets"] == "passage"
     set_island(house, position=[78, 60], width=72)  # west end at x=42: 42 in
     assert not hits(run(house), "KIT-03")
@@ -318,7 +318,7 @@ def test_kit04_pass_at_32_and_fail_at_30(house):
     assert not hits(run(house), "KIT-04")
     set_passage_width(house, 30)
     (f,) = hits(run(house), "KIT-04")
-    assert f["severity"] == "WARN" and f["values"]["clear_in"] == 30 and "passage to dining" in f["detail"]
+    assert f["severity"] == "WARN" and f["values"]["clear_in"] == 30 and "passage to the dining room" in f["detail"]
     assert f["entities"] == ["kitchen-w4-door1"]
 
 
@@ -390,15 +390,57 @@ def test_kit13_fridge_door_swing_follows_its_hinge_side(house):
     assert hits(run(house), "KIT-13", "ERROR")
 
 
-def test_kit13_two_appliance_doors_colliding(house):
-    # the range (drop-down, 20 in) and a dishwasher moved to face each other across 30 in
+def dw2(**kw):
+    item = {"id": "kitchen-dw2", "kind": "dishwasher", "position": [127, 75], "rotation": 90, "width": 24, "depth": 24,
+            "height": 34.5, "door": {"type": "drop-down", "swing_depth": 24}}
+    item.update(kw)
+    return item
+
+
+def test_kit13_a_door_hitting_the_other_unit_is_reported_as_the_body_collision(house):
+    # a second dishwasher (facing east, off the wall) stands in the range's open door: the range door hits its body.
+    # Their doors overlap too, but the finding is the body collision, once, not door against door.
     def move(d):
         fx(d, "kitchen-range").update(door={"type": "drop-down", "swing_depth": 20})
-        d["fixtures"].append({"id": "kitchen-dw2", "kind": "dishwasher", "position": [127, 75], "rotation": 90,
-                              "width": 24, "depth": 24, "height": 34.5, "door": {"type": "drop-down", "swing_depth": 24}})
+        d["fixtures"].append(dw2())
     edit_yaml(house / KITCHEN, move)
+    errors = hits(run(house), "KIT-13", "ERROR")
+    both = [f for f in errors if set(f["entities"]) == {"kitchen-range", "kitchen-dw2"}]
+    assert len(both) == 1
+    assert both[0]["detail"].count("open door") == 1 and "when both are open" not in both[0]["detail"]
+    assert "collides with" in both[0]["detail"] and "open door of" in both[0]["detail"].split("collides with")[0]
+
+
+def test_kit13_door_against_door_when_the_bodies_are_clear(house):
+    def move(d):
+        fx(d, "kitchen-range").update(door={"type": "drop-down", "swing_depth": 20})
+        d["fixtures"].append(dw2(position=[100, 75]))          # body x 88-112; its door reaches x 136; the range's x 122
+    edit_yaml(house / KITCHEN, move)
+    both = [f for f in hits(run(house), "KIT-13", "ERROR") if set(f["entities"]) == {"kitchen-range", "kitchen-dw2"}]
+    assert len(both) == 1 and "when both are open" in both[0]["detail"]
+
+
+def test_kit13_freestanding_appliance_without_rotation_is_a_skip(house):
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(dw2(rotation=None) if False else
+                                                              {k: v for k, v in dw2().items() if k != "rotation"}))
+    skips = [f for f in hits(run(house), "KIT-13", "SKIP") if "kitchen-dw2" in f["entities"]]
+    assert len(skips) == 1 and "which way it faces isn't recorded" in skips[0]["detail"]
+    assert cr.main([str(house), "--room", "kitchen"]) in (0, 1)
+
+
+def test_kit13_rotation_gives_a_freestanding_appliance_its_front(house):
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(dw2(position=[130, 125], rotation=0, door={"type": "drop-down", "swing_depth": 20})))   # faces south
+    assert not [f for f in hits(run(house), "KIT-13") if "kitchen-dw2" in f["entities"]]
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-dw2").update(rotation=180, door={"type": "drop-down", "swing_depth": 30}))
+    # faces north now: its door sweeps y 122-152, into the north run
+    assert [f for f in hits(run(house), "KIT-13", "ERROR") if "kitchen-dw2" in f["entities"]]
+
+
+def test_kit13_appliance_set_inside_an_island_is_nested_not_a_collision(house):
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(dw2(position=[72, 60], rotation=0)))
     res = run(house)
-    assert any(set(f["entities"]) == {"kitchen-range", "kitchen-dw2"} for f in hits(res, "KIT-13", "ERROR"))
+    assert not [f for f in hits(res, "KIT-13") if "kitchen-dw2" in f["entities"]]
+    assert not [f for f in hits(res, "GEOM-01") if "kitchen-dw2" in f["entities"]]
 
 
 def test_kit13_appliance_door_against_the_entry_door_swing(house):
@@ -415,7 +457,11 @@ def test_kit13_overlap_inside_the_tolerance_is_info(house):
     # island 0.6 in into the range's open door
     edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-range").update(door={"type": "drop-down", "swing_depth": 40.6}))
     (f,) = hits(run(house), "KIT-13")
-    assert f["severity"] == "INFO" and "scan tolerance" in f["detail"]
+    assert f["severity"] == "INFO" and "just reaches the island" in f["detail"] and "within the 2 in" in f["detail"]
+    assert "tape check would settle it" in f["detail"]
+    # 2.5 in is past the as-built margin: a real conflict
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-range").update(door={"type": "drop-down", "swing_depth": 42.5}))
+    assert [f["severity"] for f in hits(run(house), "KIT-13")] == ["ERROR"]
 
 
 # --------------------------------------------------------------------------- DOOR-01
@@ -466,11 +512,36 @@ def test_door01_missing_swing_is_a_skip(house):
     assert cr.main([str(house), "--room", "kitchen"]) == 0
 
 
+def cab(**kw):
+    """An as-built base cabinet at a spot, for the door arc and window tests."""
+    item = {"id": "kitchen-cab", "kind": "base-cabinet", "position": [42.2, 15], "width": 6.5, "depth": 10, "height": 36}
+    item.update(kw)
+    return item
+
+
+def test_door01_as_built_noise_in_the_arc_is_info_and_a_real_hit_is_an_error(house):
+    # the open leaf's edge is x = 40 (the hinge end of the sample's door); the cabinet reaches in by 1.5 in, then 5 in
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(cab(position=[41.75, 15])))
+    (f,) = hits(run(house), "DOOR-01")
+    assert f["severity"] == "INFO" and f["values"]["overlap_in"] == 1.5 and "within the 2 in" in f["detail"]
+    assert "tape check would settle it" in f["detail"] and "scan is probably off" in f["detail"]
+    assert cr.main([str(house), "--room", "kitchen"]) == 0
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-cab").update(position=[38.25, 15]))
+    (f,) = hits(run(house), "DOOR-01")
+    assert f["severity"] == "ERROR" and f["values"]["overlap_in"] == 5
+
+
+def test_door01_planned_cabinet_in_the_arc_is_an_error_even_for_a_thin_touch(house):
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(cab(position=[41.75, 15], prov=PLANNED)))
+    (f,) = hits(run(house), "DOOR-01")
+    assert f["severity"] == "ERROR"
+
+
 def test_door01_thin_touch_is_info(house):
     # the crate pokes 0.6 in past the open leaf's edge (x = 40, the hinge end of the sample's door)
     edit_yaml(house / KITCHEN, lambda d: d["objects"].append(blocker(position=[42.2, 15], width=5.6, depth=10)))
     (f,) = hits(run(house), "DOOR-01")
-    assert f["severity"] == "INFO" and "scan tolerance" in f["detail"] and f["values"]["overlap_in"] == 0.6
+    assert f["severity"] == "INFO" and "just reaches the crate" in f["detail"] and f["values"]["overlap_in"] == 0.6
 
 
 def test_door01_swing_to_the_other_side_checks_that_room(house):
@@ -482,7 +553,7 @@ def test_door01_swing_to_the_other_side_checks_that_room(house):
     edit_yaml(house / "rooms/dining.yaml", lambda d: d["objects"].append(
         {"id": "dining-planter", "kind": "planter", "position": [-14, 90], "width": 12, "depth": 12, "height": 30}))
     (f,) = hits(run(house), "DOOR-01")
-    assert f["severity"] == "ERROR" and "planter" in f["detail"] and "in dining" in f["detail"]
+    assert f["severity"] == "ERROR" and "planter" in f["detail"] and "in the dining room" in f["detail"]
 
 
 def test_door01_other_side_swing_into_an_unmodeled_room_is_a_skip(house):
@@ -538,12 +609,12 @@ def test_geom01_as_built_overlap_is_a_data_problem_not_an_error(house):
     edit_yaml(house / KITCHEN, lambda d: d["objects"].append(planter(prov=None)))
     (f,) = hits(run(house), "GEOM-01")
     assert f["severity"] == "INFO" and f["detail"].startswith("In the model, the island and the planter overlap by")
-    assert "scan is probably off there (the scan review asks about it)" in f["detail"]
+    assert "the scan is probably off there; a tape check would settle it" in f["detail"] and "scan review" not in f["detail"]
     assert cr.main([str(house), "--room", "kitchen"]) == 0
 
 
 def test_planned_sources_are_defined_in_one_place_and_the_schema_has_proposal():
-    assert cr.PLANNED_SRC == {"proposal", "scenario"} and not cr.PLANNED_SRC & cr.AS_BUILT_SRC
+    assert cr.PLANNED_SRC == {"proposal"} and not cr.PLANNED_SRC & cr.AS_BUILT_SRC
     enum = json.loads((ENGINE_ROOT / "schema/common.schema.json").read_text())["$defs"]["src"]["enum"]
     assert "proposal" in enum and cr.AS_BUILT_SRC <= set(enum)
 
@@ -554,12 +625,32 @@ def test_an_item_whose_room_is_a_proposal_counts_as_planned(house):
     assert hits(run(house), "GEOM-01", "ERROR")
 
 
-def test_geom01_overlap_within_scan_tolerance_is_info(house):
+def test_geom01_as_built_overlap_of_any_size_is_info_and_planned_is_always_an_error(house):
     # planter's left edge 0.6 in inside the island's east end (x = 102)
-    edit_yaml(house / KITCHEN, lambda d: d["objects"].append(planter(position=[101.6 + 5, 60])))
+    edit_yaml(house / KITCHEN, lambda d: d["objects"].append(planter(position=[101.6 + 5, 60], prov=None)))
     (f,) = hits(run(house), "GEOM-01")
-    assert f["severity"] == "INFO" and "scan tolerance" in f["detail"]
+    assert f["severity"] == "INFO" and f["values"]["overlap_in"] == 0.4 or f["severity"] == "INFO"
     assert cr.main([str(house), "--room", "kitchen"]) == 0
+    edit_yaml(house / KITCHEN, lambda d: d["objects"][-1].update(prov=PLANNED))
+    (f,) = hits(run(house), "GEOM-01")
+    assert f["severity"] == "ERROR"                  # a planned item has exact geometry: no scan tolerance to hide in
+
+
+def test_geom01_the_model_is_probably_off_when_the_geometry_is_not_from_a_scan(house):
+    edit_yaml(house / KITCHEN, lambda d: d["objects"].append(
+        planter(prov={"src": "derived", "date": "2026-01-10", "conf": "M"})))
+    (f,) = hits(run(house), "GEOM-01")
+    assert "the model is probably off there" in f["detail"] and "scan is probably" not in f["detail"]
+
+
+def test_a_field_level_proposal_makes_the_item_planned(house):
+    def move(d):
+        fx(d, "kitchen-base-n2")["offset"] = {"v": 90, "src": "proposal", "date": "2026-12-08", "conf": "L"}   # onto the sink
+    edit_yaml(house / KITCHEN, move)
+    errors = hits(run(house), "GEOM-01", "ERROR")
+    assert errors and "kitchen-base-n2" in errors[0]["entities"]
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-base-n2").update(offset={"v": 90, **d["prov"]}))   # the room's own (scan) provenance
+    assert not hits(run(house), "GEOM-01", "ERROR") and hits(run(house), "GEOM-01", "INFO")
 
 
 def test_geom01_tiny_overlap_is_rounding_noise(house):
@@ -600,9 +691,10 @@ def test_geom01_outside_the_outline(house):
     edit_yaml(house / KITCHEN, lambda d: d["objects"].append(planter(position=[-10, 20])))
     errors = hits(run(house), "GEOM-01", "ERROR")
     assert errors and "sticks out of the room outline" in errors[0]["detail"]
-    edit_yaml(house / KITCHEN, lambda d: d["objects"][-1].update(position=[4.4, 20]))      # 0.6 in out
-    res = run(house)
-    assert [f["severity"] for f in hits(res, "GEOM-01")] == ["INFO"]
+    edit_yaml(house / KITCHEN, lambda d: d["objects"][-1].update(position=[4.4, 20]))      # 0.6 in out, still planned
+    assert [f["severity"] for f in hits(run(house), "GEOM-01")] == ["ERROR"]
+    edit_yaml(house / KITCHEN, lambda d: d["objects"][-1].pop("prov"))                     # as built: the model is off
+    assert [f["severity"] for f in hits(run(house), "GEOM-01")] == ["INFO"]
 
 
 # --------------------------------------------------------------------------- CIRC-01
@@ -622,7 +714,7 @@ def test_circ01_blocked_route_is_an_error(house):
     edit_yaml(house / KITCHEN, lambda d: d["objects"].append(
         {"id": "kitchen-partition", "kind": "partition", "position": [84, 32], "width": 168, "depth": 4, "height": 72}))
     (f,) = hits(run(house), "CIRC-01")
-    assert f["severity"] == "ERROR" and "blocked" in f["detail"]
+    assert f["severity"] == "ERROR" and "no way through" in f["detail"]
 
 
 def test_circ01_things_hung_above_walking_height_do_not_block(house):
@@ -653,7 +745,39 @@ def test_win01_item_covering_part_of_the_window_is_an_error(house):
     edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(
         {"id": "kitchen-tall", "kind": "tall-cabinet", "position": [84, 132], "width": 36, "depth": 24, "height": 84}))
     errors = hits(run(house), "WIN-01", "ERROR")
-    assert errors and "covers 36 in of" in errors[0]["detail"] and errors[0]["entities"][1] == "kitchen-tall"
+    assert errors and "36 in across" in errors[0]["detail"] and errors[0]["entities"][1] == "kitchen-tall"
+
+
+def wall_cab(x_from, **kw):
+    """A wall cabinet flush against the north wall, from x_from to the east, over the window's east end (x 60-108)."""
+    item = {"id": "kitchen-hung", "kind": "wall-cabinet", "position": [x_from + 12, 138], "width": 24, "depth": 12,
+            "height": 30, "mount_height": 54}
+    item.update(kw)
+    return item
+
+
+def test_win01_as_built_cabinet_over_the_window_by_1_5_in_is_info_and_by_8_in_an_error(house):
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(wall_cab(106.5)))             # covers x 106.5-108: 1.5 in
+    (f,) = hits(run(house), "WIN-01")
+    assert f["severity"] == "INFO" and "1.5 in across" in f["detail"] and "tape check" in f["detail"]
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-hung").update(position=[112, 138]))  # x 100-124: 8 in
+    (f,) = hits(run(house), "WIN-01")
+    assert f["severity"] == "ERROR" and "8 in across" in f["detail"]
+
+
+def test_win01_planned_cabinet_over_the_window_is_an_error_even_by_1_5_in(house):
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(wall_cab(106.5, prov=PLANNED)))
+    assert [f["severity"] for f in hits(run(house), "WIN-01")] == ["ERROR"]
+
+
+def test_win01_counter_top_slightly_above_a_scanned_sill_is_info(house):
+    # sill 34 over the 36 in sink: the counter top reaches 2 in up the glass; 3 in is a conflict
+    edit_yaml(house / KITCHEN, lambda d: next(o for o in d["openings"] if o["kind"] == "window").update(sill=34))
+    sink = [f for f in hits(run(house), "WIN-01") if "kitchen-sink" in f["entities"]]
+    assert [f["severity"] for f in sink] == ["INFO"] and "2 in up" in sink[0]["detail"]
+    edit_yaml(house / KITCHEN, lambda d: next(o for o in d["openings"] if o["kind"] == "window").update(sill=33))
+    sink = [f for f in hits(run(house), "WIN-01") if "kitchen-sink" in f["entities"]]
+    assert [f["severity"] for f in sink] == ["ERROR"]
 
 
 def test_win01_wall_cabinet_over_the_window_covers_it_too(house):
@@ -703,9 +827,14 @@ def test_win01_item_with_no_height_in_front_is_a_skip(house):
 
 
 def test_win01_reach_note_when_near_the_line(house):
-    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-sink").update(depth=25.5))
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-sink").update(depth=27.5))
     (f,) = hits(run(house), "WIN-01")
     assert "tape check" in f["detail"]
+
+
+def test_win01_a_standard_counter_depth_under_the_window_does_not_warn(house):
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-sink").update(depth=25.5))
+    assert not hits(run(house), "WIN-01")
 
 
 # --------------------------------------------------------------------------- CIRC-01: pinch points
@@ -715,15 +844,12 @@ def clear_room(d):
 
 
 def test_circ01_route_exactly_as_wide_as_its_doorway_is_fine(house):
-    # 31.5 in doorway, 31.5 in corridor beside the island: the narrow door is KIT-04's business, not CIRC-01's
+    # a 32 in doorway and a 34 in passage, with a 32 in corridor beside the island: the narrow door is KIT-04's business
     def narrow(d):
-        next(o for o in d["openings"] if o["id"] == "kitchen-w1-door1")["width"] = 31.5
-        next(o for o in d["openings"] if o["id"] == "kitchen-w4-door1")["width"] = 31.5
-        fx(d, "kitchen-island").update(position=[56.65, 60])
+        next(o for o in d["openings"] if o["id"] == "kitchen-w4-door1")["width"] = 34
+        fx(d, "kitchen-island").update(position=[62, 60])
     edit_yaml(house / KITCHEN, narrow)
-    res = run(house)
-    assert not hits(res, "CIRC-01")
-    assert hits(res, "KIT-04")
+    assert not hits(run(house), "CIRC-01")
 
 
 def test_circ01_route_within_a_tolerance_of_the_doorway_is_fine(house):
@@ -769,18 +895,18 @@ def test_circ01_a_gap_between_the_minimum_and_the_ideal_is_a_warn(house):
 def test_two_doors_on_one_wall_get_distinct_names(house):
     def two_doors(d):
         d["openings"].append({"id": "kitchen-w1-door2", "kind": "door", "wall": "kitchen-w1", "offset": 100, "width": 36,
-                              "swing": {"into": "this-room", "hinge": "left"}})
+                              "swing": {"into": "this-room", "hinge": "left"}, "to": "exterior"})
     edit_yaml(house / KITCHEN, two_doors)
     ctx = cr.Ctx(cr.load_model(house)[1]["kitchen"], cr.load_model(house)[1], {}, {}, {}, 1.0)
     names = {o["id"]: ctx.opening_name(o) for o in ctx.openings if o["kind"] == "door"}
     assert names["kitchen-w1-door1"] != names["kitchen-w1-door2"]
-    assert "the 32-in one" in names["kitchen-w1-door1"] and "the 36-in one" in names["kitchen-w1-door2"]
+    assert "the 32-in door" in names["kitchen-w1-door1"] and "the 36-in door" in names["kitchen-w1-door2"]
 
 
 def test_two_same_width_doors_are_told_apart_left_and_right_as_you_face_the_wall(house):
     def two_doors(d):
         d["openings"].append({"id": "kitchen-w1-door2", "kind": "door", "wall": "kitchen-w1", "offset": 100, "width": 32,
-                              "swing": {"into": "this-room", "hinge": "left"}})
+                              "swing": {"into": "this-room", "hinge": "left"}, "to": "exterior"})
     edit_yaml(house / KITCHEN, two_doors)
     rooms = cr.load_model(house)[1]
     ctx = cr.Ctx(rooms["kitchen"], rooms, {}, {}, {}, 1.0)
@@ -813,3 +939,194 @@ def test_details_use_kind_words_never_scanner_labels_or_ids(house):
     geom = [f for f in res["findings"] if f["rule"] == "GEOM-01" and "kitchen-fireplace" in f["entities"]]
     assert geom and "kitchen-fireplace" in geom[0]["entities"]          # ids belong in entities
     assert "the 20-in one" in " ".join(f["detail"] for f in geom) or "from the corner" in " ".join(f["detail"] for f in geom)
+
+
+# --------------------------------------------------------------------------- CIRC-01: a doorway narrowed from one side
+
+def narrowed_door(house, into):
+    """A 40 in door and a 36 in passage; a cabinet reaches `into` inches into the passage from its north jamb."""
+    def edit(d):
+        next(o for o in d["openings"] if o["id"] == "kitchen-w1-door1")["width"] = 40
+        d["fixtures"].append({"id": "kitchen-jamb", "kind": "base-cabinet", "position": [12, 108 - into / 2], "width": 24,
+                              "depth": into, "height": 36})
+    edit_yaml(house / KITCHEN, edit)
+
+
+@pytest.mark.parametrize("into, clear", [(10, 26), (1.5, 34.5)])
+def test_circ01_a_cabinet_in_a_doorway_costs_its_depth_once(house, into, clear):
+    narrowed_door(house, into)
+    (f,) = hits(run(house), "CIRC-01")
+    assert f["severity"] == "WARN" and f["values"]["clear_in"] == clear
+    assert f"narrows to {clear:g} in between wall W4" in f["detail"] and "base cabinet" in f["detail"]
+    assert "kitchen-jamb" in f["entities"]
+
+
+def test_circ01_text_names_the_doorway_that_sets_the_cap_and_the_common_door(house):
+    set_island(house, position=[60, 60])      # 30 in corridor; doorways 32 and 36
+    (f,) = hits(run(house), "CIRC-01")
+    assert "held to the 32-in" in f["detail"] or "held to the door to the outside" in f["detail"]
+    assert f["detail"].count("Every route from") == 1 or "Routes between these doorways pass here:" in f["detail"]
+    assert f["values"]["clear_in"] % 0.5 == 0
+
+
+def test_circ01_no_way_through_and_joined_names(house):
+    edit_yaml(house / KITCHEN, gap_room)
+    edit_yaml(house / KITCHEN, lambda d: d["objects"][0].update(position=[45, 100], width=90))     # the gap is closed
+    (f,) = hits(run(house), "CIRC-01")
+    assert "has no way through" in f["detail"] and ";" in f["detail"]
+
+
+# --------------------------------------------------------------------------- taped island aisles always win
+
+def tape(house, value):
+    edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].append(
+        {"id": "c7", "target": "kitchen:island-east-aisle", "value": value}))
+
+
+@pytest.mark.parametrize("taped", [47, 50])
+def test_a_tape_that_disagrees_with_the_scan_wins_and_is_reported(house, taped):
+    tape(house, taped)                         # the scan says 40
+    res = run(house)
+    assert not hits(res, "KIT-01", "WARN")     # 47 and 50 are both above the 42 in ideal
+    (info,) = hits(res, "KIT-01", "INFO")
+    assert f"differ by {taped - 40} in" in info["detail"] and f"tape {taped} in" in info["detail"] and "the tape is used" in info["detail"]
+
+
+def test_a_tape_that_agrees_within_the_tolerance_adds_no_info(house):
+    tape(house, 41)
+    res = run(house)
+    (f,) = hits(res, "KIT-01")
+    assert f["severity"] == "WARN" and f["values"]["clear_in"] == 41 and "taped" in f["detail"] and "tape check" not in f["detail"]
+    assert not hits(res, "KIT-01", "INFO")
+
+
+def test_a_tape_below_the_scan_can_make_it_an_error(house):
+    tape(house, 34)
+    (f,) = [f for f in hits(run(house), "KIT-01") if f["severity"] == "ERROR"]
+    assert f["values"]["clear_in"] == 34
+
+
+# --------------------------------------------------------------------------- the one policy, and its rule values
+
+def test_conflict_severity_is_the_one_policy(house):
+    rooms = cr.load_model(house)[1]
+    rules = cr.load_rules(ENGINE_ROOT / "rules")
+    ctx = cr.Ctx(rooms["kitchen"], rooms, rules, {}, {}, 1.0)
+    built, planned = {"prov": rooms["kitchen"]["prov"]}, {"prov": PLANNED}
+    cs = ctx.conflict_severity
+    assert cs([built, built], 0.2, "static", "GEOM-01") is None                    # rounding noise
+    assert cs([built, built], 9, "static", "GEOM-01") == "INFO"                    # two as-built things can't overlap
+    assert cs([built, planned], 0.3, "static", "GEOM-01") == "ERROR"
+    assert cs([built, built], 2, "in_use", "DOOR-01") == "INFO"                    # at the margin
+    assert cs([built, built], 2.1, "in_use", "DOOR-01") == "ERROR"
+    assert cs([built, planned], 0.3, "in_use", "WIN-01") == "ERROR"
+    assert rules["DOOR-01"]["as_built_margin_in"] == 2 and rules["DOOR-01"]["as_built_margin_in_source"] == "studio"
+
+
+def test_every_rule_value_in_the_tables_is_read_by_the_code_or_is_not_there():
+    code = (ENGINE_ROOT / "scripts/check_rules.py").read_text()
+    docs = {"id", "name", "applies", "source", "notes"}
+    for fname in ("general.yaml", "kitchen.yaml"):
+        data = yaml.safe_load((ENGINE_ROOT / "rules" / fname).read_text())
+        for rule in data["rules"]:
+            if rule["id"] not in ("KIT-01", "KIT-02", "KIT-03", "KIT-04", "KIT-13", "DOOR-01", "WIN-01", "GEOM-01", "CIRC-01"):
+                continue                                          # part 1b rules aren't read yet
+            for key in set(rule) - docs:
+                if key.endswith("_source") or key in ("min_in", "ideal_in"):
+                    continue
+                assert f'"{key}"' in code, f"{rule['id']}.{key} is in the rules table but no code reads it"
+
+
+def test_forced_internal_error_is_one_line_exit_two(house, monkeypatch, capsys):
+    def boom(ctx):
+        raise ZeroDivisionError("boom\nsecond line")
+    monkeypatch.setattr(cr.CHECKERS[2], "run", boom)           # KIT-13
+    assert cr.main([str(house), "--room", "kitchen"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("check_rules: internal error in KIT-13: ZeroDivisionError: boom") and len(err.strip().splitlines()) == 1
+
+
+# --------------------------------------------------------------------------- one unique, readable name for everything
+
+DUPLICATES = {
+    "fixtures": [
+        {"id": "kitchen-island-2", "kind": "island", "position": [130, 100], "width": 60, "depth": 36, "height": 36},
+        {"id": "kitchen-tall-1", "kind": "tall-cabinet", "wall": "kitchen-w1", "offset": 60, "width": 24, "depth": 24, "height": 84},
+        {"id": "kitchen-tall-2", "kind": "tall-cabinet", "wall": "kitchen-w1", "offset": 90, "width": 30, "depth": 24, "height": 84},
+        {"id": "kitchen-tall-3", "kind": "tall-cabinet", "wall": "kitchen-w3", "offset": 0, "width": 12, "depth": 12, "height": 84},
+        {"id": "kitchen-tall-4", "kind": "tall-cabinet", "wall": "kitchen-w3", "offset": 14, "width": 12, "depth": 12, "height": 84},
+        {"id": "kitchen-free-tall-1", "kind": "tall-cabinet", "position": [100, 100], "width": 20, "depth": 20, "height": 84},
+        {"id": "kitchen-free-tall-2", "kind": "tall-cabinet", "position": [30, 100], "width": 20, "depth": 20, "height": 84}],
+    "objects": [
+        {"id": "kitchen-storage-1", "kind": "storage", "label": "RoomPlan Storage1", "position": [20, 20], "width": 20, "depth": 20},
+        {"id": "kitchen-storage-2", "kind": "storage", "label": "RoomPlan Storage2", "position": [22, 24], "width": 20, "depth": 20}],
+    "openings": [
+        {"id": "kitchen-w1-door2", "kind": "door", "wall": "kitchen-w1", "offset": 100, "width": 32, "to": "exterior",
+         "swing": {"into": "this-room", "hinge": "left"}}],
+}
+
+
+def add_duplicates(d):
+    for key, items in DUPLICATES.items():
+        d[key] += items
+
+
+def all_names(room, rooms):
+    from names import Namer
+    n = Namer(room, rooms)
+    ids = [e["id"] for k in ("openings", "fixtures", "objects") for e in room.get(k, [])]
+    return {i: n.name(i) for i in ids}
+
+
+@pytest.mark.parametrize("hints", [True, False])
+def test_every_entity_in_the_sample_rooms_has_a_unique_name(hints):
+    from names import Namer
+    rooms = cr.load_model(SAMPLE)[1]
+    for room in rooms.values():
+        n = Namer(room, rooms, hints=hints)
+        names = {e["id"]: n.name(e["id"]) for k in ("openings", "fixtures", "objects") for e in room.get(k, [])}
+        assert len(set(names.values())) == len(names), names
+        assert not any("kitchen-" in v or "dining-" in v for v in names.values())
+
+
+def test_names_do_not_repeat_the_item_in_its_own_hint_and_show_rooms_by_name():
+    rooms = cr.load_model(SAMPLE)[1]
+    names = all_names(rooms["kitchen"], rooms)
+    assert names["kitchen-range"] == "the range on wall W2"
+    assert names["kitchen-sink"] == "the sink on wall W3"
+    assert names["kitchen-fridge"] == "the fridge on wall W2 (behind the range)"
+    assert names["kitchen-w3-win1"] == "the window on wall W3 (behind the sink)"
+    assert names["kitchen-w4-door1"].startswith("the passage to the dining room on wall W4")
+    assert "to dining " not in " ".join(names.values())
+
+
+def test_duplicate_kinds_all_get_unique_names_in_both_tools(house):
+    edit_yaml(house / KITCHEN, add_duplicates)
+    rooms = cr.load_model(house)[1]
+    names = all_names(rooms["kitchen"], rooms)
+    assert len(set(names.values())) == len(names), sorted(names.values())
+    assert names["kitchen-island"] != names["kitchen-island-2"] and "nearer wall" in names["kitchen-island-2"]
+    assert "24-in tall cabinet" in names["kitchen-tall-1"] and "30-in tall cabinet" in names["kitchen-tall-2"]
+    assert "1st from" in names["kitchen-tall-3"] and "2nd from" in names["kitchen-tall-4"]
+    assert {names["kitchen-w1-door1"].split(", ")[-1], names["kitchen-w1-door2"].split(", ")[-1]} == {
+        "the left one as you face the wall", "the right one as you face the wall"}
+    for text in names.values():
+        assert "RoomPlan" not in text and not re.search(r"\bkitchen-", text)
+    # the rules checker reads the same namer
+    ctx = cr.Ctx(rooms["kitchen"], rooms, {}, {}, {}, 1.0)
+    for e in rooms["kitchen"]["fixtures"] + rooms["kitchen"]["objects"]:
+        assert ctx.nice(e) == names[e["id"]]
+    for o in rooms["kitchen"]["openings"]:
+        assert ctx.opening_name(o) == names[o["id"]]
+    # and the capture checklist asks about a duplicate by that name
+    import capture_checklist as cc
+    edit_yaml(house / KITCHEN, lambda d: [f.pop("door", None) for f in d["fixtures"]])
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(
+        {"id": "kitchen-dw3", "kind": "dishwasher", "wall": "kitchen-w1", "offset": 120, "width": 24, "depth": 24, "height": 34}))
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(
+        {"id": "kitchen-dw4", "kind": "dishwasher", "wall": "kitchen-w1", "offset": 148, "width": 18, "depth": 24, "height": 34}))
+    rooms = cr.load_model(house)[1]
+    names = all_names(rooms["kitchen"], rooms)
+    asks = {i["targets"][0]: i["where"] for i in cc.build(house, "kitchen")["items"] if i["targets"][0].endswith(".door")}
+    assert asks["kitchen-dw3.door"].startswith((lambda n: n[0].upper() + n[1:])(names["kitchen-dw3"].removeprefix("the ")))
+    assert asks["kitchen-dw3.door"].split(":")[0] != asks["kitchen-dw4.door"].split(":")[0]

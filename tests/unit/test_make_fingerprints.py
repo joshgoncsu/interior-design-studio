@@ -74,3 +74,91 @@ def test_bad_data_dirs(tmp_path, engine, capsys):
     empty = tmp_path / "empty"
     empty.mkdir()
     assert mf.main([str(empty), "--out", str(tmp_path / "f")], engine_root=engine) == 2
+
+
+# ----------------------------------------------------------------- the private list never lands in a repo
+
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo_with_worktree(tmp_path, monkeypatch):
+    """A main checkout and a second worktree of the same repository, both with a commit."""
+    main = tmp_path / "main"
+    main.mkdir()
+    for k, v in (("NAME", "t"), ("EMAIL", "t@e.x")):
+        monkeypatch.setenv(f"GIT_AUTHOR_{k}", v)
+        monkeypatch.setenv(f"GIT_COMMITTER_{k}", v)
+    _git(main, "init", "-q", "-b", "main")
+    (main / "f.txt").write_text("x\n")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "one")
+    other = tmp_path / "other"
+    _git(main, "worktree", "add", "-q", "-b", "side", str(other))
+    return main, other
+
+
+def test_a_tilde_out_is_expanded_once_for_the_check_and_the_write(data, engine, tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(engine)
+    # a shell that did not expand the ~ leaves it in the argument; the engine root is the working folder
+    assert mf.main([str(data), "--out=~/.config/ids/fingerprints.txt"], engine_root=engine) == 0
+    assert (home / ".config/ids/fingerprints.txt").is_file()
+    assert not (engine / "~").exists() and not list(engine.rglob("fingerprints.txt"))
+
+
+def test_a_tilde_out_that_expands_into_the_engine_repo_is_refused(data, engine, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(engine))
+    assert mf.main([str(data), "--out", "~/priv/fingerprints.txt"], engine_root=engine) == 2
+    assert not (engine / "priv").exists()
+
+
+def test_other_worktrees_and_the_main_checkout_are_refused(data, repo_with_worktree, capsys):
+    main, other = repo_with_worktree
+    for target in (main / "p" / "fp.txt", other / "p" / "fp.txt", other / "fp.txt", main / ".git" / "fp.txt"):
+        assert mf.main([str(data), "--out", str(target)], engine_root=other) == 2, target
+        assert not target.exists()
+    assert "must not be written" in capsys.readouterr().err
+
+
+def test_a_folder_outside_every_repo_is_fine_even_when_its_parent_is_missing(data, repo_with_worktree, tmp_path):
+    main, other = repo_with_worktree
+    target = tmp_path / "private" / "deep" / "fp.txt"
+    assert mf.main([str(data), "--out", str(target)], engine_root=other) == 0 and target.is_file()
+
+
+def test_a_different_repo_is_not_the_engine_repo(data, repo_with_worktree, tmp_path):
+    main, other = repo_with_worktree
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    _git(unrelated, "init", "-q")
+    assert mf.main([str(data), "--out", str(unrelated / "fp.txt")], engine_root=other) == 0
+
+
+def test_every_yaml_under_floors_evidence_and_systems_is_read(data):
+    values = {"floors/f1.yaml": "946.571", "evidence/deep/e1.yaml": "945.562", "systems/s.yaml": "944.553"}
+    for rel, v in values.items():
+        p = data / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"v: {v}\n")
+    assert set(values.values()) <= set(mf.collect(mf.model_files(data)))
+
+
+def test_numbers_below_one_are_left_out(tmp_path):
+    f = tmp_path / "h.yaml"
+    f.write_text("a: 0.25\nb: 0.75\nc: 1.25\n")
+    assert mf.collect([f]) == ["1.25"]
+
+
+def test_an_engine_file_that_is_not_text_or_is_missing_is_skipped(tmp_path):
+    e = tmp_path / "e"
+    e.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=e, check=True)
+    (e / "b.bin").write_bytes(b"\0" + b"1234.56")
+    (e / "gone.md").write_text("x\n")
+    (e / "t.md").write_text("size 1234.56\n")
+    subprocess.run(["git", "add", "-A"], cwd=e, check=True)
+    (e / "gone.md").unlink()
+    assert mf.tracked_hits(e, {"1234.56"}) == [("t.md", 1)]

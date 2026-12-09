@@ -20,5 +20,11 @@ node_modules/
 *.heic
 private/
 .coverage*
+!.coveragerc
 coverage.xml
 htmlcov/
+
+# Private lists never belong in the engine repo (a literal ~ folder is a mis-expanded --out)
+fingerprints.txt
+denylist.txt
+~/

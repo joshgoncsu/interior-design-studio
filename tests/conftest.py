@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -12,11 +13,15 @@ ENGINE_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ENGINE_ROOT / "sample-house"
 
 
+GIT_IDENTITY = {"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"}
+
+
 @pytest.fixture(autouse=True)
 def _no_git_hook_env(monkeypatch):
-    """Inside a git hook, GIT_DIR / GIT_INDEX_FILE point at the real repo; tests that make throwaway repos must not inherit them."""
-    for var in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY",
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_EDITOR", "GIT_EXTERNAL_DIFF"):
+    """Inside a git hook, GIT_DIR and GIT_INDEX_FILE point at the real repo, and tests that make throwaway repos would
+    write into it. Drop every GIT_* variable (GIT_CONFIG_*, GIT_CONFIG_PARAMETERS included) except the author and
+    committer identity. tests/unit/test_git_isolation.py proves it."""
+    for var in [v for v in os.environ if v.startswith("GIT_") and v not in GIT_IDENTITY]:
         monkeypatch.delenv(var, raising=False)
 
 

@@ -59,3 +59,9 @@ def test_failed_validate_blocks_and_failed_tests_block(repo):
     (repo / "scripts/validate.py").write_text(stub("validate"))
     (repo / "scripts/test_select.py").write_text(stub("test_select", 1))
     assert hook(repo).returncode == 1
+
+
+@pytest.mark.parametrize("value", ["0", "", "yes", "true"])
+def test_only_the_value_1_skips_the_tests(repo, value):
+    assert hook(repo, IDS_SKIP_TESTS=value).returncode == 0
+    assert calls(repo)[-1] == "test_select --level commit --base HEAD --run"

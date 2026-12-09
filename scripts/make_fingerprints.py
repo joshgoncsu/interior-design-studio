@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the private fingerprint list for the privacy guard (SPEC §11.2, §14, rule PRIV-PRINT).
 
-Reads the data repo's model YAML (house.yaml, rooms/*.yaml, measurements/*.yaml), collects every
+Reads the data repo's model YAML (house.yaml and every *.yaml under rooms, measurements, floors, evidence and systems), collects every
 number with 2 or more decimals, and writes them sorted and unique, one per line. The list is a
 private file: this script refuses to write it inside the engine repo.
 
@@ -29,10 +29,14 @@ DEFAULT_OUT = Path.home() / ".config" / "interior-design-studio" / "fingerprints
 PRECISE = re.compile(r"\d+\.\d{2,}")
 
 
+MODEL_DIRS = ("rooms", "measurements", "floors", "evidence", "systems")
+
+
 def model_files(data_dir: Path) -> list[Path]:
+    """house.yaml and every *.yaml under the model folders (rooms, measurements, floors, evidence, systems)."""
     files = [data_dir / "house.yaml"]
-    for sub in ("rooms", "measurements"):
-        files.extend(sorted((data_dir / sub).glob("*.yaml")))
+    for sub in MODEL_DIRS:
+        files.extend(sorted((data_dir / sub).rglob("*.yaml")))
     return [f for f in files if f.is_file()]
 
 
@@ -49,6 +53,27 @@ def collect(files: list[Path]) -> list[str]:
 def inside(path: Path, root: Path) -> bool:
     p, r = path.expanduser().resolve(), root.resolve()
     return p == r or r in p.parents
+
+
+def _common_dir(folder: Path) -> Path | None:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=folder, check=True,
+                             capture_output=True, text=True).stdout.strip()
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return (folder / out).resolve() if out else None
+
+
+def in_engine_repo(path: Path, engine_root: Path) -> bool:
+    """True when `path` (already resolved) is in the engine checkout, or in any other worktree or the main
+    checkout of the same repository: its nearest existing parent shares the engine's git common dir."""
+    if inside(path, engine_root):
+        return True
+    parent = path.parent
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    mine, theirs = _common_dir(engine_root), _common_dir(parent) if parent.is_dir() else None
+    return mine is not None and theirs is not None and (mine == theirs or inside(path, mine))
 
 
 def tracked_hits(root: Path, numbers: set[str]) -> list[tuple[str, int]]:
@@ -73,7 +98,8 @@ def main(argv: list[str] | None = None, engine_root: Path = ENGINE_ROOT) -> int:
     ap.add_argument("data_dir", type=Path)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args(argv)
-    if inside(args.out, engine_root):
+    out = args.out.expanduser().resolve()  # one path, used for the check and for the write
+    if in_engine_repo(out, engine_root):
         print("make_fingerprints: ERROR the fingerprint list is private and must not be written inside the engine repo",
               file=sys.stderr)
         return 2
@@ -82,13 +108,13 @@ def main(argv: list[str] | None = None, engine_root: Path = ENGINE_ROOT) -> int:
         return 2
     files = model_files(args.data_dir)
     if not files:
-        print("make_fingerprints: ERROR no house.yaml, rooms/*.yaml or measurements/*.yaml found", file=sys.stderr)
+        print("make_fingerprints: ERROR no house.yaml or model YAML (rooms, measurements, floors, evidence, systems) found", file=sys.stderr)
         return 2
     numbers = collect(files)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text("# private fingerprints: numbers with 2+ decimals from the real model (never commit)\n"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("# private fingerprints: numbers with 2+ decimals from the real model (never commit)\n"
                         + "".join(f"{n}\n" for n in numbers), encoding="utf-8")
-    print(f"make_fingerprints: {len(numbers)} numbers from {len(files)} files written to {args.out}")
+    print(f"make_fingerprints: {len(numbers)} numbers from {len(files)} files written to {out}")
     hits = tracked_hits(engine_root, set(numbers))
     if hits:
         print(f"make_fingerprints: {len(hits)} place(s) in the engine repo already contain one of the numbers "

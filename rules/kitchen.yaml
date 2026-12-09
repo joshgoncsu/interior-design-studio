@@ -1,8 +1,9 @@
 # Kitchen rules (SPEC §8.2). Format: SPEC §8.1 (adapted from planhaus, MIT; see THIRD_PARTY_NOTICES.md).
 # Lengths in inches. Severity: below min_in -> ERROR, below ideal_in -> WARN, missing data -> SKIP.
 # A rule with only ideal_in never gives an ERROR. `<key>_source` names where a single value comes from when it
-# isn't the rule's `source`. Part 1a of Phase 3 implements KIT-01 to KIT-04 and KIT-13; the rest are checked
-# in part 1b, and their values are here now so the table is complete.
+# isn't the rule's `source`. Part 1a of Phase 3 implements KIT-01 to KIT-04 and KIT-13; part 1b(1) builds KIT-05
+# to KIT-08, KIT-14 and KIT-15 (the counter model, scripts/counters.py); KIT-09 to KIT-12 follow. Their values are
+# all here so the table is complete.
 version: 1
 
 source:
@@ -73,7 +74,11 @@ rules:
     landing_across_in: 15       # alternative: opposite the fridge, within across_max_distance_in
     across_max_distance_in: 48
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
-    notes: At least 15 in on the latch side, or at least 15 in on a counter within 48 in across.
+    notes: >
+      At least 15 in of counter on the latch side (from the door type; either side for a french or drawer door), or
+      at least 15 in of counter whose front faces the fridge's within 48 in across, or an undercounter fridge with
+      counter over it. The landing measures (depth, height, joining gap) are KIT-07's, shared by every landing rule.
+      Two items that share a stretch of counter are checked together (shared_extra_in on KIT-07).
 
   - id: KIT-06
     name: Cooktop landing area
@@ -81,15 +86,36 @@ rules:
     landing_one_side_in: 12
     landing_other_side_in: 15
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
-    notes: At least 12 in on one side of the cooktop and at least 15 in on the other.
+    island_behind_in: 9         # NKBA: a cooking surface in an island or peninsula needs this much countertop behind it
+    island_behind_in_source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    notes: >
+      At least 12 in on one side of the cooking surface (a range or a cooktop) and at least 15 in on the other; a
+      cooking surface in an island or peninsula also needs island_behind_in of countertop behind it when the island
+      top is within 1 in of its top. A range's oven is covered here, not by KIT-14.
 
   - id: KIT-07
     name: Sink landing area
     applies: item
     landing_one_side_in: 24
     landing_other_side_in: 18
+    landing_min_depth_in: 16    # a landing surface is at least this deep (NKBA)
+    landing_min_depth_in_source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    landing_height_min_in: 28   # and its top is 28 to 45 in above the floor (NKBA)
+    landing_height_min_in_source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    landing_height_max_in: 45
+    landing_height_max_in_source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    shared_extra_in: 12         # combining landing areas: a stretch two items share is the larger need plus this (NKBA)
+    shared_extra_in_source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    join_gap_in: 1              # counter pieces this close (or a corner stretch this short of the next run's front) are continuous
+    join_gap_in_source: studio
     source: NKBA Kitchen Planning Guidelines (older free guide); the 24 in side is confirmed by the 5th edition errata
-    notes: At least 24 in on one side of the sink and at least 18 in on the other.
+    notes: >
+      At least 24 in on one side of the sink and at least 18 in on the other. The landing_* depth and height values,
+      shared_extra_in and join_gap_in are shared by every landing rule (KIT-05 to KIT-08, KIT-14, KIT-15): a landing
+      surface is a base cabinet, counter, dishwasher, wine cooler, island or peninsula whose top is within the
+      height range (a height that isn't recorded counts as counter height) and that is deep enough; wall-hung
+      pieces aren't in the runs and every other floor-standing piece ends a run. Frontage runs round an inside
+      corner. No sink in the kitchen is one SKIP (the scan may have missed it) that also covers KIT-08.
 
   - id: KIT-08
     name: Prep area
@@ -97,7 +123,9 @@ rules:
     min_width_in: 36
     min_depth_in: 24
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
-    notes: One continuous surface at least 36 in wide and 24 in deep, next to a sink.
+    notes: >
+      One continuous surface at least 36 in wide and 24 in deep, next to a sink: on either side of it, the straight
+      run of counter (not round a corner) is at least 36 in and every piece in its first 36 in is at least 24 in deep.
 
   - id: KIT-09
     name: Dishwasher
@@ -156,7 +184,10 @@ rules:
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     notes: >
       At least 15 in next to or above the oven, or at least 15 in on a counter within 48 in across when the
-      oven doesn't open into a walkway. Added at the owner's choice (SPEC §8.2, v1.6).
+      oven doesn't open into a walkway. Added at the owner's choice (SPEC §8.2, v1.6). A wall oven only: a range's
+      oven is covered by KIT-06. "Doesn't open into a walkway" is read as satisfied by a counter that faces the
+      oven's front, since that makes the space a work aisle by KIT-01 and KIT-03's definitions; known limit: a work
+      aisle that is also a main route still counts.
 
   - id: KIT-15
     name: Microwave landing area
@@ -165,4 +196,6 @@ rules:
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     notes: >
       At least 15 in above, below, or next to the handle side of the microwave. Added at the owner's choice
-      (SPEC §8.2, v1.6).
+      (SPEC §8.2, v1.6). Above: the microwave is at or below counter height with counter over it. Below: it hangs
+      with counter under its span. Beside: counter at counter height starting at its handle-side edge. A microwave
+      with no mounting height is a SKIP.

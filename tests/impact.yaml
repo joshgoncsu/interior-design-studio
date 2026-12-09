@@ -5,14 +5,19 @@ map:
     - tests/golden/test_gt08_privacy.py
     - tests/unit/test_privacy_guard.py
   .githooks/pre-commit:
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_precommit_hook.py
+  .privacy-allow:
+    - tests/golden/test_gt08_privacy.py
+    - tests/unit/test_privacy_guard.py
   SPEC.md:
     - tests/golden/test_gt08_privacy.py
     - tests/golden/test_registry.py
     - tests/unit/test_test_select.py
+  THIRD_PARTY_NOTICES.md:
+    - tests/unit/test_check_rules.py
   agents/builder.md:
     - tests/unit/test_agent_contracts.py
-    - tests/unit/test_test_select.py
   agents/doc-extractor.md:
     - tests/unit/test_agent_contracts.py
   agents/layout-drafter.md:
@@ -29,6 +34,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_names.py
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
@@ -44,6 +50,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_names.py
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
@@ -58,6 +65,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_names.py
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
@@ -75,6 +83,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -96,6 +105,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -117,6 +127,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -138,6 +149,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -159,6 +171,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -180,6 +193,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -201,6 +215,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -222,6 +237,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -243,6 +259,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -264,6 +281,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -285,6 +303,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_names.py
@@ -364,12 +383,14 @@ map:
     - tests/unit/test_scan_review.py
   scripts/privacy_guard.py:
     - tests/golden/test_gt08_privacy.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_make_fingerprints.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_test_select.py
   scripts/question_card.py:
     - tests/golden/test_gt09_question_card.py
+    - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
   scripts/scan_mesh.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -394,6 +415,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
   scripts/test_select.py:
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_test_select.py
   scripts/validate.py:
@@ -411,6 +433,7 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
   scripts/yamlio.py:
     - tests/golden/test_gt01_closure.py
@@ -421,6 +444,7 @@ map:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
     - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
     - tests/unit/test_import_roomtrace.py
     - tests/unit/test_names.py
     - tests/unit/test_names_fuzz.py
@@ -432,11 +456,12 @@ map:
     - tests/unit/test_yamlio.py
   tests/golden/registry.yaml:
     - tests/golden/test_registry.py
-    - tests/unit/test_agent_contracts.py
-    - tests/unit/test_build_snapshot.py
-    - tests/unit/test_test_select.py
   tests/impact.yaml:
     - tests/unit/test_test_select.py
   tests/synthetic_scan.py:
     - tests/golden/test_gt01_closure.py
     - tests/unit/test_import_roomtrace.py
+  tests/unit/test_names_fuzz.py:
+    - tests/unit/test_names.py
+  tests/unit/test_scan_review.py:
+    - tests/unit/test_scan_mesh.py

@@ -103,7 +103,7 @@ Missing door swings and appliance door data come up in the capture checklist (af
 
 ## Running tests (SPEC §11.2)
 Run only what a change needs; CI runs the rest.
-- **Every commit:** the pre-commit hook runs the privacy guard, `python scripts/validate.py sample-house`, and `python scripts/test_select.py --level commit --base HEAD --run` (the tests mapped to the files in that commit; docs-only commits select none). `IDS_SKIP_TESTS=1 git commit ...` skips the tests, never the guard.
+- **Every commit:** the pre-commit hook runs the privacy guard, `python scripts/validate.py sample-house`, and `python scripts/test_select.py --level commit --base HEAD --run` (the tests mapped to the files in that commit; docs-only commits select none). `IDS_SKIP_TESTS=1 git commit ...` skips the tests (only the value `1` does), never the guard or the validator. The hook tests the working tree, not the staged snapshot, and later hooks don't re-test a commit made with `IDS_SKIP_TESTS=1` or `--no-verify`; CI runs everything.
 - **Each fix round:** `python scripts/test_select.py --level round --run` adds `tests/golden` and the default naming fuzz. Without `--run` it prints the pytest arguments. `--base REF` changes what the diff is taken against (default: the branch's upstream, else `origin/main`).
 - **Before a PR / CI:** `pytest -n auto` runs the full suite; CI also gates 90% coverage of changed lines.
 - **End of a phase:** `pytest -n auto -m "slow or not slow"`, then the reviewer's mutation pass.

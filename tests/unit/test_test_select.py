@@ -39,7 +39,7 @@ def test_a_deleted_test_selects_nothing():
 
 
 def test_docs_only_selects_nothing():
-    plan = pick("README.md", "SKILL.md", "docs/x.md", "agents/builder.md")
+    plan = pick("README.md", "SKILL.md", "docs/x.md", "schema/README.md")
     assert plan.tests == set() and not plan.full and plan.pytest_args() == []
 
 
@@ -154,7 +154,7 @@ def test_static_map_adds_what_coverage_cannot_see(tmp_path):
     (root / "SPEC.md").write_text("x")
     for t, body in {"tests/unit/test_top.py": "import top\n", "tests/unit/test_cli.py": "run('scripts/low.py')\n",
                     "tests/unit/test_agent_contracts.py": "", "tests/golden/test_registry.py": "",
-                    "tests/golden/test_gt08_privacy.py": ""}.items():
+                    "tests/golden/test_gt08_privacy.py": "", "tests/unit/test_covered.py": ""}.items():
         (root / t).write_text(body)
     tests = {p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py")}
     m = ts.static_map(root, tests, {"scripts/low.py": {"tests/unit/test_covered.py"}})
@@ -166,6 +166,78 @@ def test_static_map_adds_what_coverage_cannot_see(tmp_path):
     assert m["SPEC.md"] == {"tests/golden/test_registry.py"}
     assert m["agents/ag.md"] == {"tests/unit/test_agent_contracts.py"}
     assert "tests/golden/test_gt08_privacy.py" in m["scripts/privacy_guard.py"]
+
+
+def test_a_changed_test_selects_the_test_files_that_import_it():
+    mapping = {**MAP, "tests/unit/test_a.py": ["tests/unit/test_b.py"]}
+    plan = ts.select(["tests/unit/test_a.py"], mapping, TESTS)
+    assert plan.tests == {"tests/unit/test_a.py", "tests/unit/test_b.py"}
+
+
+@pytest.mark.parametrize("path", ["rules/new.yaml", "schema/new.schema.json", "schema/agents/new.output.schema.json",
+                                  "agents/new-agent.md"])
+def test_a_new_rules_schema_or_agent_file_selects_everything_and_warns(path):
+    plan = pick(path)
+    assert plan.full and "rebuild" in plan.warnings[0].lower()
+
+
+def test_a_mapped_rules_file_and_schema_readme_do_not_select_everything():
+    assert not pick("rules/r.yaml").full and not pick("schema/README.md").full
+
+
+def _tree(root, files):
+    for rel, body in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(body)
+    return {p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py")}
+
+
+def test_static_map_follows_test_to_test_imports_and_helpers(tmp_path):
+    tests = _tree(tmp_path, {
+        "scripts/core.py": "X = 1\n",
+        "tests/unit/test_base.py": "import core\ndef place(): pass\n",
+        "tests/unit/test_user.py": "from test_base import place\n",
+        "tests/unit/test_user2.py": "from test_user import place\n",
+        "tests/helper.py": "import core\n",
+        "tests/unit/test_via_helper.py": "import helper\n",
+    })
+    m = ts.static_map(tmp_path, tests, {})
+    assert m["scripts/core.py"] == {"tests/unit/test_base.py", "tests/unit/test_user.py", "tests/unit/test_user2.py",
+                                    "tests/unit/test_via_helper.py"}
+    assert m["tests/unit/test_base.py"] == {"tests/unit/test_user.py", "tests/unit/test_user2.py"}
+    assert m["tests/unit/test_user.py"] == {"tests/unit/test_user2.py"}
+    assert m["tests/helper.py"] == {"tests/unit/test_via_helper.py"}
+
+
+def test_static_map_maps_non_code_files_tests_read_by_name(tmp_path):
+    tests = _tree(tmp_path, {
+        "scripts/core.py": "X = 1\n", "NOTICES.md": "x", ".allow-list": "x", "docs/guide.md": "x", "docs/unread.md": "x",
+        "sample-house/house.yaml": "x: 1\n",
+        "tests/unit/test_reads.py": 'a = (ROOT / "NOTICES.md").read_text()\nb = open(".allow-list")\nc = open("docs/guide.md")\ne = ["docs/unread.md"]\n'
+                                    'd = "sample-house/house.yaml"\n',
+    })
+    m = ts.static_map(tmp_path, tests, {})
+    for f in ("NOTICES.md", ".allow-list", "docs/guide.md"):
+        assert m[f] == {"tests/unit/test_reads.py"}, f
+    assert "docs/unread.md" not in m and "sample-house/house.yaml" not in m
+
+
+def test_the_committed_map_is_not_missing_anything_the_static_rules_find():
+    """Currency: whatever the static rules derive now (no coverage needed) must already be in the committed map, so a new
+    test file that imports a script, or a new file a test reads, fails here until the map is rebuilt."""
+    root = Path(ts.ROOT)
+    committed = ts.load_map(root / "tests/impact.yaml")
+    derived = ts.static_map(root, ts.all_test_files(), {})
+    missing = {k: sorted(set(v) - set(committed.get(k, ()))) for k, v in derived.items() if set(v) - set(committed.get(k, ()))}
+    assert not missing, f"rebuild the map: python scripts/test_select.py --rebuild ({missing})"
+
+
+def test_the_currency_check_fails_for_a_new_test_that_imports_a_script(tmp_path):
+    tests = _tree(tmp_path, {"scripts/validate.py": "X = 1\n", "tests/unit/test_old.py": "import validate\n"})
+    committed = ts.static_map(tmp_path, tests, {})
+    tests = _tree(tmp_path, {"tests/unit/test_zz_new.py": "import validate\n"})   # added, map not rebuilt
+    derived = ts.static_map(tmp_path, tests, {})
+    assert set(derived["scripts/validate.py"]) - set(committed["scripts/validate.py"]) == {"tests/unit/test_zz_new.py"}
 
 
 def test_the_real_map_covers_every_script_and_selects_only_real_tests():
@@ -224,3 +296,94 @@ def test_main_run_calls_pytest_and_maps_exit_5_to_ok(gitroot, monkeypatch):
     assert calls[0][-4:] == ["-q", "-n", "auto", "tests/test_y.py"]
     Done.returncode = 1
     assert ts.main(["--base", "main", "--run", "--map", str(gitroot / "tests/impact.yaml")]) == 1
+
+
+# ----------------------------------------------------------------- rebuild, with pytest and coverage stubbed
+
+class FakeRun:
+    """Stands in for subprocess.run: records calls; the `coverage json` call writes the given data to its -o file."""
+
+    def __init__(self, cov_json, pytest_rc=0):
+        self.cov_json, self.pytest_rc, self.calls = cov_json, pytest_rc, []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((cmd, kw))
+        if "coverage" in cmd:
+            import json
+            Path(cmd[cmd.index("-o") + 1]).write_text(json.dumps(self.cov_json))
+        return type("R", (), {"returncode": self.pytest_rc if "pytest" in cmd else 0})()
+
+
+def cov_data(root):
+    return {"files": {
+        str(root / "scripts/a.py"): {"contexts": {"1": ["tests/unit/test_a.py::test_x|run", ""], "2": ["tests/unit/test_b.py::test_y[1]|run"]}},
+        "scripts/b.py": {"contexts": {"1": ["tests/unit/test_b.py::test_z|run"], "2": ["not-a-test.py::t|run"]}},
+        str(root / "tests/unit/test_a.py"): {"contexts": {"1": ["tests/unit/test_a.py::test_x|run"]}},
+        "scripts/nothing.py": {"contexts": {}},
+    }}
+
+
+def test_coverage_contexts_maps_scripts_to_test_files(tmp_path, monkeypatch):
+    fake = FakeRun(cov_data(tmp_path))
+    monkeypatch.setattr(ts.subprocess, "run", fake)
+    got = ts.coverage_contexts(tmp_path)
+    assert got == {"scripts/a.py": {"tests/unit/test_a.py", "tests/unit/test_b.py"},
+                   "scripts/b.py": {"tests/unit/test_b.py"}, "scripts/nothing.py": set()}
+    pytest_cmd, kw = fake.calls[0]
+    assert "--cov-context=test" in pytest_cmd and "--cov-config=.coveragerc" in pytest_cmd and kw["cwd"] == tmp_path
+    assert kw["env"]["COVERAGE_FILE"].endswith(".coverage")
+    assert "--show-contexts" in fake.calls[1][0]
+
+
+@pytest.mark.parametrize("xdist_present", [True, False])
+def test_coverage_contexts_uses_xdist_only_when_installed(tmp_path, monkeypatch, xdist_present):
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "xdist", types.ModuleType("xdist") if xdist_present else None)
+    fake = FakeRun({"files": {}})
+    monkeypatch.setattr(ts.subprocess, "run", fake)
+    ts.coverage_contexts(tmp_path)
+    assert ("-n" in fake.calls[0][0]) is xdist_present
+
+
+def test_a_failing_test_warns_but_a_crash_stops_the_rebuild(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ts.subprocess, "run", FakeRun({"files": {}}, pytest_rc=1))
+    assert ts.coverage_contexts(tmp_path) == {}
+    assert "some tests failed" in capsys.readouterr().err
+    monkeypatch.setattr(ts.subprocess, "run", FakeRun({"files": {}}, pytest_rc=2))
+    with pytest.raises(SystemExit) as stop:
+        ts.coverage_contexts(tmp_path)
+    assert "pytest stopped" in str(stop.value)
+
+
+def test_rebuild_writes_the_map_from_coverage_plus_static_rules(tmp_path, monkeypatch, capsys):
+    _tree(tmp_path, {"scripts/a.py": "X = 1\n", "tests/unit/test_a.py": "import a\n", "tests/unit/test_b.py": "pass\n",
+                     "tests/golden/test_registry.py": "", "SPEC.md": "x"})
+    monkeypatch.setattr(ts, "coverage_contexts", lambda root: {"scripts/a.py": {"tests/unit/test_b.py"}})
+    out = tmp_path / "tests" / "impact.yaml"
+    assert ts.rebuild(tmp_path, out) == 0
+    m = ts.load_map(out)
+    assert m["scripts/a.py"] == ["tests/unit/test_a.py", "tests/unit/test_b.py"]   # coverage and the import, united
+    assert m["SPEC.md"] == ["tests/golden/test_registry.py"]
+    assert out.read_text().startswith("# Which test files exercise")
+    assert "source files" in capsys.readouterr().out
+
+
+def test_main_rebuild_calls_rebuild_with_the_map_path(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(ts, "rebuild", lambda root, path: seen.append(path) or 0)
+    assert ts.main(["--rebuild", "--map", str(tmp_path / "m.yaml")]) == 0
+    assert seen == [tmp_path / "m.yaml"]
+
+
+def test_have_xdist_follows_the_import(monkeypatch):
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "xdist", types.ModuleType("xdist"))
+    assert ts.have_xdist() is True
+    monkeypatch.setitem(sys.modules, "xdist", None)
+    assert ts.have_xdist() is False
+
+
+def test_a_module_that_does_not_parse_has_no_imports():
+    assert ts.module_imports("def broken(:\n", {"x"}) == set()

@@ -488,16 +488,16 @@ Each level runs only what it needs. Coverage is guaranteed where the code change
 
 | When | Runs | Typical time |
 |---|---|---|
-| Every commit | Privacy guard, `validate.py sample-house`, and the tests mapped to the changed files (`scripts/test_select.py`) | 2–20 s |
-| Each review-fix round | The above, plus the golden tests and the default naming fuzz | under 30 s |
-| Before a PR (CI) | The full suite in parallel, and at least 90% coverage of the lines the PR changed | under 1 min |
+| Every commit | Privacy guard, `validate.py sample-house`, and the tests mapped to the changed files (`scripts/test_select.py`) | A leaf script (rules checker, importer, question card, guard): seconds. A core module (`validate`, `names`, `capture_checklist`, `scan_review`, `scan_mesh`, `yamlio`, `rules/*`): up to about a minute, still less than the full suite. Docs only: none |
+| Each review-fix round | The above, plus the golden tests and the default naming fuzz | About 10 s more than the commit level |
+| Before a PR (CI) | The full suite in parallel, and at least 90% coverage of the lines the PR changed | About 1 to 1.5 min (70 s measured with coverage on 2 cores) |
 | End of a phase | The full suite with the slow tests; the reviewer's mutation pass on every changed function; a smoke run on the real house (data repo CI) | a few min |
 
-- **The map:** `tests/impact.yaml` links each source file to the test files that exercise it. It is rebuilt from coverage contexts (`scripts/test_select.py --rebuild`) at the end of each phase, and whenever a new test file or script is added. Changes to `tests/conftest.py`, `pytest.ini`, `requirements*.txt` or CI select the full suite. Changes to `rules/` or `schema/` select their consumers. A changed test file always runs. A change-tracking plugin (testmon) was measured and rejected: the session memo of mesh registration hides real dependencies from it.
+- **The map:** `tests/impact.yaml` links each source file to the test files that exercise it. It is rebuilt from coverage contexts (`scripts/test_select.py --rebuild`) at the end of each phase, and whenever a new test file or script is added. Changes to `tests/conftest.py`, `pytest.ini`, `requirements*.txt`, CI or `sample-house/` select the full suite. Changes to a mapped file in `rules/`, `schema/` or `agents/` select its consumers; a new, unmapped file there selects the full suite, as an unmapped script does. A changed test file always runs, with the test files that import it. Tests that read a repo file by name (for example the notices file) are mapped to it. The hook tests the working tree, not the staged snapshot, and a commit made with `IDS_SKIP_TESTS=1` or `--no-verify` is not re-tested by later hooks; CI is the backstop. A change-tracking plugin (testmon) was measured and rejected: the session memo of mesh registration hides real dependencies from it.
 - **Slow tests** are marked `slow`, excluded by default, and run at phase end. These are the large naming fuzz and the extra mesh-registration angles.
 - **Mutation pass:** the reviewer changes the key comparisons of each changed function. Every surviving change gets a test, or a written reason in the PR.
 - **Independent checks:** a property test works out its answer without calling the code under test (as the naming fuzz does for left/right).
-- **Real-house smoke (data repo CI):** every data-repo push runs validate, scan review, the capture checklist and the rules checker on the real model. It fails on a crash or exit code 2. Findings are expected and don't fail it.
+- **Real-house smoke (data repo CI, `.github/workflows/smoke.yaml` on the data repo's `phase3-data` branch):** every data-repo push runs validate, scan review, the capture checklist and the rules checker on the real model. It fails on a crash or exit code 2. Findings are expected and don't fail it.
 - **Privacy fingerprints:** besides the denylist, the guard blocks a private list of the real model's precise values (numbers with 2 or more decimals) anywhere in the engine repo. The list is built from the data repo (`scripts/make_fingerprints.py`) and kept outside the engine repo, like the denylist.
 
 ### 11.3 Definition of done (each PR)

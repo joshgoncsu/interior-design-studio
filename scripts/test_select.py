@@ -6,10 +6,10 @@ and a few test helpers) to the test files that exercise it. This script reads th
 a base and prints (or runs) the pytest arguments for them.
 
 Selection:
-  - a changed test file always runs;
+  - a changed test file always runs, with every test file that imports it;
   - a changed source file selects its mapped test files;
   - tests/conftest.py, pytest.ini, requirements*.txt, .github/ and sample-house/ select the full suite;
-  - a script missing from the map selects the full suite and warns that the map needs a rebuild;
+  - a script, rule, schema or agent file missing from the map selects the full suite and warns that the map needs a rebuild;
   - anything else (docs, README, SKILL.md, ...) selects nothing.
 
 Levels:
@@ -51,6 +51,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MAP_PATH = ROOT / "tests" / "impact.yaml"
 
 FULL_SUITE = ["tests/conftest.py", "*/conftest.py", "pytest.ini", "requirements*.txt", ".github/*", "sample-house/*"]
+UNMAPPED_FULL = ["rules/*.yaml", "schema/*.json", "schema/*/*.json", "agents/*.md"]  # a new file here has no consumers yet
 ROUND_EXTRAS = ["tests/golden", "tests/unit/test_names_fuzz.py"]
 STATIC_SPEC_TEST = "tests/golden/test_registry.py"
 STATIC_AGENT_TEST = "tests/unit/test_agent_contracts.py"
@@ -94,13 +95,19 @@ def select(changed: list[str], mapping: dict[str, list[str]], existing_tests: se
             plan.full = True
             plan.reasons.append(f"{path}: full suite")
         elif path.startswith("tests/") and name.startswith("test_") and name.endswith(".py"):
-            if path in existing_tests:
-                plan.tests.add(path)
-                plan.reasons.append(f"{path}: changed test")
+            if path in existing_tests:  # a changed test runs, and so does every test file that imports it
+                importers = [x for x in mapping.get(path, []) if x in existing_tests]
+                plan.tests.update([path, *importers])
+                plan.reasons.append(f"{path}: changed test" + (f" and {len(importers)} importer(s)" if importers else ""))
         elif path in mapping:
             hit = [t for t in mapping[path] if t in existing_tests]
             plan.tests.update(hit)
             plan.reasons.append(f"{path}: {len(hit)} test file(s)")
+        elif _matches(path, UNMAPPED_FULL):
+            plan.full = True
+            plan.warnings.append(f"{path} is not in tests/impact.yaml: running the full suite. "
+                                 "Rebuild the map: python scripts/test_select.py --rebuild")
+            plan.reasons.append(f"{path}: unmapped rules, schema or agent file, full suite")
         elif path.startswith("scripts/") and path.endswith(".py") and "/" not in path[len("scripts/"):]:
             plan.full = True
             plan.warnings.append(f"{path} is not in tests/impact.yaml: running the full suite. "
@@ -176,12 +183,33 @@ def static_map(root: Path, tests: set[str], coverage_map: dict[str, set[str]]) -
     scripts = sorted(p.relative_to(root).as_posix() for p in (root / "scripts").glob("*.py"))
     modules = {Path(s).stem: s for s in scripts}
     script_text = {s: (root / s).read_text(encoding="utf-8") for s in scripts}
-    test_text = {t: (root / t).read_text(encoding="utf-8") for t in tests}
+    # every python file under tests/ except conftest: the test files and the helpers they import
+    units = sorted(p.relative_to(root).as_posix() for p in (root / "tests").rglob("*.py") if p.name != "conftest.py")
+    unit_text = {u: (root / u).read_text(encoding="utf-8") for u in units}
+    test_text = {t: unit_text[t] for t in tests if t in unit_text}
+    unit_of = {Path(u).stem: u for u in units}
+    unit_importers: dict[str, set[str]] = {u: set() for u in units}
+    for u, text in unit_text.items():
+        for m in module_imports(text, set(unit_of)):
+            if unit_of[m] != u:
+                unit_importers[unit_of[m]].add(u)
+
+    def with_importers(seeds: set[str]) -> set[str]:
+        """The test files among the seeds and every file that imports one of them, directly or not."""
+        seen, todo = set(seeds), list(seeds)
+        while todo:
+            for imp in unit_importers.get(todo.pop(), ()):
+                if imp not in seen:
+                    seen.add(imp)
+                    todo.append(imp)
+        return seen & tests
 
     direct: dict[str, set[str]] = {s: set(coverage_map.get(s, ())) for s in scripts}
     for s, mod in ((s, Path(s).stem) for s in scripts):
-        direct[s].update(t for t, text in test_text.items() if names_script(text, mod))
-    direct["scripts/privacy_guard.py"].update(t for t in STATIC_GUARD_TESTS["scripts/privacy_guard.py"] if t in tests)
+        direct[s].update(u for u, text in unit_text.items() if names_script(text, mod))
+    for s, extra in STATIC_GUARD_TESTS.items():  # privacy_guard runs as a subprocess, which contexts can't attribute
+        if s in direct:
+            direct[s].update(t for t in extra if t in tests)
 
     importers: dict[str, set[str]] = {s: set() for s in scripts}
     for s, text in script_text.items():
@@ -197,12 +225,12 @@ def static_map(root: Path, tests: set[str], coverage_map: dict[str, set[str]]) -
                 if imp not in seen:
                     seen.add(imp)
                     todo.append(imp)
-        result[s] = set().union(*(direct[x] for x in seen))
+        result[s] = with_importers(set().union(*(direct[x] for x in seen)))
 
     def consumers(files: list[Path], dir_words: list[str]) -> None:
         for f in files:
             rel = f.relative_to(root).as_posix()
-            out = {t for t, text in test_text.items() if f.name in text}
+            out = with_importers({u for u, text in unit_text.items() if f.name in text})
             for s, text in script_text.items():
                 if f.name in text or any(w in text for w in dir_words):
                     out |= result[s]
@@ -212,15 +240,29 @@ def static_map(root: Path, tests: set[str], coverage_map: dict[str, set[str]]) -
     consumers(sorted((root / "schema").rglob("*.json")), ["SCHEMA_DIR", '"schema"', "schema/"])
     for f in sorted((root / "schema").rglob("*.json")):  # agent contracts read every schema
         result[f.relative_to(root).as_posix()] |= {STATIC_AGENT_TEST} & tests
-    result["SPEC.md"] = ({STATIC_SPEC_TEST} & tests) | {t for t, text in test_text.items() if "SPEC.md" in text}
+    result["SPEC.md"] = ({STATIC_SPEC_TEST} & tests) | with_importers({u for u, text in unit_text.items() if "SPEC.md" in text})
     for f in sorted((root / "agents").glob("*.md")):
         result[f"agents/{f.name}"] = ({STATIC_AGENT_TEST} & tests) | {t for t, text in test_text.items() if f.name in text}
     for f in sorted((root / ".githooks").glob("*")):
         result[f".githooks/{f.name}"] = {t for t, text in test_text.items() if f.name in text}
-    for f in sorted((root / "tests").rglob("*")):  # helpers and data that tests import or read
-        if f.is_file() and f.suffix in {".py", ".yaml"} and not f.name.startswith("test_") and f.name != "conftest.py":
-            rel = f.relative_to(root).as_posix()
-            result[rel] = {t for t, text in test_text.items() if f.stem in text or f.name in text} - {rel}
+    for u in units:  # a changed test or helper selects the test files that import it
+        result[u] = with_importers(unit_importers[u]) - {u}
+    # non-code files that tests read by name (THIRD_PARTY_NOTICES.md, docs, ...): a quoted file name or path on a line
+    # that reads a repo file (read_text, read_bytes, open, or a path under ROOT). Names that only appear as test data
+    # (a changed-file list in a test of this script) don't count.
+    readers = ("read_text", "read_bytes", "open(", "ROOT")
+    read_lines = {u: [ln for ln in text.splitlines() if any(r in ln for r in readers)] for u, text in unit_text.items()}
+    skip_dirs = {".git", "sample-house", "__pycache__", "node_modules", ".pytest_cache"}
+    for f in sorted(root.rglob("*")):
+        rel = f.relative_to(root)
+        if not f.is_file() or f.suffix == ".py" or skip_dirs & set(rel.parts) or rel.parts[0] == "tests" and f.suffix != ".yaml":
+            continue
+        quoted = re.compile(r"""["'](?:[^"'\n]*/)?""" + re.escape(f.name) + r"""["']""")
+        found = with_importers({u for u, lines in read_lines.items() if any(quoted.search(ln) for ln in lines)})
+        if found:
+            result.setdefault(rel.as_posix(), set()).update(found)
+    if ".privacy-allow" in {p.name for p in root.iterdir()}:  # the guard reads it when GT-08 scans the whole repo
+        result.setdefault(".privacy-allow", set()).update(t for t in STATIC_GUARD_TESTS["scripts/privacy_guard.py"] if t in tests)
     result["tests/impact.yaml"] = {t for t in tests if t.endswith("test_test_select.py")}
     return {k: v for k, v in result.items() if v}
 

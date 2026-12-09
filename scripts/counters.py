@@ -1,4 +1,4 @@
-"""The counter model (SPEC §8.2, KIT-05 to KIT-08, KIT-14, KIT-15; later KIT-09 to KIT-11 and the capture checklist).
+"""The counter model (SPEC §8.2, KIT-05 to KIT-11, KIT-14, KIT-15; later the capture checklist).
 
 Pure geometry over (fixtures, footprints, walls, room outline, values). It imports no rules code: `check_rules`
 imports this module, never the other way round.
@@ -49,6 +49,15 @@ API (one place for the logic). `Runs(fixtures, shapes, walls, poly, values)` is 
   straight(item, side, first_in)    Straight: the continuous frontage on a side without a corner, and the smallest depth
                                     of the pieces in its first `first_in` inches
   behind(item, front)  (inches of countertop behind a cooking surface set in an island or peninsula, host piece) or None
+  placed(item)   Placed: the run an item stands in, its interval along it, its depth and how far its front stands from the
+                 wall line (0 in a freestanding run), or None when it stands in no run
+  distance(a, b) frontage distance between the nearest edges of two items on one run (along the run) or one chain through
+                 corners (along the front faces), else None
+  route(a, b)    Route: the walk from one wall item to another along the shortest chain of wall runs joined at inside
+                 corners where the pieces at the corner meet (a Leg per run), or None; position(route, piece) says whether a piece stands strictly between
+                 the two ends ("between"), in a corner square the route passes ("corner", a recessed corner unit) or
+                 neither (None)
+  side_name(run, going)  "left" or "right" (as you face the wall), or the compass end, for going "high" or "low"
 `values` holds landing_min_depth_in, landing_height_min_in, landing_height_max_in, join_gap_in, nested_fraction,
 facing_cutoff_deg, min_facing_overlap_in and noise."""
 
@@ -103,6 +112,32 @@ class Straight:
     length: float
     min_depth: float          # the smallest depth among the pieces in the first N inches (0 with no counter)
     pieces: list[str]
+
+
+@dataclass
+class Placed:
+    run: "Run"
+    s0: float
+    s1: float
+    depth: float              # the item's own depth (the shorter side of a freestanding item)
+    front: float              # wall runs: how far the front face stands from the wall line; 0 for a freestanding run
+
+
+@dataclass
+class Leg:
+    """The part of one wall run a route walks: from `lo` to `hi` (s along the run), and which of those ends is the run's end
+    at an inside corner of the route."""
+    run: "Run"
+    lo: float
+    hi: float
+    lo_corner: bool
+    hi_corner: bool
+
+
+@dataclass
+class Route:
+    legs: list[Leg]
+    length: float             # inches walked along the walls, to choose the shortest of several routes
 
 
 @dataclass(eq=False)
@@ -411,6 +446,105 @@ class Runs:
                     out = (run, (s0, s1), depth)
         self._placed[iid] = out
         return out
+
+    def placed(self, item: dict) -> Placed | None:
+        """Where an item stands: its run, its interval along it, its depth and its front line (see Placed)."""
+        got = self._place(item)
+        if got is None:
+            return None
+        run, (s0, s1), depth = got
+        front = 0.0
+        if run.kind == "wall":
+            piece = self.pieces.get(item["id"])
+            if piece is not None and piece.run is run:
+                front = piece.front
+            else:
+                front = _interval(self.shapes[item["id"]], run.origin, run.u, run.n)[3]
+        return Placed(run, s0, s1, depth, front)
+
+    def side_name(self, run: Run, going: str) -> str:
+        return self._name(run, going)
+
+    def distance(self, a: dict, b: dict) -> float | None:
+        """The distance between the nearest edges of two items measured along the frontage: along the run when both stand
+        in one run, along the front faces through corners when the stretch of counter from `a` runs on to `b` (so `b` is a
+        blocker, such as a sink, that ends that stretch). None when neither holds (then the plan distance is the measure)."""
+        pa, pb = self.placed(a), self.placed(b)
+        if pa is None or pb is None:
+            return None
+        if pa.run is pb.run:
+            return max(0.0, max(pa.s0, pb.s0) - min(pa.s1, pb.s1))
+        found = [s.length for s in self.sides(a).values() if s.next_item == b["id"]]
+        return min(found) if found else None
+
+    def _joined(self, run: Run, end: str, other: Run, o_end: str) -> bool:
+        """Two runs join at their inside corner when the pieces nearest it (any floor-standing piece, landing or not) are within
+        join_gap_in of each other in plan, as the walk of the landing frontage requires of its end pieces."""
+        def nearest(r: Run, at: str):
+            mine = [p for p in self.pieces.values() if p.run is r]
+            return min(mine, key=lambda p: max((r.length - p.s1) if at == "high" else p.s0, 0.0), default=None)
+        pa, pb = nearest(run, end), nearest(other, o_end)
+        return pa is not None and pb is not None and pa.shape.distance(pb.shape) <= self.gap + EPS
+
+    def route(self, a: dict, b: dict) -> Route | None:
+        """The shortest walk from item `a` to item `b` along wall runs joined at inside corners (never an outside corner,
+        never a wall twice, and only where the pieces at the corner meet: see `_joined`). Both items must stand in wall
+        runs."""
+        pa, pb = self.placed(a), self.placed(b)
+        if pa is None or pb is None or pa.run.kind != "wall" or pb.run.kind != "wall":
+            return None
+        if pa.run is pb.run:
+            lo, hi = (pa.s1, pb.s0) if pa.s0 + pa.s1 <= pb.s0 + pb.s1 else (pb.s1, pa.s0)
+            hi = max(lo, hi)
+            return Route([Leg(pa.run, lo, hi, False, False)], hi - lo)
+        best: Route | None = None
+
+        def walk(run: Run, legs: list[Leg], seen: frozenset, entered: str | None) -> None:
+            nonlocal best
+            for end in ("low", "high"):
+                if end == entered:
+                    continue
+                for other, o_end, _ in self.corners.get((run.key, end), []):
+                    if other.key in seen or not self._joined(run, end, other, o_end):
+                        continue
+                    if other is pb.run:
+                        lo, hi = (0.0, pb.s0) if o_end == "low" else (pb.s1, other.length)
+                        done = [*legs, Leg(other, lo, max(lo, hi), o_end == "low", o_end == "high")]
+                        total = sum(leg.hi - leg.lo for leg in done)
+                        if best is None or total < best.length:
+                            best = Route(done, total)
+                        continue
+                    walk(other, [*legs, Leg(other, 0.0, other.length, True, True)], seen | {other.key}, o_end)
+        for end in ("low", "high"):
+            lo, hi = (pa.s1, pa.run.length) if end == "high" else (0.0, pa.s0)
+            first = Leg(pa.run, lo, max(lo, hi), end == "low", end == "high")
+            for other, o_end, _ in self.corners.get((pa.run.key, end), []):
+                if not self._joined(pa.run, end, other, o_end):
+                    continue
+                if other is pb.run:
+                    lo2, hi2 = (0.0, pb.s0) if o_end == "low" else (pb.s1, other.length)
+                    done = [first, Leg(other, lo2, max(lo2, hi2), o_end == "low", o_end == "high")]
+                    total = sum(leg.hi - leg.lo for leg in done)
+                    if best is None or total < best.length:
+                        best = Route(done, total)
+                elif other.key != pa.run.key:
+                    walk(other, [first, Leg(other, 0.0, other.length, True, True)], frozenset({pa.run.key, other.key}), o_end)
+        return best
+
+    def position(self, route: Route, piece: Piece) -> str | None:
+        """"between" when the piece stands strictly between the route's two ends, "corner" when it fills the run's end at an
+        inside corner of the route (a recessed corner unit), else None. A piece within join_gap_in of an end that is an item
+        counts as beside it, not between."""
+        if piece.run is None or piece.run.kind != "wall":
+            return None
+        for leg in route.legs:
+            if leg.run is not piece.run:
+                continue
+            if piece.s0 >= leg.lo - self.gap - EPS and piece.s1 <= leg.hi + self.gap + EPS:
+                if (leg.hi_corner and piece.s1 >= leg.hi - self.gap - EPS) or (leg.lo_corner and piece.s0 <= leg.lo + self.gap + EPS):
+                    return "corner"
+                return "between"
+        return None
 
     def host_of(self, item: dict) -> Piece | None:
         placed = self._place(item)

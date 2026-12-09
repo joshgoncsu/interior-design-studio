@@ -481,3 +481,135 @@ def test_random_runs_along_one_wall_match_a_separate_cell_walk():
             assert sides[name].length == pytest.approx(expected_landing(roles, roles[k], name), abs=1e-6), (case, name, roles)
             checked += 1
     assert checked == 500
+
+
+# --------------------------------------------------------------------------- where an item stands, how far apart, and the route between
+
+def test_placed_gives_the_run_interval_depth_and_front_line():
+    fx = [piece("c", "w1", 20, 30, depth=24), piece("fr", "w1", 60, 30, "refrigerator", depth=30, height=70),
+          {"id": "isl", "kind": "island", "position": [100, 75], "rotation": 0, "width": 60, "depth": 36, "height": 36}]
+    runs, _, _ = build(fx)
+    c = runs.placed(fx[0])
+    assert (c.run.key, c.s0, c.s1, c.depth, c.front) == ("wall:w1", pytest.approx(20), pytest.approx(50), pytest.approx(24), pytest.approx(24))
+    fr = runs.placed(fx[1])
+    assert fr.front == pytest.approx(30) and fr.depth == pytest.approx(30)
+    isl = runs.placed(fx[2])
+    assert isl.run.kind == "free" and isl.front == 0 and isl.depth == pytest.approx(36)
+    assert runs.placed({"id": "nowhere", "kind": "base-cabinet"}) is None
+    assert runs.side_name(runs.wall_runs["w1"], "high") == "left" and runs.side_name(runs.wall_runs["w1"], "low") == "right"
+    assert runs.side_name(isl.run, "high") == "east end"
+
+
+@pytest.mark.parametrize("sink_at,expected", [(60, 0), (61, 1), (90, 30), (150, 90), (30, 0)])
+def test_distance_on_one_run_is_the_gap_between_the_nearest_edges(sink_at, expected):
+    fx = [piece("dw", "w1", 30, 30, "dishwasher", height=34.5), piece("sink", "w1", sink_at, 36, "sink")]
+    runs, _, _ = build(fx)
+    # a sink overlapping the dishwasher (sink_at 30, edge to edge 0) is 0 apart too
+    assert runs.distance(fx[0], fx[1]) == pytest.approx(expected)
+    assert runs.distance(fx[1], fx[0]) == pytest.approx(expected)
+
+
+def test_distance_runs_round_an_inside_corner_along_the_front_faces_when_the_stretch_reaches_the_other_item():
+    # the dishwasher at the end of the south wall, a 24 in counter wall-to-corner, the sink on the east wall right behind the
+    # east wall's front line: 76 in of south counter less the 24 in front line, then the east counter's run to the sink
+    fx = [piece("dw", "w1", 100, 24, "dishwasher", height=34.5), piece("c", "w1", 124, 76), piece("b", "w2", 0, 30),
+          piece("sink", "w2", 30, 36, "sink")]
+    runs, _, _ = build(fx)
+    d = runs.distance(fx[0], fx[3])
+    assert d == pytest.approx(76 - 24 + (30 - 24))              # 52 along the south front, 6 along the east front to the sink
+
+
+def test_distance_is_none_when_nothing_ties_the_two_items_together():
+    # a different wall with a gap at the corner, an island, and a blocker between them on another wall
+    fx = [piece("dw", "w1", 100, 24, "dishwasher", height=34.5), piece("sink", "w3", 100, 36, "sink"),
+          {"id": "isl", "kind": "island", "position": [100, 75], "rotation": 0, "width": 60, "depth": 36, "height": 36},
+          piece("far", "w2", 0, 36, "sink")]
+    runs, _, _ = build(fx)
+    assert runs.distance(fx[0], fx[1]) is None and runs.distance(fx[0], fx[2]) is None
+    assert runs.distance(fx[0], fx[3]) is None                  # the corner chain doesn't reach it: nothing joins the two
+    assert runs.distance(fx[0], {"id": "ghost", "kind": "sink"}) is None
+
+
+def corner_route(*extra, fillers=True):
+    """A sink on the south wall (100-130) and a range on the east wall (60-90), the corner square filled by a south counter
+    (160-200) and an east counter (0-60) that touch."""
+    fx = [piece("a", "w1", 100, 30, "sink"), piece("b", "w2", 60, 30, "range", depth=26, height=36), *extra]
+    if fillers:
+        fx += [piece("ca", "w1", 160, 40), piece("cb", "w2", 0, 60)]
+    runs, _, _ = build(fx)
+    return runs, runs.route(fx[0], fx[1]), fx
+
+
+def test_a_route_round_one_corner_walks_the_end_of_one_run_and_the_start_of_the_next():
+    runs, route, _ = corner_route()
+    first, second = route.legs
+    assert (first.run.key, first.lo, first.hi, first.lo_corner, first.hi_corner) == ("wall:w1", pytest.approx(130), pytest.approx(200), False, True)
+    assert (second.run.key, second.lo, second.hi, second.lo_corner, second.hi_corner) == ("wall:w2", 0, pytest.approx(60), True, False)
+    assert route.length == pytest.approx(130)
+
+
+def test_the_pieces_at_the_corner_must_meet_for_two_runs_to_join():
+    assert corner_route(fillers=False)[1] is None                              # nothing stands in the corner
+    for gap, joined in ((0.5, True), (1.0, True), (1.5, False), (6, False)):
+        fx = [piece("a", "w1", 100, 30, "sink"), piece("b", "w2", 60, 30, "range", depth=26, height=36),
+              piece("ca", "w1", 160, 40), piece("cb", "w2", 24 + gap, 30 - gap)]        # the east counter starts `gap` past the south counter's front line
+        runs, _, _ = build(fx)
+        assert (runs.route(fx[0], fx[1]) is not None) is joined, gap
+    # a tall unit in the corner joins them as well as a counter does
+    fx = [piece("a", "w1", 100, 30, "sink"), piece("b", "w2", 60, 30, "range", depth=26, height=36),
+          piece("ca", "w1", 160, 40, "tall-cabinet", height=84), piece("cb", "w2", 24, 36)]
+    runs, _, _ = build(fx)
+    assert runs.route(fx[0], fx[1]) is not None
+
+
+def test_position_says_between_corner_or_neither_along_a_route():
+    tall = lambda pid, wall, off, w=24: piece(pid, wall, off, w, "tall-cabinet", depth=24, height=84)
+    extra = [tall("in1", "w1", 140, 10), tall("in2", "w2", 30, 10), tall("past", "w2", 100), tall("before", "w1", 20),
+             tall("beside", "w1", 130, 10), tall("w3", "w3", 20)]
+    runs, route, _ = corner_route(*extra)
+    got = {pid: runs.position(route, runs.pieces[pid]) for pid in ("in1", "in2", "past", "before", "beside", "w3", "ca", "cb")}
+    # ca and cb fill the corner square: recessed corner units; `beside` touches the sink, which is within the join gap of it
+    assert got == {"in1": "between", "in2": "between", "past": None, "before": None, "beside": "between", "w3": None,
+                   "ca": "corner", "cb": "corner"}
+    # the sink and the range themselves are not between themselves
+    assert runs.position(route, runs.pieces["a"]) is None and runs.position(route, runs.pieces["b"]) is None
+    assert runs.position(route, runs.pieces["w3"]) is None
+
+
+def test_a_route_on_one_run_is_the_gap_between_the_two_items_either_way_round():
+    fx = [piece("a", "w1", 20, 30, "sink"), piece("m", "w1", 60, 20, "tall-cabinet", height=84), piece("b", "w1", 100, 30, "range", height=36)]
+    runs, _, _ = build(fx)
+    for x, y in ((0, 2), (2, 0)):
+        route = runs.route(fx[x], fx[y])
+        (leg,) = route.legs
+        assert (leg.lo, leg.hi, leg.lo_corner, leg.hi_corner) == (pytest.approx(50), pytest.approx(100), False, False)
+        assert runs.position(route, runs.pieces["m"]) == "between"
+    touching = [piece("a", "w1", 20, 30, "sink"), piece("b", "w1", 50, 30, "range", height=36)]
+    runs, _, _ = build(touching)
+    assert runs.route(touching[0], touching[1]).length == 0
+
+
+def test_a_route_goes_round_two_corners_and_takes_the_shortest_way_round_a_closed_room():
+    # counters in every corner so every corner joins; the sink on the east wall and the range on the west wall
+    fx = [piece("a", "w2", 100, 30, "sink"), piece("b", "w4", 30, 30, "range", height=36),
+          piece("t", "w3", 100, 24, "tall-cabinet", height=84), piece("s", "w1", 100, 24, "tall-cabinet", height=84),
+          piece("c12", "w1", 160, 40), piece("c21", "w2", 0, 40), piece("c23", "w2", 110, 40), piece("c32", "w3", 0, 40),
+          piece("c34", "w3", 160, 40), piece("c43", "w4", 0, 40), piece("c41", "w4", 110, 40), piece("c14", "w1", 0, 40)]
+    runs, _, _ = build(fx)
+    route = runs.route(fx[0], fx[1])
+    # north way: 20 on the east wall, the 200 in north wall, 30 on the west wall; south way: 100 + 200 + 90
+    assert [leg.run.key for leg in route.legs] == ["wall:w2", "wall:w3", "wall:w4"]
+    assert route.length == pytest.approx(20 + 200 + 30)
+    assert runs.position(route, runs.pieces["t"]) == "between" and runs.position(route, runs.pieces["s"]) is None
+    back = runs.route(fx[1], fx[0])
+    assert [leg.run.key for leg in back.legs] == ["wall:w4", "wall:w3", "wall:w2"] and back.length == pytest.approx(250)
+
+
+def test_no_route_round_an_outside_corner_or_from_a_freestanding_item():
+    points = [(0, 0), (200, 0), (200, 100), (100, 100), (100, 200), (0, 200)]
+    fx = [piece("a", "w3", 10, 30, "sink"), piece("b", "w4", 10, 30, "range", height=36),
+          {"id": "isl", "kind": "island", "position": [50, 50], "rotation": 0, "width": 60, "depth": 36, "height": 36}]
+    runs, _, _ = build(fx, points=points)
+    assert runs.route(fx[0], fx[1]) is None                      # w3 and w4 meet at the reflex corner, and nothing else joins them
+    assert runs.route(fx[0], fx[2]) is None and runs.route(fx[2], fx[0]) is None
+    assert runs.route(fx[0], {"id": "ghost", "kind": "sink"}) is None

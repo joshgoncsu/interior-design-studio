@@ -488,7 +488,7 @@ Each level runs only what it needs. Coverage is guaranteed where the code change
 
 | When | Runs | Typical time |
 |---|---|---|
-| Every commit | Privacy guard, `validate.py sample-house`, and the tests mapped to the changed files (`scripts/test_select.py`) | A leaf script (rules checker, importer, question card, guard): seconds. A core module (`validate`, `names`, `capture_checklist`, `scan_review`, `scan_mesh`, `yamlio`, `rules/*`): up to about a minute, still less than the full suite. Docs only: none |
+| Every commit | Privacy guard, `validate.py sample-house`, and the tests mapped to the changed files (`scripts/test_select.py`) | A leaf script (rules checker, question card, guard): seconds (measured 2 to 8 s). A core module (`validate`, `names`, `capture_checklist`, `scan_review`, `scan_mesh`, `import_roomtrace`, `yamlio`, `rules/*`): about 40 to 50 s, still less than the full suite, still less than the full suite. Docs only: none |
 | Each review-fix round | The above, plus the golden tests and the default naming fuzz | About 10 s more than the commit level |
 | Before a PR (CI) | The full suite in parallel, and at least 90% coverage of the lines the PR changed | About 1 to 1.5 min (70 s measured with coverage on 2 cores) |
 | End of a phase | The full suite with the slow tests; the reviewer's mutation pass on every changed function; a smoke run on the real house (data repo CI) | a few min |

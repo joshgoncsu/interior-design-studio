@@ -551,6 +551,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - images, scans, documents and archives (by extension or file signature), other binaries and LFS pointers;
   - data files outside the sample house, and files with real-capture provenance;
   - street addresses, coordinates, and a denylist of private strings, which is kept outside the engine repo.
+  - a private fingerprint list of the real model's precise numbers (2 or more decimals, built by `scripts/make_fingerprints.py`), matched only as whole numbers in files, commit messages and history, and kept outside the engine repo like the denylist (rule PRIV-PRINT).
 - CI scans every commit in the range, including commit messages, and fails until the `PRIVACY_DENYLIST` secret is set. Its output never shows what matched.
 - Private to the data repo only: the household profile (CAP-43), utility bills (CAP-50), the house location used for the sun study (CAP-45), library receipts and warranties, and journal photos.
 - The Drive drop folder is read by the owner's own Drive connector. Files are copied into the private data repo, never the engine repo.

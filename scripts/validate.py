@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 import yaml
+import yamlio
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 from shapely.geometry import Point, Polygon
@@ -123,7 +124,7 @@ def _stringify_dates(value: Any) -> Any:
 
 
 def load_yaml(path: Path) -> Any:
-    return _stringify_dates(yaml.safe_load(path.read_text(encoding="utf-8")))
+    return _stringify_dates(yamlio.load(path))
 
 
 def load_schemas() -> dict[str, dict]:

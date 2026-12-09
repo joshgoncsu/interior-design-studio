@@ -58,6 +58,7 @@ from shapely.geometry import LineString, Point, Polygon
 from capture_checklist import (BUILT_IN, ITEM_PRIVATE, Item, canonical, compass, conf_of, dedupe_readings,
                                depth_aliases, footprint, measured_targets, wall_hint, wall_label)
 from mesh_glb import GlbError
+import yamlio
 from validate import ENGINE_ROOT, load_yaml, num
 
 RULES = load_yaml(ENGINE_ROOT / "rules" / "scan.yaml")
@@ -549,7 +550,7 @@ def read_list(path: Path, key: str, code: str, rv: Review) -> list:
     if not path.exists():
         return []
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yamlio.load(path)
     except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
         rv.flags.append(Flag("WARN", code, path.name, f"can't read {path.name}: {type(e).__name__}", "none"))
         return []
@@ -697,7 +698,7 @@ def apply_lessons(model_dir: Path, room_id: str, rv: Review) -> int:
         if not line.startswith("#"):
             break
         header.append(line)
-    room = yaml.safe_load(text)
+    room = yamlio.load(text)
     gone = {x["remove_opening"] for x in rv.lessons}
     room["openings"] = [o for o in room.get("openings", []) if o["id"] not in gone]
     from import_roomtrace import dump_room   # the importer's YAML layout, so diffs stay small

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+import yamlio
 
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ENGINE_ROOT / "sample-house"
@@ -21,7 +22,7 @@ def house(tmp_path):
 
 def edit_yaml(path: Path, change) -> None:
     """Load a YAML file, let `change(data)` mutate it, and write it back."""
-    data = yaml.safe_load(path.read_text())
+    data = yamlio.load(path)
     change(data)
     path.write_text(yaml.safe_dump(data, sort_keys=False))
 

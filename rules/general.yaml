@@ -1,0 +1,85 @@
+# General room rules (SPEC §8.2, "Adapted from planhaus and converted to inches").
+#
+# Adapted from planhaus, scripts/rules/clearances.yaml (https://github.com/pepuscz/planhaus)
+# Copyright (c) 2026 Josef Gattermayer. MIT License; the full text is in THIRD_PARTY_NOTICES.md.
+# Changes: converted from centimetres to inches and rounded to the nearest inch, dropped the keys for
+# rules this studio doesn't use yet, and added the studio defaults marked `_source: studio` (planhaus has no
+# value for them).
+version: 1
+
+rules:
+  - id: DOOR-01
+    name: Door swing arc clear
+    applies: item
+    # planhaus: the swing is a quarter circle with radius = the opening width. planhaus tries both hinge sides
+    # because its rooms don't record one; this studio records the hinge, and a door with no recorded swing is a SKIP.
+    as_built_margin_in: 2     # an as-built door arc that touches something by no more than this is INFO, not ERROR
+    as_built_margin_in_source: studio
+    doorway_strip_in: 3       # a fixture within this of the wall line, across the opening, stands in the doorway
+    doorway_strip_in_source: studio
+    source: planhaus DOOR-01 (Karlen, Space Planning Basics)
+    notes: >
+      The swing arc (radius = opening width, from the recorded hinge side and direction) must be clear of
+      fixtures and objects at door height. Severity follows the one as-built policy (SPEC §8.2): ERROR when an
+      item is planned or an as-built arc is hit by more than as_built_margin_in, else INFO. A fixture standing in
+      the doorway is a static conflict: ERROR if planned, INFO between as-built items.
+
+  - id: WIN-01
+    name: Access to operable windows
+    applies: item
+    min_in: 24              # planhaus 60 cm; the clear approach below this is a WARN
+    ideal_in: 30            # planhaus 75 cm; below -> WARN
+    approach_width_in: 24   # how wide the clear stretch in front of the window must be (or the window's width)
+    approach_width_in_source: studio
+    reach_over_max_in: 27   # a counter lower than the sill, deeper than this -> WARN (a standard 25-25.5 in counter is fine)
+    reach_over_max_in_source: studio
+    reach_over_width_in: 12 # a low counter under the window counts for the reach-over check when it is at least this wide (or the window's width)
+    reach_over_width_in_source: studio
+    flush_in: 2             # an item this close to the wall, in the glass, covers the window
+    flush_in_source: studio
+    as_built_margin_in: 2   # an as-built item covering the glass by no more than this, across or up, is INFO
+    as_built_margin_in_source: studio
+    source: planhaus WIN-01 (Panero & Zelnik, Human Dimension & Interior Space; Karlen, Space Planning Basics)
+    notes: >
+      Clear approach in front of each operable window. Windows recorded as not operable are exempt; an
+      unrecorded operable flag is a SKIP. An item flush against the wall (within flush_in) that covers part of the
+      opening between sill and head is a physical conflict: ERROR when planned or when an as-built item covers more
+      than as_built_margin_in both across and up, else INFO (a counter top 2 in above a scanned sill is scan noise).
+      A clear approach that is only too narrow, or a counter lower than the sill but deeper than reach_over_max_in,
+      is a WARN.
+
+  - id: GEOM-01
+    name: Geometry validity (collisions, bounds)
+    applies: room
+    ignore_in: 0.25         # overlaps or overhangs this small are rounding noise
+    ignore_in_source: studio
+    nested_fraction: 0.9    # an appliance this much inside an island, peninsula or cabinet is set into it, not colliding
+    nested_fraction_source: studio
+    low_z_in: 30            # items whose underside is higher than this don't stop a person at floor level
+    low_z_in_source: studio
+    source: planhaus GEOM-01 (base validator)
+    notes: >
+      No two items overlap and nothing sits outside the room outline: a static conflict. ERROR when either item
+      is planned (prov src proposal); between as-built items the model is off, so INFO. Items at different
+      heights (a wall cabinet over a base cabinet) don't overlap; appliances set inside an island or cabinet are
+      nested, not overlapping.
+
+  - id: CIRC-01
+    name: Main circulation route
+    applies: circulation
+    min_in: 24              # planhaus 60 cm; below -> ERROR (the route is blocked)
+    ideal_in: 36            # studio: matches NKBA's 36 in walkway; planhaus's 90 cm is 35.4 in
+    ideal_in_source: studio
+    ignore_above_in: 30     # an item whose underside is higher than this doesn't block walking (wall cabinets)
+    ignore_above_in_source: studio
+    mouth_in: 60            # the strip outside a doorway that a route starts in
+    mouth_in_source: studio
+    seed_in: 30             # where in that strip it starts (so a fixture reaching into the doorway narrows it)
+    seed_in_source: studio
+    pinch_group_in: 12      # pinch points closer than this are one finding
+    pinch_group_in_source: studio
+    source: planhaus CIRC-01 (Lifetime Homes 900 mm; Karlen, Space Planning Basics)
+    notes: >
+      Widest free corridor between each pair of doorways (doors and passages). A route can't be wider than the
+      narrower of the two doorways, so both lines are held to that width less the 1 in tolerance. The finding is
+      the pinch point, reported once.

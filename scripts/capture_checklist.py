@@ -40,6 +40,7 @@ from typing import Any
 import yaml
 from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
 
 from mesh_glb import GlbError
 from validate import load_yaml, num
@@ -57,6 +58,7 @@ PLAIN = {"base-cabinet": "counter", "refrigerator": "fridge", "range": "range", 
          "island": "island", "peninsula": "peninsula"}
 BUILT_IN = {"base-cabinet", "sink", "dishwasher", "range", "refrigerator", "wall-cabinet", "tall-cabinet",
             "pantry", "wall-oven", "cooktop", "wine-cooler", "freezer", "hood", "microwave"}
+APPLIANCE_DOOR_KINDS = {"dishwasher", "range", "wall-oven", "refrigerator", "freezer"}   # KIT-13 reads their `door` block
 FACE = {"refrigerator": "the fridge door face (not the handle)", "range": "the oven door face",
         "dishwasher": "the dishwasher door face", "wall-oven": "the oven door face"}
 
@@ -88,7 +90,10 @@ class Item:
     notes: dict[str, str] = field(default_factory=dict)   # target -> a note for its part of the instructions
 
     def key(self) -> tuple:
-        return (CONF_RANK[self.conf], self.priority, self.tightness)
+        """Scan-review items first (priority 0, whatever their confidence), then items with a missing value, then
+        everything else by confidence (SPEC §6.1)."""
+        tier = 0 if self.priority == 0 else 1 if self.conf is None else 2
+        return (tier, CONF_RANK[self.conf], self.priority, self.tightness)
 
     def render(self) -> None:
         """Rebuild `what` and `where` from what is left (no-op for items without what_parts or parts)."""
@@ -154,13 +159,18 @@ def wall_label(wall_id: str) -> str:
     return tail.upper() if tail.startswith("w") else wall_id
 
 
+def windows_word(wall_id: str, openings: list[dict]) -> str:
+    """`window`, or `windows` when the wall has two or more."""
+    return "windows" if sum(1 for o in openings if o["wall"] == wall_id and o["kind"] == "window") > 1 else "window"
+
+
 def _landmark(wall_id: str, fixtures: list[dict], openings: list[dict]) -> str:
     for kind, phrase in (("range", "behind the range"), ("sink", "behind the sink"),
                          ("refrigerator", "behind the fridge")):
         if any(f["kind"] == kind and f.get("wall") == wall_id for f in fixtures):
             return phrase
     if any(o["wall"] == wall_id and o["kind"] == "window" for o in openings):
-        return "with the window"
+        return f"with the {windows_word(wall_id, openings)}"
     return ""
 
 
@@ -168,7 +178,7 @@ def wall_hint(wall_id: str, fixtures: list[dict], openings: list[dict], walls: d
     """A landmark that tells the owner which wall this is, or one next to it."""
     mark = _landmark(wall_id, fixtures, openings)
     if mark:
-        return f" ({mark})" if mark.startswith("behind") else f" (the one {mark})"
+        return f" (the wall {mark})"
     if walls and wall_id in walls:
         ends = (walls[wall_id]["from"], walls[wall_id]["to"])
         for other in walls.values():
@@ -214,47 +224,90 @@ def describe(fx: dict, walls: dict[str, dict], openings: list[dict]) -> str:
     if not wall:
         return f"the {name} edge"
     has_window = any(o["wall"] == wall and o["kind"] == "window" for o in openings)
-    return f"the {name} edge along wall {wall_label(wall)}" + (" (the wall with the window)" if has_window else "")
+    return f"the {name} edge along wall {wall_label(wall)}" + (f" (the wall with the {windows_word(wall, openings)})" if has_window else "")
 
 
 # --------------------------------------------------------------------------- items
 
-def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly) -> list[Item]:
-    items: list[Item] = []
-    islands = [f for f in fixtures if f["kind"] in ("island", "peninsula") and shapes.get(f["id"]) is not None]
-    others = [f for f in fixtures if f["kind"] in FLOOR_KINDS and f["kind"] not in ("island", "peninsula")
-              and shapes.get(f["id"]) is not None]
-    for isl in islands:
-        poly = shapes[isl["id"]]
-        cx, cy = poly.centroid.x, poly.centroid.y
-        coords = list(poly.exterior.coords)[:-1]
-        for a, b in zip(coords, coords[1:] + coords[:1]):
-            ex, ey = b[0] - a[0], b[1] - a[1]
-            span = math.hypot(ex, ey)
-            ux, uy = ex / span, ey / span
-            nx, ny = -uy, ux
-            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-            if (mx - cx) * nx + (my - cy) * ny < 0:
-                nx, ny = -nx, -ny
-            best = None
-            for f in others:
-                pts = list(shapes[f["id"]].exterior.coords)
-                along = [(p[0] - a[0]) * ux + (p[1] - a[1]) * uy for p in pts]
-                ahead = [(p[0] - a[0]) * nx + (p[1] - a[1]) * ny for p in pts]
-                if max(along) <= 1 or min(along) >= span - 1 or max(ahead) <= 0.5:
-                    continue
-                gap = max(0.0, min(ahead))
-                if best is None or gap < best[0]:
-                    best = (gap, f)
-            if best is None or best[0] > TIGHT_GAP_IN:
+def kitchen_scope(room: dict, room_poly: Polygon) -> tuple[Polygon | None, set[str]]:
+    """Where the kitchen rules apply in a room: the union of its kitchen zones, else the whole room when the room is a
+    kitchen by id or name, else nowhere (None). The capture checklist and the checker both ask this one function, so the
+    checklist never asks for an island-aisle reading in a room where the checker runs no kitchen rule (the island-size,
+    sink, doorway and appliance-door items are not gated yet)."""
+    zones = [z for z in room.get("zones", []) if z.get("kind") == "kitchen"]
+    if zones:
+        return unary_union([Polygon(z["polygon"]) for z in zones]), {z["id"] for z in zones}
+    if "kitchen" in room["id"] or "kitchen" in room.get("name", "").lower():
+        return room_poly, set()
+    return None, set()
+
+
+def in_kitchen_scope(item: dict, shape, kitchen: Polygon | None, zone_ids: set[str]) -> bool:
+    if kitchen is None:
+        return False
+    if item.get("zone"):
+        return item["zone"] in zone_ids or not zone_ids
+    return shape is not None and kitchen.buffer(1).covers(shape.centroid)
+
+
+def island_aisle_target(room_id: str, island_id: str, side: str) -> str:
+    """The one name of an island aisle reading (`<room>:<island>-<side>-aisle`), used by the capture item and the checker."""
+    return f"{room_id}:{island_id.removeprefix(room_id + '-')}-{side}-aisle"
+
+
+FACING_DEFAULTS = {"facing_cutoff_deg": 10.0, "min_facing_overlap_in": 6.0, "lookahead_in": 72.0}
+
+
+def facing_values(rules_dir: Path | None = None) -> dict:
+    """The facing rule's values (KIT-01 in the rules file), the ones the checker uses to decide which fronts face."""
+    path = Path(rules_dir or Path(__file__).resolve().parent.parent / "rules") / "kitchen.yaml"
+    try:
+        rule = next(r for r in (load_yaml(path) or {}).get("rules", []) if r.get("id") == "KIT-01")
+    except (OSError, StopIteration, yaml.YAMLError):
+        rule = {}
+    return {k: rule.get(k, v) for k, v in FACING_DEFAULTS.items()}
+
+
+def island_aisle_pairs(island: dict, fixtures: list[dict], shapes: dict, walls: dict, room_poly: Polygon,
+                       values: dict | None = None, noise: float = 0.25) -> list[dict]:
+    """For each side of an island or peninsula, the nearest scanned fixture facing that side: the pair the capture
+    item asks about, and the only pair a taped reading of that side applies to (a scan error can move a tape from
+    one pair to another, so the checker never picks the pair by comparing numbers). "Facing" is the checker's own
+    rule (`facing.facing_between`, with the KIT-01 values), so the capture checklist never asks about a pair the
+    checker will not evaluate. Each entry has `side`, `gap` (inches), `fixture`."""
+    from facing import facing_between, front_edges_of
+    v = values or facing_values()
+    shape = shapes.get(island["id"])
+    if shape is None:
+        return []
+    best: dict[str, dict] = {}
+    for ea in front_edges_of(shape, island, walls, room_poly):
+        side = compass(*ea.n)
+        for f in fixtures:
+            if f["kind"] not in FLOOR_KINDS or f["kind"] in ("island", "peninsula") or shapes.get(f["id"]) is None:
                 continue
-            gap, f = best
-            side = compass(nx, ny)
+            for eb in front_edges_of(shapes[f["id"]], f, walls, room_poly):
+                hit = facing_between(ea, eb, v["facing_cutoff_deg"], v["min_facing_overlap_in"], v["lookahead_in"], noise)
+                if hit and (side not in best or hit[0] < best[side]["gap"]):
+                    best[side] = {"side": side, "gap": hit[0], "fixture": f}
+    return list(best.values())
+
+
+def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly, values=None) -> list[Item]:
+    items: list[Item] = []
+    kitchen, kitchen_zones = kitchen_scope(room, room_poly)       # no kitchen here, no kitchen aisles (the checker agrees)
+    fixtures = [f for f in fixtures if in_kitchen_scope(f, shapes.get(f["id"]), kitchen, kitchen_zones)]
+    islands = [f for f in fixtures if f["kind"] in ("island", "peninsula") and shapes.get(f["id"]) is not None]
+    for isl in islands:
+        for pair in island_aisle_pairs(isl, fixtures, shapes, walls, room_poly, values):
+            gap, f, side = pair["gap"], pair["fixture"], pair["side"]
+            if gap > TIGHT_GAP_IN:
+                continue
             # the gap depends on where both items sit and how deep they are, not only their widths
             conf = lowest(*(conf_of_geometry(item.get(k), item.get("prov"), room["prov"])
                             for item in (isl, f) for k in ("position", "offset", "width", "depth")
                             if k in item or k in ("width", "depth")))
-            target = f"{room['id']}:{isl['id'].removeprefix(room['id'] + '-')}-{side}-aisle"
+            target = island_aisle_target(room["id"], isl["id"], side)
             items.append(Item(
                 targets=[target],
                 what=f"Island {side} side to {PLAIN.get(f['kind'], f['kind'])}",
@@ -300,6 +353,64 @@ def doorways(room, zone_poly, openings, walls, fixtures) -> list[Item]:
                           what=f"{kind} on wall {wall_label(o['wall'])}{wall_hint(o['wall'], fixtures, openings, walls)}{lead}",
                           where="Clear width inside the frame, jamb to jamb.", rules=["KIT-04"], conf=conf,
                           priority=2, minutes=1, current={target: num(o["width"])}, entities=[o["id"]]))
+    return items
+
+
+ANSWER_SUFFIXES = (".swing", ".door")    # facts the owner states in chat; they go in the room file, never in a tape session
+
+
+def room_names(model_dir: Path, room: dict) -> dict[str, dict]:
+    rooms = {room["id"]: room}
+    for path in sorted((Path(model_dir) / "rooms").glob("*.yaml")):
+        try:
+            other = load_yaml(path) or {}
+            rooms.setdefault(other["id"], other)
+        except (OSError, yaml.YAMLError, KeyError, TypeError):
+            continue
+    return rooms
+
+
+def door_swings(room, zone_poly, openings, walls, fixtures, namer) -> list[Item]:
+    """Doors whose swing isn't recorded (a DOOR-01 SKIP): which way they open and which side they're hinged. The
+    answer goes in the room file (the opening's `swing` block), which is the only thing that settles the item."""
+    items = []
+    for o in openings:
+        swing = o.get("swing") or {}
+        if o["kind"] != "door" or (swing.get("into") and swing.get("hinge")) or o["wall"] not in walls:
+            continue
+        (ax, ay), (bx, by) = walls[o["wall"]]["from"], walls[o["wall"]]["to"]
+        L = math.hypot(bx - ax, by - ay)
+        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
+        if not zone_poly.buffer(6).covers(Point(ax + (bx - ax) * t, ay + (by - ay) * t)):
+            continue
+        name = namer.name(o["id"])
+        target = f"{o['id']}.swing"
+        items.append(Item(
+            targets=[target], what=f"Swing of {name}",
+            where=(f"Which way does {name} open (into this room or away), and which side is the hinge as you face it "
+                   f"from the {room['name'].lower()}?"),
+            rules=["DOOR-01"], conf=None, priority=1, minutes=0.5, tightness=1000, entities=[o["id"]]))
+    return items
+
+
+def appliance_doors(room, fixtures, namer) -> list[Item]:
+    """Appliances whose door isn't recorded (a KIT-13 SKIP): the door type and how far it reaches when fully open."""
+    items = []
+    for f in fixtures:
+        door = f.get("door") if isinstance(f.get("door"), dict) else {}
+        if f["kind"] not in APPLIANCE_DOOR_KINDS or door.get("type") == "none":
+            continue
+        if door.get("type") and num(door.get("swing_depth")) is not None:
+            continue
+        name = namer.name(f["id"])
+        who = name.removeprefix("the ")
+        who = who[:1].upper() + who[1:]
+        target = f"{f['id']}.door"
+        items.append(Item(
+            targets=[target], what=f"Door of {name}",
+            where=(f"{who}: door type (drop-down, side-hinged on the left or right as you face it, french or drawer) "
+                   "and how far it reaches into the room when fully open."),
+            rules=["KIT-13"], conf=None, priority=1, minutes=1, tightness=1001, entities=[f["id"]]))
     return items
 
 
@@ -466,13 +577,16 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
     """The next capture checklist. With scan_review, the scan review's tape items for the focus area
     (CAP-52: corner checks, sizes outside the usual range, built-ins on short runs) join the list.
     `mesh` (a .glb path or evidence ID) adds the mesh scan's checks to that review (it implies scan_review).
-    Items sort by confidence, then priority (scan items have the top priority); when two items
+    Items sort scan-review items first (priority 0, whatever their confidence), then items with a missing value
+    (including missing door data), then the rest by confidence; when two items
     ask the same reading, the one with the most context keeps it (a mesh run item, then a SCAN-03/SCAN-02 item, then
     a SCAN-04 item), and the earlier item wins a tie."""
     path = Path(model_dir) / "rooms" / f"{room_id}.yaml"
     room = load_yaml(path)
-    done = measured_targets(model_dir)
+    done = {t for t in measured_targets(model_dir) if not t.endswith(ANSWER_SUFFIXES)}   # a tape session can't settle an answer
     aliases = depth_aliases(model_dir)
+    from names import Namer
+    namer = Namer(room, room_names(model_dir, room))
     room_poly = Polygon(room["polygon"])
     walls = {w["id"]: w for w in room.get("walls", [])}
     openings = room.get("openings", [])
@@ -506,6 +620,8 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + missing_sink(room, all_fx)
              + doorways(room, zone_poly, openings, walls, all_fx)
              + ceiling(room, zone_name)
+             + door_swings(room, zone_poly, openings, walls, all_fx, namer)
+             + appliance_doors(room, fixtures, namer)
              + island_size(room, fixtures, done)
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
@@ -540,7 +656,8 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
 
 
 def to_markdown(checklist: dict) -> str:
-    lines = [f"Capture checklist: {len(checklist['items'])} items, about {checklist['minutes']:.0f} min"]
+    lines = [f"Capture checklist: {len(checklist['items'])} items, about {checklist['minutes']:.0f} min",
+             "Left and right mean as you face the wall from inside the room."]
     for it in checklist["items"]:
         now = ", ".join(f"{v:g} in" for v in it["current"].values() if v is not None)
         conf = it["conf"] or "missing"

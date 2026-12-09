@@ -84,7 +84,22 @@ If a Haiku result fails its contract or comes back with low confidence, retry it
 - research and layout drafts → Sonnet;
 - every PR or proposal → a fresh `reviewer` (Opus) that didn't do the work.
 
-A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built and which rounds of review ran.
+A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. A brief to a helper who writes to the engine repo carries no house data: restate a real finding with made-up numbers, wall labels and items, because helpers copy examples into code, tests and docs, and the privacy guard can't recognise a measurement. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built and which rounds of review ran.
+
+## Checking the rules (Phase 3)
+
+`scripts/check_rules.py <model-dir> [--room <id> ...] [--format text|json]` checks each room against `rules/kitchen.yaml` and `rules/general.yaml` and prints `SEVERITY RULE-ID: detail`, naming walls and fixtures the way the capture checklist does. Exit 0 means no ERROR, 1 means at least one, 2 means a usage or data problem (one line, no traceback). Report it as four groups, worst first:
+
+- **ERROR** is a physical conflict: a collision with a planned item, an as-built door arc, appliance door or covered window by more than 2 in, a blocked route (under 24 in), or a work aisle under 36 in. Say what collides and where.
+- **WARN** is below a rule's ideal value. Cite the rule ID and its source (NKBA values are from the older free guide and not yet checked against the 5th edition; say so when it matters).
+- **INFO** is worth knowing: a conflict between as-built items (two things in the same space, a fixture in a doorway) or an in-use conflict within 2 in, where the scan or model is probably off; or a scan and a tape that differ.
+- **SKIP** means the model lacks the data (door swing, appliance door depth, window sill, number of cooks). Turn the SKIPs into capture items or one question, never into guesses.
+
+A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A taped island aisle replaces the scan's value for the pair the capture item asked about (the nearest fixture facing that island side; both tools use one helper and one facing rule, so a tape never moves to another pair and a finding for another pair carries no tape note); an INFO says when the two differ by more than the tolerance. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped (that count is a question for the owner, not a capture item).
+
+As-built policy: only a planned item (`src: proposal` anywhere inside it: its prov, a field, a nested block) makes a conflict a flat ERROR. Between as-built items, a static conflict (GEOM-01, a fixture standing in a doorway) is INFO, and an in-use conflict (door arc, appliance door, covered window) is INFO within 2 in and an ERROR above. For an INFO, say the scan (or, if the geometry isn't from a scan, the model) is probably off, and offer a tape check where the reading could be taped. CIRC-01 is graded on width, not on this policy.
+
+Missing door swings and appliance door data come up in the capture checklist (after scan-review items). The owner's answer goes in the room file, in the opening's `swing` block or the fixture's `door` block, never in a tape session; `validate.py` rejects a measurement targeting `.swing` or `.door`. `--format json` is always a list of room objects. Findings name things by structured, unique names (no IDs or scanner labels, no commas inside a name, landmarks on the item's own wall); a GEOM-01 double count ("probably counted one unit twice", or "N times" for three or more) asks the owner to check whether one unit stands there, not to tape; left and right in any name are as you face the wall from inside the room (the text output says so once); a CIRC-01 line states the width against what the doors on the strictest route allow and counts the other routes.
 
 ## Session commands (SPEC §9)
 
@@ -93,7 +108,7 @@ A brief names the task, the SPEC sections, the files to touch, what "done" means
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
 | `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review [--mesh <evidence-id>]` | Phase 1 |
-| `check <scenario>` | Run validation and the rules checker on a scenario | Phase 3 |
+| `check [<scenario>]` | Run `scripts/validate.py <model>`, then `scripts/check_rules.py <model> [--room <id>]` on the data repo's model, or on a scenario's checkout of it, and report the findings grouped by severity (ERROR, WARN, INFO, SKIP), each with its rule ID. See "Checking the rules" below | Phase 3 |
 | `propose <room>` | Draft layout options, run checks, send to the reviewer, then present | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |
 | `sync` | Pull viewer feedback into the decision log | Phase 4 |

@@ -351,6 +351,11 @@ def check_references(docs: list[Doc], ids: dict[str, Entity], report: Report) ->
                 entity_id, _, field_name = target.partition(".")
                 entity_id = entity_id.split(":")[0]
                 where = f"{doc.path}#checks[{i}]"
+                if target.endswith((".swing", ".door")):
+                    report.add("ERROR", "VAL-TARGET", where,
+                               f"'{target}' is an answer, not a measurement: record it in the room file "
+                               "(the opening's `swing` block or the fixture's `door` block)")
+                    continue
                 if entity_id not in ids:
                     report.add("ERROR", "VAL-REF", where, f"target '{target}' names unknown id '{entity_id}'")
                 elif field_name and field_name not in fields.get(ids[entity_id].kind, set()):

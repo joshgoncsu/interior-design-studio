@@ -30,6 +30,25 @@
       "minItems": 1,
       "uniqueItems": true
     },
+    "household": {
+      "description": "Facts about how the household uses the house that rules need. Optional; every field is optional. Synthetic in the sample house; private in a real one.",
+      "type": "object",
+      "properties": {
+        "cooks": {
+          "description": "How many people cook in the kitchen at the same time. 1 selects the one-cook work aisle (KIT-01); 2 or more selects KIT-02. Not recorded: KIT-01 is checked and KIT-02 is skipped.",
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            {
+              "allOf": [
+                { "$ref": "common.schema.json#/$defs/measured" },
+                { "properties": { "v": { "type": "integer", "minimum": 1 } } }
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "notes": { "type": "string" }
   },
   "additionalProperties": false

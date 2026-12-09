@@ -3,9 +3,9 @@
 golden:
   - {id: GT-01, release: MVP, phase: 1, status: implemented, file: tests/golden/test_gt01_closure.py, check: "Kitchen outline closes; computed area matches the scan within 1%"}
   - {id: GT-02, release: MVP, phase: 1, status: pending, check: ">= 6 tape checks all within ±1 in of the model"}
-  - {id: GT-03, release: MVP, phase: 3, status: pending, check: "Synthetic 40 in aisle gives KIT-01 WARN; 34 in gives ERROR"}
-  - {id: GT-04, release: MVP, phase: 3, status: pending, check: "No appliance door data gives KIT-13 SKIP, never ERROR"}
-  - {id: GT-05, release: MVP, phase: 3, status: pending, check: "Synthetic blocked door produces a DOOR-01 finding"}
+  - {id: GT-03, release: MVP, phase: 3, status: implemented, file: tests/golden/test_gt03_gt05_rules.py, check: "Synthetic 40 in aisle gives KIT-01 WARN; 34 in gives ERROR"}
+  - {id: GT-04, release: MVP, phase: 3, status: implemented, file: tests/golden/test_gt03_gt05_rules.py, check: "No appliance door data gives KIT-13 SKIP, never ERROR"}
+  - {id: GT-05, release: MVP, phase: 3, status: implemented, file: tests/golden/test_gt03_gt05_rules.py, check: "Synthetic blocked door produces a DOOR-01 finding"}
   - {id: GT-06, release: MVP, phase: 0, status: implemented, file: tests/golden/test_gt06_provenance.py, check: "Every numeric field has source, date and confidence"}
   - {id: GT-07, release: MVP, phase: 4, status: pending, check: "After a 'too modern' thumbs down, the next suggestion set cites it and drops modern picks"}
   - {id: GT-08, release: MVP, phase: 0, status: implemented, file: tests/golden/test_gt08_privacy.py, check: "A commit with a photo, scan or private string is blocked from the engine repo"}

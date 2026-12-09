@@ -2392,10 +2392,11 @@ def test_kit08_a_deep_piece_beyond_the_first_36_in_does_not_count_against_it(hou
 
 
 def test_kit08_counter_round_a_corner_does_not_count_toward_the_prep_area(house):
-    fx = [lf("sink", "sink", "w3", 40, 36), lf("c1", "base-cabinet", "w3", 24, 16), lf("c2", "base-cabinet", "w3", 76, 30),
+    # the corner piece's 24 in along the north wall is straight counter, the east counter beyond it is not
+    fx = [lf("sink", "sink", "w3", 28, 36), lf("c1", "base-cabinet", "w3", 24, 4), lf("c2", "base-cabinet", "w3", 64, 30),
           lf("b", "base-cabinet", "w2", 70, 74)]
     res = lay(house, *fx)
-    assert not hits(res, "KIT-07")                                                            # 16 + 50 round the corner: a landing
+    assert not hits(res, "KIT-07")                                                            # 4 + 24 + 50 round the corner: a landing
     (f,) = hits(res, "KIT-08", "WARN")
     assert f["values"]["length_in"] == 30
 

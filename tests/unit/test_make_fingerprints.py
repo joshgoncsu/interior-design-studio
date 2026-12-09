@@ -16,7 +16,7 @@ def data(tmp_path):
     (d / "rooms").mkdir(parents=True)
     (d / "measurements").mkdir()
     (d / "house.yaml").write_text(f"id: h\nwidth: {A}\nshort: 12.5\nwhole: 40\n")
-    (d / "rooms" / "a.yaml").write_text(f"x: [{B}, 3.25, -{A}]\nnote: 'ref v1.2.33'\n")
+    (d / "rooms" / "a.yaml").write_text(f"x: [{B}, 3.25, -{A}, 0.25]\nnote: 'ref v1.2.33'\n")
     (d / "measurements" / "m.yaml").write_text(f"- {{v: {B}}}\n")
     (d / "other.yaml").write_text("z: 9999.99\n")
     return d
@@ -35,7 +35,7 @@ def engine(tmp_path):
 
 
 def test_collects_two_or_more_decimals_sorted_unique(data):
-    assert mf.collect(mf.model_files(data)) == ["3.25", B, A]  # 12.5, 40, v1.2.33 and other.yaml are out
+    assert mf.collect(mf.model_files(data)) == ["3.25", B, A]  # 12.5, 40, 0.25, v1.2.33 and other.yaml are out
 
 
 def test_writes_the_list_and_reports_overlaps_without_values(data, engine, tmp_path, capsys):

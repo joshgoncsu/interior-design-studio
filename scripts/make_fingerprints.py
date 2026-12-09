@@ -37,11 +37,12 @@ def model_files(data_dir: Path) -> list[Path]:
 
 
 def collect(files: list[Path]) -> list[str]:
-    """Unique numbers with 2 or more decimals, as written, sorted by value then text."""
+    """Unique numbers with 2 or more decimals, as written, sorted by value then text. Numbers below 1 (0.25, 0.75)
+    are left out: they are generic fractions, not fingerprints of this house."""
     found: set[str] = set()
     for f in files:
         for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
-            found.update(m.group() for m in TOKEN.finditer(ln) if PRECISE.fullmatch(m.group()))
+            found.update(m.group() for m in TOKEN.finditer(ln) if PRECISE.fullmatch(m.group()) and float(m.group()) >= 1)
     return sorted(found, key=lambda s: (float(s), s))
 
 

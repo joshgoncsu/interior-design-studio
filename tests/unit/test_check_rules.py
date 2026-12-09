@@ -1770,3 +1770,101 @@ def test_tape_is_for_branches(house):
     assert cr.tape_is_for(ctx, run_member, {})                          # no asked pair for this side
     two_islands = dict(isl, id="kitchen-island-b")
     assert cr.tape_is_for(ctx, cr.Facing(isl, edge, two_islands, edge, 40.0, 0, 6), {target: e1})
+
+
+# --------------------------------------------------------------------------- a double-counted cluster is one obstacle
+
+def doubled_barrier(d):
+    # a barrier from the west wall to within 30 in of the east wall, every part of it counted twice (4 in apart)
+    pinch_room(d, 30, [(8, 40)], [(0, 40)])
+    d["objects"] = [
+        {"id": "kitchen-part-a", "kind": "partition", "position": [69, 100], "width": 138, "depth": 4, "height": 72},
+        {"id": "kitchen-part-a2", "kind": "partition", "position": [69, 104], "width": 138, "depth": 4, "height": 72}]
+
+
+def test_circ01_never_reports_a_pinch_between_two_members_of_one_double_counted_unit(house):
+    edit_yaml(house / KITCHEN, doubled_barrier)
+    (f,) = hits(run(house), "CIRC-01")
+    assert f["detail"].count("one of the two partitions") <= 1, f["detail"]
+    assert "one of the two partitions and one of the two partitions" not in f["detail"]
+
+
+def test_door01_says_one_line_per_double_counted_unit_not_one_per_member(house):
+    # two storage boxes for one unit stand where the entry door swings
+    def go(d):
+        d["objects"] += [{"id": f"kitchen-store-{k}", "kind": "storage", "position": [24 + k, 22], "width": 16, "depth": 16, "height": 40}
+                         for k in (0, 2)]
+    edit_yaml(house / KITCHEN, go)
+    lines = [f for f in hits(run(house), "DOOR-01") if any(e.startswith("kitchen-store") for e in f["entities"])]
+    assert len(lines) == 1 and "one of the two storage units" in lines[0]["detail"]
+
+
+# --------------------------------------------------------------------------- where the kitchen rules apply (one function)
+
+def island_in_dining(d):
+    d["zones"] = [{"id": "dining-eat", "name": "Eating area", "kind": "dining", "polygon": [[-144, 0], [0, 0], [0, 132], [-144, 132]],
+                   "prov": {"src": "assumed", "date": "2026-01-10", "conf": "L"}}]
+    d["fixtures"] = [
+        {"id": "dining-island", "kind": "island", "position": [-72, 78], "width": 60, "depth": 24, "height": 36},
+        {"id": "dining-base-n1", "kind": "counter", "wall": "dining-w3", "offset": 40, "width": 60, "depth": 24, "height": 36}]
+
+
+def test_a_room_with_an_island_but_no_kitchen_zone_has_no_island_aisle_items_and_no_kit_findings(house):
+    import capture_checklist as cc
+    edit_yaml(house / "rooms/dining.yaml", island_in_dining)
+    assert not [i for i in cc.build(house, "dining")["items"] if "aisle" in " ".join(i["targets"])]
+    assert not [i for i in cc.build(house, "dining", zone_id="dining-eat")["items"] if "aisle" in " ".join(i["targets"])]
+    assert not [f for f in run(house, "dining")["findings"] if f["rule"].startswith("KIT-")]
+    # the one shared test says the same
+    import yaml as _y
+    room = _y.safe_load((house / "rooms/dining.yaml").read_text())
+    from shapely.geometry import Polygon
+    assert cc.kitchen_scope(room, Polygon(room["polygon"]))[0] is None
+
+
+def test_the_same_island_in_a_zoned_kitchen_is_asked_and_checked(house):
+    # the other side of the shared test: a kitchen zone makes both tools act
+    import capture_checklist as cc
+    def go(d):
+        island_in_dining(d)
+        d["zones"][0].update(kind="kitchen")
+    edit_yaml(house / "rooms/dining.yaml", go)
+    assert [i for i in cc.build(house, "dining")["items"] if "aisle" in " ".join(i["targets"])]
+    assert [f for f in run(house, "dining")["findings"] if f["rule"] == "KIT-01"]
+
+
+def test_a_non_kitchen_fixture_facing_an_island_side_is_not_the_asked_pair(house):
+    # the cabinet is assigned to another zone of the zoned kitchen; it faces the island's east side 37 in away, nearer
+    # than the range at 40, but the kitchen rules (and the capture item) don't count it
+    import capture_checklist as cc
+    edit_yaml(house / KITCHEN, lambda d: (free_tall(d, 141, 51), fx(d, "kitchen-tall-free").update(zone="elsewhere")))
+    ctx = cr.Ctx(cr.load_model(house)[1]["kitchen"], cr.load_model(house)[1], cr.load_rules(ENGINE_ROOT / "rules"), {}, {}, 1.0)
+    assert cr.asked_pairs(ctx)["kitchen:island-east-aisle"]["id"] == "kitchen-range"
+    east = next(i for i in cc.build(house, "kitchen")["items"] if "island-east-aisle" in " ".join(i["targets"]))
+    assert "range" in east["what"]
+
+
+# --------------------------------------------------------------------------- legend, and notes only near a line
+
+def test_the_legend_is_in_the_text_output_and_the_capture_markdown(house):
+    import capture_checklist as cc
+    text = cr.to_text(cr.run(house, ["kitchen"]))
+    assert "# Left and right mean as you face the wall from inside the room." in text.splitlines()
+    md = cc.to_markdown(cc.build(house, "kitchen"))
+    assert "Left and right mean as you face the wall from inside the room." in md
+
+
+def test_an_off_pair_finding_within_an_inch_of_a_line_has_no_tape_note(house):
+    # the range reads 41.5 (half an inch under the 42 line) and would take a tape note if it were the asked pair; the free
+    # tall cabinet nearer the island is the asked pair, so the range's finding is not a tape question
+    def go(d):
+        free_tall(d, 141, 51)
+        fx(d, "kitchen-range").update(depth=24.5)
+    edit_yaml(house / KITCHEN, go)
+    kit = {tuple(f["entities"]): f for f in hits(run(house), "KIT-01") if f["severity"] != "INFO"}
+    rng = kit[("kitchen-range", "kitchen-island")]
+    assert rng["severity"] == "WARN", rng
+    assert "tape check" not in rng["detail"] and "near_line_in" not in rng["values"]
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].remove(fx(d, "kitchen-tall-free")))
+    (alone,) = hits(run(house), "KIT-01")
+    assert "tape check" in alone["detail"]                       # the same finding as the asked pair does get one

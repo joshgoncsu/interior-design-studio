@@ -12,8 +12,8 @@ W, H = 240, 200
 WALLS = [{"id": "r-w1", "from": [0, 0], "to": [W, 0]}, {"id": "r-w2", "from": [W, 0], "to": [W, H]},
          {"id": "r-w3", "from": [W, H], "to": [0, H]}, {"id": "r-w4", "from": [0, H], "to": [0, 0]}]
 LENGTH = {"r-w1": W, "r-w3": W, "r-w2": H, "r-w4": H}
-OBJECT_KINDS = ["storage", "chair", "stool", "sofa", "table", "lamp"]
-FIXTURE_KINDS = ["base-cabinet", "tall-cabinet", "wall-cabinet", "fireplace", "sink", "storage", "chair", "table"]   # some kinds are both fixtures and objects
+OBJECT_KINDS = ["storage", "chair", "stool", "sofa", "table", "lamp", "counter", "refrigerator", "other"]   # the last three are also fixture kinds
+FIXTURE_KINDS = ["base-cabinet", "tall-cabinet", "wall-cabinet", "fireplace", "sink", "counter", "other", "refrigerator"]   # schema kinds
 ROOMS = {"r": {"id": "r", "name": "Room"}, "hall": {"id": "hall", "name": "Hall"}, "dining": {"id": "dining", "name": "Dining room"}}
 
 
@@ -113,8 +113,18 @@ def semantic_checks(n: Namer, room: dict, where: str) -> None:
         if loc and loc[0] == "end":
             assert not any(n._near_loc(v, loc[1]) == loc for v in units(raw[i]) if v != rep), (where, name)
         if loc and loc[0] == "lm":
-            side, d = loc[2], n._ldist(rep, loc[1])
-            assert not any(v != rep and n._side(v, loc[1]) == side and n._ldist(v, loc[1]) < d for v in units(raw[i])), (where, name)
+            side, d, lm = loc[2], n._ldist(rep, loc[1]), loc[1]
+            lc = n._c[lm]
+
+            def side_of(v):                       # in the phrase's own frame, found without the namer
+                dx, dy = n._c[v][0] - lc[0], n._c[v][1] - lc[1]
+                if side in ("left", "right"):
+                    r = right_of(n.wall_of(lm))
+                    return "right" if dx * r[0] + dy * r[1] > 0 else "left"
+                ang = math.degrees(math.atan2(dy, dx)) % 360
+                return ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"][int((ang + 22.5) // 45) % 8]
+            assert side_of(rep) == side, (where, name)
+            assert not any(v != rep and side_of(v) == side and n._ldist(v, lm) < d for v in units(raw[i])), (where, name)
         wall = n.wall_of(i)
         if wall and (p.adj in ("left", "right") or (p.order and p.order[1] == "left")):
             mates = [v for v in units(raw[i]) if n.wall_of(v) == wall]

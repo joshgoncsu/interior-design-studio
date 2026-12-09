@@ -40,6 +40,7 @@ from typing import Any
 import yaml
 from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
 
 from mesh_glb import GlbError
 from validate import load_yaml, num
@@ -158,13 +159,18 @@ def wall_label(wall_id: str) -> str:
     return tail.upper() if tail.startswith("w") else wall_id
 
 
+def windows_word(wall_id: str, openings: list[dict]) -> str:
+    """`window`, or `windows` when the wall has two or more."""
+    return "windows" if sum(1 for o in openings if o["wall"] == wall_id and o["kind"] == "window") > 1 else "window"
+
+
 def _landmark(wall_id: str, fixtures: list[dict], openings: list[dict]) -> str:
     for kind, phrase in (("range", "behind the range"), ("sink", "behind the sink"),
                          ("refrigerator", "behind the fridge")):
         if any(f["kind"] == kind and f.get("wall") == wall_id for f in fixtures):
             return phrase
     if any(o["wall"] == wall_id and o["kind"] == "window" for o in openings):
-        return "with the window"
+        return f"with the {windows_word(wall_id, openings)}"
     return ""
 
 
@@ -218,10 +224,30 @@ def describe(fx: dict, walls: dict[str, dict], openings: list[dict]) -> str:
     if not wall:
         return f"the {name} edge"
     has_window = any(o["wall"] == wall and o["kind"] == "window" for o in openings)
-    return f"the {name} edge along wall {wall_label(wall)}" + (" (the wall with the window)" if has_window else "")
+    return f"the {name} edge along wall {wall_label(wall)}" + (f" (the wall with the {windows_word(wall, openings)})" if has_window else "")
 
 
 # --------------------------------------------------------------------------- items
+
+def kitchen_scope(room: dict, room_poly: Polygon) -> tuple[Polygon | None, set[str]]:
+    """Where the kitchen rules apply in a room: the union of its kitchen zones, else the whole room when the room is a
+    kitchen by id or name, else nowhere (None). The capture checklist and the checker both ask this one function, so the
+    checklist never asks for a kitchen reading in a room where the checker runs no kitchen rule."""
+    zones = [z for z in room.get("zones", []) if z.get("kind") == "kitchen"]
+    if zones:
+        return unary_union([Polygon(z["polygon"]) for z in zones]), {z["id"] for z in zones}
+    if "kitchen" in room["id"] or "kitchen" in room.get("name", "").lower():
+        return room_poly, set()
+    return None, set()
+
+
+def in_kitchen_scope(item: dict, shape, kitchen: Polygon | None, zone_ids: set[str]) -> bool:
+    if kitchen is None:
+        return False
+    if item.get("zone"):
+        return item["zone"] in zone_ids or not zone_ids
+    return shape is not None and kitchen.buffer(1).covers(shape.centroid)
+
 
 def island_aisle_target(room_id: str, island_id: str, side: str) -> str:
     """The one name of an island aisle reading (`<room>:<island>-<side>-aisle`), used by the capture item and the checker."""
@@ -268,6 +294,8 @@ def island_aisle_pairs(island: dict, fixtures: list[dict], shapes: dict, walls: 
 
 def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly, values=None) -> list[Item]:
     items: list[Item] = []
+    kitchen, kitchen_zones = kitchen_scope(room, room_poly)       # no kitchen here, no kitchen aisles (the checker agrees)
+    fixtures = [f for f in fixtures if in_kitchen_scope(f, shapes.get(f["id"]), kitchen, kitchen_zones)]
     islands = [f for f in fixtures if f["kind"] in ("island", "peninsula") and shapes.get(f["id"]) is not None]
     for isl in islands:
         for pair in island_aisle_pairs(isl, fixtures, shapes, walls, room_poly, values):

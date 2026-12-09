@@ -5,7 +5,7 @@ structured parts (kind, wall, position along the wall, landmark, compass, cluste
 end; nothing is composed as a string and then cut back with a pattern. Never a scanner label or an ID, and no commas
 inside a name (the sentence around it owns the commas).
 
-Start: kind plus wall (``the base cabinet on wall W3 (behind the sink)``), or just the kind for a freestanding item.
+Start: kind plus wall (``the base cabinet on wall W3 (the wall behind the sink)``), or just the kind for a freestanding item.
 When two things share a name, use what someone standing in the room can find, in this order:
   1. width, only when every pair differs by 3 in or more (smaller differences are within scan tolerance), in whole
      inches: ``the 36-in tall cabinet``
@@ -24,7 +24,7 @@ rest, is not one cluster. A cluster is named by where it is and its members read
 of the fireplace``: the count is the cluster's size, and the place is different for every cluster of that kind (a
 landmark on its wall, else its place along the wall, else ``on wall W4``). The cluster counts as one item when the
 others are told apart. Every rendered name in a room is different (cluster members share their cluster's name). Rooms
-are shown by name (``the door to the hall``). A wall hint that repeats the item (``the range ... (behind the range)``)
+are shown by name (``the door to the hall``). A wall hint that repeats the item (``the range ... (the wall behind the range)``)
 is left out. ``hints=False`` leaves the wall hints out, for short lines.
 """
 
@@ -282,7 +282,12 @@ class Namer:
             if not solo:
                 continue                                  # only clusters: they are named by where they are, below
             if len(units) == 1:
-                self._settle(solo, {solo[0]: self._base[solo[0]]})
+                lone = solo[0]
+                # a loose unit is "the fridge": not enough when another fridge stands in the other list (a fixture on a wall)
+                if lone not in self._open and not self._base[lone].wall and len(self._kind_units(self._rawkind[lone])) > 1:
+                    later.append(units)
+                else:
+                    self._settle(solo, {lone: self._base[lone]})
                 continue
             got = self._first_pass(units, members_of)
             if got is None:
@@ -330,7 +335,7 @@ class Namer:
 
     # ------------------------------------------------------------------ telling things apart
     def _width_names(self, units: list[str], members_of: dict) -> dict[str, Parts] | None:
-        if any(u in members_of for u in units):
+        if len(units) < 2 or any(u in members_of for u in units):
             return None
         widths = {u: num(self._item[u].get("width")) or 0 for u in units}
         ws = sorted(widths.values())
@@ -367,7 +372,10 @@ class Namer:
         for u in units:
             k = order.index(u)
             base = self._base[u] if keep_wall else replace(self._base[u], wall=wall_label(wall_id), hint="")
-            out[u] = replace(base, adj=("left", "right")[k]) if len(order) == 2 else replace(base, order=(k + 1, "left"))
+            if len(order) == 1:
+                out[u] = base
+            else:
+                out[u] = replace(base, adj=("left", "right")[k]) if len(order) == 2 else replace(base, order=(k + 1, "left"))
         return out
 
     def _first_pass(self, units: list[str], members_of: dict) -> dict[str, Parts] | None:
@@ -454,10 +462,20 @@ class Namer:
         d = self._ldist(u, lm)
         return all(self._ldist(v, lm) > d + 1e-9 for v in others)
 
+    def _side_in(self, v: str, lm: str, frame: str) -> str:
+        """Which side of L a unit is on, in the phrase's own frame: `left`/`right` along L's wall, or a compass point."""
+        c, lc = self._c[v], self._c[lm]
+        if frame == "lr":
+            right = self._right(self._wall[lm])
+            return "right" if (c[0] - lc[0]) * right[0] + (c[1] - lc[1]) * right[1] > 0 else "left"
+        return self._compass8(c[0] - lc[0], c[1] - lc[1])
+
     def _true_side(self, u: str, lm: str) -> bool:
-        """`left of L` holds only when no nearer unit of the kind is on that side of L."""
+        """`left of L` holds only when no nearer unit of the kind is on that side of L, judged for every unit in the
+        phrase's own frame (a unit off the wall still counts as left or right of L)."""
         side, d = self._side(u, lm), self._ldist(u, lm)
-        return not any(v != u and self._side(v, lm) == side and self._ldist(v, lm) < d
+        frame = "lr" if side in ("left", "right") else "compass"
+        return not any(v != u and self._side_in(v, lm, frame) == side and self._ldist(v, lm) < d
                        for v in self._kind_units(self._rawkind[u]))
 
     def _lm_options(self, u: str, pool: list[str]) -> list[tuple[str, tuple | None, tuple | None]]:

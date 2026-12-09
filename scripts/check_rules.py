@@ -55,7 +55,7 @@ from shapely.ops import unary_union
 from names import Namer, kind_word, number_word, plural
 from facing import Edge, dot, facing_between, front_edges_of, poly_edges
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint,
-                               island_aisle_pairs, island_aisle_target, lowest, wall_hint, wall_label)
+                               in_kitchen_scope, island_aisle_pairs, island_aisle_target, kitchen_scope, lowest, wall_hint, wall_label, windows_word)
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
 
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
@@ -240,14 +240,7 @@ class Ctx:
         self.items = {it["id"]: it for it in self.fixtures + self.objects}
         cooks = num(house.get("household", {}).get("cooks"))
         self.cooks = int(cooks) if cooks is not None else None
-        zones = [z for z in room.get("zones", []) if z.get("kind") == "kitchen"]
-        self.kitchen_zone_ids = {z["id"] for z in zones}
-        if zones:
-            self.kitchen = unary_union([Polygon(z["polygon"]) for z in zones])
-        elif "kitchen" in self.id or "kitchen" in room.get("name", "").lower():
-            self.kitchen = self.poly
-        else:
-            self.kitchen = None
+        self.kitchen, self.kitchen_zone_ids = kitchen_scope(room, self.poly)
 
     def rule(self, rule_id: str) -> dict | None:
         return self.rules.get(rule_id)
@@ -320,6 +313,19 @@ class Ctx:
 
     opening_name = nice
 
+    def units(self, items: list[dict]) -> list[tuple[dict, Any, list[str]]]:
+        """One entry per unit: a double-counted cluster is a single obstacle (the union of its footprints)."""
+        out, seen = [], set()
+        for it in items:
+            members = self.namer.clusters.get(it["id"], [it["id"]])
+            if members[0] in seen:
+                continue
+            seen.add(members[0])
+            shapes = [self.shapes[m] for m in members if self.shapes.get(m) is not None]
+            if shapes:
+                out.append((it, unary_union(shapes) if len(shapes) > 1 else shapes[0], list(members)))
+        return out
+
     def edge_name(self, item: dict, edge: Edge | None = None) -> str:
         """How the capture checklist names a fixture's edge for a tape reading (door face for appliances)."""
         kind = item["kind"]
@@ -331,15 +337,10 @@ class Ctx:
         if not item.get("wall"):
             return f"the {name} edge"
         window = any(o["wall"] == item["wall"] and o["kind"] == "window" for o in self.openings)
-        return f"the {name} edge along wall {wall_label(item['wall'])}" + (" (the wall with the window)" if window else "")
+        return f"the {name} edge along wall {wall_label(item['wall'])}" + (f" (the wall with the {windows_word(item['wall'], self.openings)})" if window else "")
 
     def in_kitchen(self, item: dict) -> bool:
-        if self.kitchen is None:
-            return False
-        if item.get("zone"):
-            return item["zone"] in self.kitchen_zone_ids or not self.kitchen_zone_ids
-        s = self.shapes.get(item["id"])
-        return s is not None and self.kitchen.buffer(1).covers(s.centroid)
+        return in_kitchen_scope(item, self.shapes.get(item["id"]), self.kitchen, self.kitchen_zone_ids)
 
     def work_fixtures(self) -> list[dict]:
         return [f for f in self.fixtures if f["kind"] in FLOOR_KINDS and self.shapes.get(f["id"]) is not None
@@ -856,22 +857,20 @@ def check_door_swings(ctx: Ctx) -> list[Finding]:
         threshold = Polygon([near, far, (far[0] + n[0] * strip, far[1] + n[1] * strip), (near[0] + n[0] * strip, near[1] + n[1] * strip)])
         span = Polygon([near, far, (far[0] + n[0] * 120, far[1] + n[1] * 120), (near[0] + n[0] * 120, near[1] + n[1] * 120)])
         in_doorway: set[str] = set()
-        for it in ctx.fixtures:
-            if not in_the_way(ctx, it):
-                continue
-            sev = ctx.conflict_severity([o, it], overlap(threshold, ctx.shapes[it["id"]]), "static", "DOOR-01")
+        for it, shape, ids in ctx.units([i for i in ctx.fixtures if in_the_way(ctx, i)]):
+            sev = ctx.conflict_severity([o, it], overlap(threshold, shape), "static", "DOOR-01")
             if not sev:
                 continue
-            in_doorway.add(it["id"])
-            inside = ctx.shapes[it["id"]].intersection(span)
+            in_doorway.update(ids)
+            inside = shape.intersection(span)
             reach = max(dot((x - near[0], y - near[1]), n) for x, y in coords_of(inside)) if not inside.is_empty else 0.0
             values = rounded({"reach_in": reach, "radius_in": num(o["width"])})
             if sev == "ERROR":
                 out.append(Finding(sev, "DOOR-01", f"{up(name)} is blocked by {ctx.nice(it)} standing in the doorway, "
-                                   f"{fmt(reach)} into it.", [o["id"], it["id"]], values, rule["source"]))
+                                   f"{fmt(reach)} into it.", [o["id"], *ids], values, rule["source"]))
             else:
                 out.append(Finding(sev, "DOOR-01", f"In the model, {ctx.nice(it)} stands in the doorway of {name}, "
-                                   f"{fmt(reach)} into it; {ctx.off_note([o, it])}.", [o["id"], it["id"]], values, rule["source"]))
+                                   f"{fmt(reach)} into it; {ctx.off_note([o, it])}.", [o["id"], *ids], values, rule["source"]))
         if not recorded:
             continue
         region = ctx.swing_region(o)
@@ -887,20 +886,20 @@ def check_door_swings(ctx: Ctx) -> list[Finding]:
                                    f"model, so its arc can't be checked.", [o["id"]], {"missing": "room"}, rule["source"]))
         if host is not None:
             where = "" if host is ctx else f" in the {host.room.get('name', host.id).lower()}"
-            for it in host.fixtures + host.objects:
-                if (host is ctx and it["id"] in in_doorway) or not in_the_way(host, it):
-                    continue
-                depth = overlap(region, host.shapes[it["id"]])
+            cands = [i for i in host.fixtures + host.objects
+                     if not (host is ctx and i["id"] in in_doorway) and in_the_way(host, i)]
+            for it, shape, ids in host.units(cands):
+                depth = overlap(region, shape)
                 cs = [ctx, host]
                 sev = ctx.conflict_severity([o, it], depth, "in_use", "DOOR-01", cs)
                 values = rounded({"overlap_in": depth, "radius_in": num(o["width"]), "as_built_margin_in": margin})
                 if sev == "ERROR":
                     out.append(Finding(sev, "DOOR-01", f"The arc of {name} is blocked by {host.nice(it)}{where}: "
-                                       f"overlap about {fmt(depth)}.", [o["id"], it["id"]], values, rule["source"]))
+                                       f"overlap about {fmt(depth)}.", [o["id"], *ids], values, rule["source"]))
                 elif sev:
                     out.append(Finding(sev, "DOOR-01", f"The arc of {name} just reaches {host.nice(it)}{where} "
                                        f"({fmt(depth)}, within the {fmt(margin)} the model could be off by); "
-                                       f"{ctx.off_note([o, it], cs)}.", [o["id"], it["id"]], values, rule["source"]))
+                                       f"{ctx.off_note([o, it], cs)}.", [o["id"], *ids], values, rule["source"]))
     return out
 
 
@@ -1038,7 +1037,8 @@ def check_circulation(ctx: Ctx) -> list[Finding]:
         part = part_at(w, mouths[a][1])
         return part is not None and part.buffer(0.01).covers(mouths[b][1])
 
-    sources: list[tuple[str, str, Any, Any]] = [("item", it["id"], it, sh) for it, sh in blockers]
+    sources: list[tuple[str, str, Any, Any]] = [("item", it["id"], it, sh)
+                                                for it, sh, _ in ctx.units([b[0] for b in blockers])]     # a cluster is one obstacle
     sources += [("wall", wid, w, LineString([w["from"], w["to"]])) for wid, w in ctx.walls.items()]
     tol = ctx.tol
     clusters: list[dict] = []

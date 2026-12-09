@@ -179,3 +179,34 @@ def test_four_chairs_in_a_north_south_row_are_ordered_from_the_south():
     got = names(room(objects=objs))
     assert [got[f"c{k}"] for k in range(4)] == ["the southernmost chair", "the 2nd chair from the south",
                                                  "the 3rd chair from the south", "the northernmost chair"]
+
+
+def test_left_of_the_fireplace_is_not_said_when_a_nearer_unit_off_the_wall_is_also_on_the_left():
+    # storage s1 stands against the north wall 70 in left of the fireplace; storage s3 is off the wall, nearer, also to
+    # the left of it. Only the nearer one may say it is on that side.
+    r = room(fixtures=[fix("fp", "fireplace", "r-w3", 100, 40, 12)],
+             objects=[obj("s1", "storage", 50, 192, 30, 16), obj("s3", "storage", 95, 150, 30, 16)])
+    got = names(r)
+    assert "left of the fireplace" not in got["s1"]
+    assert len({got["s1"], got["s3"]}) == 2
+
+
+def test_a_compass_side_is_not_said_when_a_nearer_unit_on_the_landmarks_wall_is_in_that_direction():
+    # the mirror case: chair c2 is off the wall south-east of the door; chair c1 stands against the same wall, nearer the
+    # door, also to its south-east, so c2 may not claim "south-east of the door"
+    r = room(openings=[door("d1", "r-w4", 90, 32, to="hall")],
+             objects=[obj("c1", "chair", 8, 82, 16, 16), obj("c2", "chair", 22, 64, 16, 16)])
+    got = names(r)
+    assert "south-east of the door" not in got["c2"]
+    assert len({got["c1"], got["c2"]}) == 2
+
+
+def test_a_loose_unit_is_not_the_plain_kind_when_another_of_the_kind_stands_in_the_other_list():
+    # a fridge against the east wall (a fixture) and a loose fridge (an object): neither may be just "the fridge"
+    r = room(fixtures=[fix("f1", "refrigerator", "r-w2", 20, 30, 28)], objects=[obj("f2", "refrigerator", 100, 100, 30, 28)])
+    got = names(r)
+    assert got["f1"].startswith("the fridge on wall W2")
+    assert got["f2"] != "the fridge" and "fridge" in got["f2"]
+    r = room(fixtures=[fix("c1", "counter", "r-w3", 20, 60, 24)], objects=[obj("c2", "counter", 100, 100, 60, 24)])
+    got = names(r)
+    assert got["c2"] != "the counter" and got["c1"] != got["c2"]

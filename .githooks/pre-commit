@@ -1,4 +1,18 @@
 #!/bin/sh
-# Privacy guard (SPEC §14). Enable once per clone:  git config core.hooksPath .githooks
+# Pre-commit (SPEC §11.2, §14). Enable once per clone:  git config core.hooksPath .githooks
+#   1. privacy guard on the staged files (always)
+#   2. validate.py on the sample house
+#   3. the tests mapped to this commit's changes (tests/impact.yaml); docs-only commits select none
+# IDS_SKIP_TESTS=1 skips step 3 only (any other value, including 0, does not). The guard and the validator always run.
+# Caveats: a commit made with IDS_SKIP_TESTS=1 or --no-verify is not re-tested by later hooks (each hook looks only at its
+# own commit), and the tests run on the working tree, not on the staged snapshot. CI runs the full suite.
 root="$(git rev-parse --show-toplevel)"
-exec python3 "$root/scripts/privacy_guard.py" --staged
+cd "$root" || exit 1
+python3 scripts/privacy_guard.py --staged || exit $?
+python3 scripts/validate.py sample-house >/dev/null || { python3 scripts/validate.py sample-house; exit 1; }
+if [ "$IDS_SKIP_TESTS" = "1" ]; then
+  echo "pre-commit: IDS_SKIP_TESTS is set, tests skipped (the guard and validate ran)" >&2
+  exit 0
+fi
+# --base HEAD: only what this commit changes, not everything on the branch (CI runs the rest)
+exec python3 scripts/test_select.py --level commit --base HEAD --run

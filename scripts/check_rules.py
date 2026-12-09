@@ -56,6 +56,7 @@ from names import Namer, kind_word, number_word, plural
 from facing import Edge, dot, facing_between, front_edges_of, poly_edges
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint,
                                in_kitchen_scope, island_aisle_pairs, island_aisle_target, kitchen_scope, lowest, wall_hint, wall_label, windows_word)
+import yamlio
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
 
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
@@ -124,7 +125,7 @@ def load_rules(rules_dir: Path) -> dict[str, dict]:
     rules: dict[str, dict] = {}
     for path in sorted(rules_dir.glob("*.yaml")):
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = yamlio.load(path)
         except (OSError, yaml.YAMLError) as exc:
             raise DataError(f"{path.name}: can't read the rules file ({exc.__class__.__name__})") from exc
         if not isinstance(data, dict) or "rules" not in data:

@@ -1,0 +1,466 @@
+# Which test files exercise each source file (SPEC §11.2). Generated: python scripts/test_select.py --rebuild
+# Do not edit by hand. Rebuild at the end of each phase and whenever a script or a test file is added.
+map:
+  .githooks/commit-msg:
+    - tests/golden/test_gt08_privacy.py
+    - tests/unit/test_privacy_guard.py
+  .githooks/pre-commit:
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_precommit_hook.py
+  .privacy-allow:
+    - tests/golden/test_gt08_privacy.py
+    - tests/unit/test_privacy_guard.py
+  SPEC.md:
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_registry.py
+    - tests/unit/test_test_select.py
+  THIRD_PARTY_NOTICES.md:
+    - tests/unit/test_check_rules.py
+  agents/builder.md:
+    - tests/unit/test_agent_contracts.py
+  agents/doc-extractor.md:
+    - tests/unit/test_agent_contracts.py
+  agents/layout-drafter.md:
+    - tests/unit/test_agent_contracts.py
+  agents/photo-extractor.md:
+    - tests/unit/test_agent_contracts.py
+  agents/reviewer.md:
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_test_select.py
+  rules/general.yaml:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+  rules/kitchen.yaml:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  rules/scan.yaml:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+  schema/agents/doc-extractor.output.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/agents/photo-extractor.output.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/agents/reviewer.output.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/common.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/evidence.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/floor.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/house.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/measurement.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/room.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/system.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  schema/viewer-snapshot.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  scripts/build_snapshot.py:
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/capture_checklist.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/check_rules.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+  scripts/facing.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/import_roomtrace.py:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/make_fingerprints.py:
+    - tests/unit/test_make_fingerprints.py
+  scripts/mesh_glb.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/names.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/privacy_guard.py:
+    - tests/golden/test_gt08_privacy.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_test_select.py
+  scripts/question_card.py:
+    - tests/golden/test_gt09_question_card.py
+    - tests/unit/test_scan_review.py
+  scripts/scan_mesh.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/scan_review.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+  scripts/test_select.py:
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_test_select.py
+  scripts/validate.py:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+  scripts/yamlio.py:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
+    - tests/unit/test_yamlio.py
+  tests/golden/registry.yaml:
+    - tests/golden/test_registry.py
+  tests/impact.yaml:
+    - tests/unit/test_test_select.py
+  tests/synthetic_scan.py:
+    - tests/golden/test_gt01_closure.py
+    - tests/unit/test_import_roomtrace.py
+  tests/unit/test_names_fuzz.py:
+    - tests/unit/test_names.py
+  tests/unit/test_scan_review.py:
+    - tests/unit/test_scan_mesh.py

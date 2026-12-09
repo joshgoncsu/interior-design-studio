@@ -483,9 +483,26 @@ Adapted from planhaus and converted to inches:
 
 Synthetic tests use `sample-house/`. Tests on the real house run only in the data repo's CI.
 
-### 11.2 Definition of done (each PR)
+### 11.2 Test regime [D] (owner, 2026-12-08)
+Each level runs only what it needs. Coverage is guaranteed where the code changed, not by rerunning everything.
+
+| When | Runs | Typical time |
+|---|---|---|
+| Every commit | Privacy guard, `validate.py sample-house`, and the tests mapped to the changed files (`scripts/test_select.py`) | A leaf script (rules checker, question card, guard): seconds (measured 2 to 8 s). A core module (`validate`, `names`, `capture_checklist`, `scan_review`, `scan_mesh`, `import_roomtrace`, `yamlio`, `rules/*`): about 40 to 50 s, still less than the full suite, still less than the full suite. Docs only: none |
+| Each review-fix round | The above, plus the golden tests and the default naming fuzz | About 10 s more than the commit level |
+| Before a PR (CI) | The full suite in parallel, and at least 90% coverage of the lines the PR changed | About 1 to 1.5 min (70 s measured with coverage on 2 cores) |
+| End of a phase | The full suite with the slow tests; the reviewer's mutation pass on every changed function; a smoke run on the real house (data repo CI) | a few min |
+
+- **The map:** `tests/impact.yaml` links each source file to the test files that exercise it. It is rebuilt from coverage contexts (`scripts/test_select.py --rebuild`) at the end of each phase, and whenever a new test file or script is added. Changes to `tests/conftest.py`, `pytest.ini`, `requirements*.txt`, CI or `sample-house/` select the full suite. Changes to a mapped file in `rules/`, `schema/` or `agents/` select its consumers; a new, unmapped file there selects the full suite, as an unmapped script does. A changed test file always runs, with the test files that import it. Tests that read a repo file by name (for example the notices file) are mapped to it. The hook tests the working tree, not the staged snapshot, and a commit made with `IDS_SKIP_TESTS=1` or `--no-verify` is not re-tested by later hooks; CI is the backstop. A change-tracking plugin (testmon) was measured and rejected: the session memo of mesh registration hides real dependencies from it.
+- **Slow tests** are marked `slow`, excluded by default, and run at phase end. These are the large naming fuzz and the extra mesh-registration angles.
+- **Mutation pass:** the reviewer changes the key comparisons of each changed function. Every surviving change gets a test, or a written reason in the PR.
+- **Independent checks:** a property test works out its answer without calling the code under test (as the naming fuzz does for left/right).
+- **Real-house smoke (data repo CI, `.github/workflows/smoke.yaml` on the data repo's `phase3-data` branch):** every data-repo push runs validate, scan review, the capture checklist and the rules checker on the real model. It fails on a crash or exit code 2. Findings are expected and don't fail it.
+- **Privacy fingerprints:** besides the denylist, the guard blocks a private list of the real house's precise values (numbers with 2 or more decimals, from every text file of the data repo) anywhere in the engine repo. The list is built from the data repo (`scripts/make_fingerprints.py`) and kept outside the engine repo, like the denylist.
+
+### 11.3 Definition of done (each PR)
 - The schema validates.
-- Golden tests pass.
+- Golden tests pass, and so does the full suite in CI, with ≥ 90% coverage of changed lines (§11.2).
 - The reviewer has passed it.
 - The owner can review it in about 20 minutes.
 - Any UI change has been tested on a phone.
@@ -534,6 +551,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - images, scans, documents and archives (by extension or file signature), other binaries and LFS pointers;
   - data files outside the sample house, and files with real-capture provenance;
   - street addresses, coordinates, and a denylist of private strings, which is kept outside the engine repo.
+  - a private fingerprint list of the real model's precise numbers (2 or more decimals, read from every `.yaml`, `.json` and `.md` file of the data repo and built by `scripts/make_fingerprints.py`), matched only as whole numbers in files, commit messages and history, and kept outside the engine repo like the denylist (rule PRIV-PRINT).
 - CI scans every commit in the range, including commit messages, and fails until the `PRIVACY_DENYLIST` secret is set. Its output never shows what matched.
 - Private to the data repo only: the household profile (CAP-43), utility bills (CAP-50), the house location used for the sun study (CAP-45), library receipts and warranties, and journal photos.
 - The Drive drop folder is read by the owner's own Drive connector. Files are copied into the private data repo, never the engine repo.
@@ -609,3 +627,4 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - Added at the owner's choice: KIT-14 oven landing, KIT-15 microwave landing, and KIT-10's 4–9 ft per leg. Other guidelines the older guide has (total countertop length, outlets, lighting, ventilation) stay on the backlog.
   - Clarified from the guide: KIT-11's recessed tall corner unit is fine; KIT-12's knee space by counter height and the 36/44 in clearances behind seating; KIT-13 covers entry doors too. KIT-01's ERROR below 36 in is marked as this studio's own line.
   - Phase 3 part 1a as built (see the "As built" list in §8.2): the rules checker with KIT-01 to KIT-04, KIT-13, DOOR-01, GEOM-01, CIRC-01 and WIN-01; `rules/kitchen.yaml` and `rules/general.yaml`; optional `household.cooks` in house.yaml. Additions to §8: KIT-02 gets KIT-01's studio ERROR line below 36 in; KIT-03 and KIT-04 only WARN; the tolerance note for values within 1 in of a line; the as-built policy (a planned item makes a conflict an ERROR; between as-built items a static conflict is INFO and an in-use conflict is INFO within 2 in and an ERROR above; a fixture in a doorway is judged before the arc); `proposal` (anywhere inside an item) added to the provenance `src` list; a taped island aisle replaces the scan for the pair it was measured for; a scanned rotation gives no appliance front; CIRC-01 graded on the unrounded width and named by the strictest route; one name per item in a room, told apart only by what can be found on site; JSON output is always a list; capture items for missing door data, answered in the room file, ranked after scan review; GT-03 to GT-05 implemented.
+- **v1.6 draft, test regime** (owner decision, 2026-12-08): new §11.2 sets four test levels (commit, fix round, PR, phase end), with tests selected by a map of changed files, a 90% coverage gate on changed lines, slow tests at phase end, a mutation pass, a real-house smoke run in the data repo's CI, and privacy fingerprints. The definition of done becomes §11.3.

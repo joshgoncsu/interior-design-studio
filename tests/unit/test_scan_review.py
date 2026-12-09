@@ -457,3 +457,20 @@ def test_a_depth_taped_as_the_left_wall_to_face_is_not_asked_again(tmp_path):
     rv = sr.review(house, "kitchen")
     assert not [t for t in rv.tape if LEFT in t.targets]
     assert "SCAN-04" not in {f.code for f in rv.flags if f.where == "kitchen-wall-n2"}
+
+
+# ----------------------------------------------------------------- mutants that survived the phase-3 pass
+
+def test_in_range_includes_both_ends_of_every_range():
+    ranges = [(30.0, 36.0), (40.0, 42.0)]
+    assert sr.in_range(30.0, ranges) and sr.in_range(36.0, ranges)        # lower and upper end
+    assert sr.in_range(40.0, ranges) and sr.in_range(42.0, ranges)        # a later range too
+    assert not sr.in_range(29.99, ranges) and not sr.in_range(36.01, ranges)
+    assert not sr.in_range(38.0, ranges) and not sr.in_range(5.0, [])
+    assert sr.in_range(7.0, [(7.0, 7.0)])                                  # a one-point range
+
+
+def test_cap_capitalises_the_first_letter_only():
+    assert sr.cap("the fridge") == "The fridge"
+    assert sr.cap("aBC dEF") == "ABC dEF"
+    assert sr.cap("") == "" and sr.cap("3 in") == "3 in"

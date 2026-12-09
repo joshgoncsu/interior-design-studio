@@ -254,7 +254,7 @@ POSES = [(27.0, (1.3, -0.4, 2.2)), (0.0, (0, 0, 0)), (90.0, (5.0, 0.0, -3.0)), (
 
 
 @pytest.mark.registration
-@pytest.mark.parametrize("corner", [3.0, 2.5, 4.0])
+@pytest.mark.parametrize("corner", [3.0, pytest.param(2.5, marks=pytest.mark.slow), pytest.param(4.0, marks=pytest.mark.slow)])
 def test_a_crooked_corner_never_registers_half_a_turn_out(tmp_path, corner):
     """The rectangle fits its walls as well turned 180 degrees; the built-ins say which way round it is."""
     seen = []

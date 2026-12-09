@@ -101,6 +101,15 @@ As-built policy: only a planned item (`src: proposal` anywhere inside it: its pr
 
 Missing door swings and appliance door data come up in the capture checklist (after scan-review items). The owner's answer goes in the room file, in the opening's `swing` block or the fixture's `door` block, never in a tape session; `validate.py` rejects a measurement targeting `.swing` or `.door`. `--format json` is always a list of room objects. Findings name things by structured, unique names (no IDs or scanner labels, no commas inside a name, landmarks on the item's own wall); a GEOM-01 double count ("probably counted one unit twice", or "N times" for three or more) asks the owner to check whether one unit stands there, not to tape; left and right in any name are as you face the wall from inside the room (the text output says so once); a CIRC-01 line states the width against what the doors on the strictest route allow and counts the other routes.
 
+## Running tests (SPEC §11.2)
+Run only what a change needs; CI runs the rest.
+- **Every commit:** the pre-commit hook runs the privacy guard, `python scripts/validate.py sample-house`, and `python scripts/test_select.py --level commit --base HEAD --run` (the tests mapped to the files in that commit; docs-only commits select none). `IDS_SKIP_TESTS=1 git commit ...` skips the tests (only the value `1` does), never the guard or the validator. The hook tests the working tree, not the staged snapshot, and later hooks don't re-test a commit made with `IDS_SKIP_TESTS=1` or `--no-verify`; CI runs everything.
+- **Each fix round:** `python scripts/test_select.py --level round --run` adds `tests/golden` and the default naming fuzz. Without `--run` it prints the pytest arguments. `--base REF` changes what the diff is taken against (default: the branch's upstream, else `origin/main`).
+- **Before a PR / CI:** `pytest -n auto` runs the full suite; CI also gates 90% coverage of changed lines.
+- **End of a phase:** `pytest -n auto -m "slow or not slow"`, then the reviewer's mutation pass.
+- **Rebuild the map** (`python scripts/test_select.py --rebuild`, commit `tests/impact.yaml`) at the end of each phase and whenever a script or test file is added. A script missing from the map runs the full suite with a warning. Changes to `tests/conftest.py`, `pytest.ini`, `requirements*.txt`, `.github/` or `sample-house/` also run everything.
+- **Privacy fingerprints:** `python scripts/make_fingerprints.py <data-repo>` writes the private list of the real model's precise numbers outside the engine repo; the guard then blocks them (SPEC §14).
+
 ## Session commands (SPEC §9)
 
 | Command | Does | From |

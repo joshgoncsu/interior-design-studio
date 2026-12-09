@@ -27,7 +27,7 @@ SAMPLE_PROV = "id: kitchen\nprov: {" + SRC + "scan, ref: ev-s, date: 2026-01-01,
 def repo(tmp_path, monkeypatch):
     # Keep the real denylist out of these tests: empty HOME, no env overrides, not on GitHub Actions.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    for var in ("IDS_DENYLIST_FILE", "PRIVACY_DENYLIST", "GITHUB_ACTIONS"):
+    for var in ("IDS_DENYLIST_FILE", "PRIVACY_DENYLIST", "IDS_FINGERPRINTS_FILE", "PRIVACY_FINGERPRINTS", "GITHUB_ACTIONS"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Test")
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "test@example.com")
@@ -59,9 +59,18 @@ def commit(repo: Path, message: str = "test") -> None:
 def guard(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     full_env = os.environ.copy()
     full_env.update(env or {})
-    mode = [] if any(a.startswith("--") and a not in ("--denylist", "--ci", "--require-denylist") for a in args) else ["--staged"]
-    return subprocess.run([sys.executable, "scripts/privacy_guard.py", *mode, *args],
+    mode = [] if any(a.startswith("--") and a not in ("--denylist", "--ci", "--require-denylist", "--fingerprints", "--require-fingerprints") for a in args) else ["--staged"]
+    return subprocess.run([sys.executable, str(GUARD), *mode, *args],
                           cwd=repo, capture_output=True, text=True, env=full_env)
+
+
+FAKE_PRINT = "7311." + "8642"  # a synthetic precise value, assembled at runtime so this file stays clean
+
+
+def prints_file(tmp_path: Path, *entries: str) -> str:
+    p = tmp_path / "fingerprints.txt"
+    p.write_text("# private\n" + "\n".join(entries) + "\n")
+    return str(p)
 
 
 def denylist_file(tmp_path: Path, *entries: str) -> str:
@@ -267,6 +276,74 @@ def test_gt08_commit_msg_hook(repo, tmp_path):
     msg = tmp_path / "MSG"
     msg.write_text(f"Measured at {FAKE_ADDRESS}\n")
     assert "PRIV-ADDR" in guard(repo, "--commit-msg", str(msg)).stdout
+
+
+# ----------------------------------------------------------------- fingerprints (PRIV-PRINT)
+
+def test_gt08_fingerprint_is_blocked_and_never_echoed(repo, tmp_path):
+    stage(repo, "notes.md", f"line one\nthe counter is {FAKE_PRINT} in. long\n")
+    result = guard(repo, "--fingerprints", prints_file(tmp_path, FAKE_PRINT))
+    assert result.returncode == 1 and "PRIV-PRINT" in result.stdout
+    assert "notes.md" in result.stdout and "line 2" in result.stdout
+    assert FAKE_PRINT not in result.stdout + result.stderr
+    ci = guard(repo, "--ci", "--fingerprints", prints_file(tmp_path, FAKE_PRINT))
+    assert "PRIV-PRINT" in ci.stdout and "line" not in ci.stdout and "#" not in ci.stdout
+
+
+@pytest.mark.parametrize("text", [f"1{FAKE_PRINT}", f"{FAKE_PRINT}5", f"{FAKE_PRINT}.1", f"v2.{FAKE_PRINT}", f"{FAKE_PRINT}.12"])
+def test_gt08_fingerprint_is_matched_only_as_a_whole_number(repo, tmp_path, text):
+    stage(repo, "notes.md", f"value {text} here\n")
+    assert guard(repo, "--fingerprints", prints_file(tmp_path, FAKE_PRINT)).returncode == 0
+
+
+@pytest.mark.parametrize("text", [FAKE_PRINT, f"({FAKE_PRINT})", f"is {FAKE_PRINT}.", f"x={FAKE_PRINT},", f"-{FAKE_PRINT}", f"[{FAKE_PRINT}, 2.5]"])
+def test_gt08_fingerprint_is_found_beside_punctuation(repo, tmp_path, text):
+    stage(repo, "notes.md", f"value {text} here\n")
+    assert "PRIV-PRINT" in guard(repo, "--fingerprints", prints_file(tmp_path, FAKE_PRINT)).stdout
+
+
+def test_gt08_fingerprint_list_from_ci_secret_env(repo):
+    stage(repo, "notes.md", f"{FAKE_PRINT}\n")
+    assert "PRIV-PRINT" in guard(repo, env={"PRIVACY_FINGERPRINTS": f"# x\n{FAKE_PRINT}\n"}).stdout
+
+
+def test_gt08_fingerprint_list_found_next_to_repo(repo, tmp_path):
+    data = tmp_path / "interior-design-studio-data" / "privacy"
+    data.mkdir(parents=True)
+    (data / "fingerprints.txt").write_text(f"{FAKE_PRINT}\n")
+    stage(repo, "notes.md", f"{FAKE_PRINT}\n")
+    assert "PRIV-PRINT" in guard(repo).stdout
+
+
+def test_gt08_missing_fingerprint_file_env_is_an_error(repo, tmp_path):
+    stage(repo, "README.md", "hello\n")
+    result = guard(repo, env={"IDS_FINGERPRINTS_FILE": str(tmp_path / "nope.txt")})
+    assert result.returncode == 2 and "IDS_FINGERPRINTS_FILE" in result.stderr
+
+
+def test_gt08_require_fingerprints_fails_without_a_list(repo):
+    stage(repo, "README.md", "hello\n")
+    assert guard(repo).returncode == 0
+    result = guard(repo, "--require-fingerprints")
+    assert result.returncode == 1 and "no fingerprints" in result.stderr
+
+
+def test_gt08_fingerprint_in_a_commit_message_and_in_history(repo, tmp_path):
+    stage(repo, "README.md", "hello\n")
+    commit(repo, "first")
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    stage(repo, "notes.md", f"{FAKE_PRINT}\n")
+    commit(repo, f"measured {FAKE_PRINT}")
+    subprocess.run(["git", "rm", "-q", "notes.md"], cwd=repo, check=True)
+    commit(repo, "remove notes")
+    fp = prints_file(tmp_path, FAKE_PRINT)
+    assert guard(repo, "--all", "--fingerprints", fp).returncode == 0
+    result = guard(repo, "--history", f"{base}..HEAD", "--fingerprints", fp)
+    assert result.returncode == 1 and "notes.md@" in result.stdout and "message" in result.stdout
+    assert FAKE_PRINT not in result.stdout + result.stderr
+    msg = tmp_path / "MSG"
+    msg.write_text(f"width {FAKE_PRINT}\n")
+    assert "PRIV-PRINT" in guard(repo, "--commit-msg", str(msg), "--fingerprints", fp).stdout
 
 
 def test_gt08_engine_repo_itself_is_clean():

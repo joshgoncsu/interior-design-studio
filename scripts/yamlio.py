@@ -2,9 +2,10 @@
 
 `load(Path)` reads and parses a file (UTF-8). `load(str)` parses the text itself.
 The two loaders agree on valid YAML, dates included (tests/unit/test_yamlio.py compares them on the
-sample house). They can differ on invalid or unusual input: error text and positions, tab and rare
-line-break characters (NEL, LS, PS), non-printable characters, and some flow-collection edge cases.
-The model files are plain block YAML. Errors are `yaml.YAMLError` either way.
+sample house). Measured differences, all on unusual input: a tab after `key:` (C accepts, pure-Python
+rejects), a lone surrogate escape (pure-Python accepts, C rejects), and nesting about 600 deep (pure-Python
+raises RecursionError, which is not a yaml.YAMLError; C parses it). Error messages differ in wording.
+The model files are plain block YAML.
 """
 
 from __future__ import annotations

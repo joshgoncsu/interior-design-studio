@@ -1,6 +1,6 @@
 """Unit tests for scripts/validate.py against the synthetic sample house."""
 
-from conftest import SAMPLE, edit_yaml
+from conftest import SAMPLE, edit_yaml, measured
 import json
 
 import pytest
@@ -298,3 +298,52 @@ def test_wall_mounted_member_outside_its_zone_warns(house):
     edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["fixtures"][0].update(zone="kitchen-eat"))
     warns = [f for f in validate(house).warnings if f.code == "VAL-ZONE"]
     assert any("kitchen-base-n1" in f.detail for f in warns)
+
+
+# --------------------------------------------------------------------------- fixture overhang (KIT-12)
+
+def set_overhang(house, value):
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-island").update(overhang=value))
+
+
+def tape_target(house, target):
+    edit_yaml(house / "measurements/tape-sample-1.yaml",
+              lambda d: d["checks"].append({"id": "c9", "target": target, "value": 12}))
+    return validate(house)
+
+
+def test_a_fixture_overhang_by_side_is_accepted_plain_or_measured(house):
+    set_overhang(house, {"s": 12, "n": measured(12)})
+    rep = validate(house)
+    assert not rep.errors and not rep.warnings
+    base = validate(SAMPLE).summary["facts"]
+    assert rep.summary["facts"] == base + 2 and rep.summary["facts_with_provenance"] == base + 2    # both are facts with provenance
+
+
+@pytest.mark.parametrize("bad", [{"up": 12}, {"s": -1}, {"s": "deep"}, [12], 12, {"s": {"v": 12}},
+                                 {"s": {k: v for k, v in measured(12).items() if k != "ref"}},
+                                 {"s": {k: v for k, v in measured(12).items() if k != "conf"}}])    # not a side, negative, text, not an object, no provenance, no ref, no conf
+def test_a_bad_overhang_is_a_schema_error(house, bad):
+    set_overhang(house, bad)
+    assert "VAL-SCHEMA" in validate(house).codes("ERROR")
+
+
+def test_an_overhang_tape_ref_must_be_in_the_evidence_index(house):
+    set_overhang(house, {"s": measured(12, ref="ev-nothing")})
+    assert any("ev-nothing" in f.detail for f in validate(house).errors if f.code == "VAL-REF")
+
+
+def test_a_tape_check_may_target_one_side_of_an_overhang(house):
+    assert not tape_target(house, "kitchen-island.overhang.s").errors
+
+
+def test_an_overhang_target_must_name_a_side_and_a_fixture(house):
+    rep = tape_target(house, "kitchen-island.overhang")
+    assert "VAL-TARGET" in rep.codes("ERROR") and "name the side" in " ".join(f.line() for f in rep.errors)
+    for target in ("kitchen-w1.length.n", "kitchen-w1-door1.overhang.s", "kitchen-island.width.s"):
+        edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].__delitem__(slice(6, None)))
+        rep = tape_target(house, target)
+        assert any(f.code == "VAL-REF" for f in rep.errors), target
+    edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].__delitem__(slice(6, None)))
+    assert "VAL-SCHEMA" in tape_target(house, "kitchen-island.overhang.x").codes("ERROR")      # not a compass side

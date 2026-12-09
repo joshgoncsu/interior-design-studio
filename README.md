@@ -25,7 +25,7 @@ This repo is the **engine**: specification, schema, rules, scripts, agent defini
 | `schema/` | JSON Schemas for the house model |
 | `scripts/` | Validation, checks and tooling |
 | `sample-house/` | A small synthetic house used for tests and demos |
-| `tests/` | Unit tests and golden tests (SPEC §11) |
+| `tests/` | Unit tests and golden tests (SPEC §11). Dev: `pytest -n auto` runs all; `python scripts/test_select.py --run` runs what your change needs (SPEC §11.2) |
 | `agents/`, `SKILL.md` | Agent contracts and the studio skill |
 | `rules/` | Design rule tables: `scan.yaml` (scan review thresholds), `kitchen.yaml` and `general.yaml` (checked by `scripts/check_rules.py`, SPEC §8) |
 | `viewer/` | Phone-first 2D/3D viewer (from Phase 2) |

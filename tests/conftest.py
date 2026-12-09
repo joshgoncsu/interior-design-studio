@@ -12,6 +12,14 @@ ENGINE_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ENGINE_ROOT / "sample-house"
 
 
+@pytest.fixture(autouse=True)
+def _no_git_hook_env(monkeypatch):
+    """Inside a git hook, GIT_DIR / GIT_INDEX_FILE point at the real repo; tests that make throwaway repos must not inherit them."""
+    for var in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_EDITOR", "GIT_EXTERNAL_DIFF"):
+        monkeypatch.delenv(var, raising=False)
+
+
 @pytest.fixture
 def house(tmp_path):
     """A fresh copy of the synthetic sample house that a test may change."""

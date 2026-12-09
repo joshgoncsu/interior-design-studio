@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      slow:
+        description: "Also run the slow tests (end of a phase)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,5 +52,19 @@ jobs:
           python "$GUARD" --history "$RANGE" --require-denylist --ci
       - name: Validate the sample house
         run: python scripts/validate.py sample-house
-      - name: Unit and golden tests
-        run: pytest -q
+      - name: Tests (parallel, with coverage; SPEC §11.2)
+        # .coveragerc measures scripts run as subprocesses too (the privacy guard in GT-08).
+        # Slow tests run only on a manual run with "slow" ticked (see workflow_dispatch above).
+        run: |
+          MARK='not slow'
+          if [ "$RUN_SLOW" = "true" ]; then MARK='slow or not slow'; fi
+          pytest -q -n auto -m "$MARK" --cov=scripts --cov-branch --cov-config=.coveragerc --cov-report=term --cov-report=xml
+        env:
+          RUN_SLOW: ${{ inputs.slow }}
+      - name: Changed-lines coverage gate (pull requests, at least 90%)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          diff-cover coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=90

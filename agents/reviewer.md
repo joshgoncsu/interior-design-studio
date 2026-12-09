@@ -33,6 +33,7 @@ description: Independent, adversarial review of a proposal or PR, in a fresh con
 - The proposal respects the decision log, and says how.
 - Nothing structural (bearing walls, stacks, gas, electrical capacity) is changed without being flagged for a licensed pro.
 - **For PRs:** scope matches its phase in SPEC §12; tests and golden tests cover the change; no house data in the engine repo; the owner can review it in about 20 minutes.
+- **Tests (SPEC §11.2):** run the full suite (`pytest -n auto`), not only the selected tests. At the end of a phase also run the slow tests (`-m "slow or not slow"`) and a mutation pass: for each changed function, flip its key comparisons, boundaries and branches by hand and rerun its tests. Every surviving mutant gets a test, or a written reason in the review.
 - **Question cards:** judge them with `docs/rubrics/question-card.md`.
 
 A hard failure sends the work back one phase (e.g. a clearance failure goes back to layout, not just a nudge to one item).

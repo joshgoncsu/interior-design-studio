@@ -21,7 +21,7 @@ description: Implement one scoped engine task (code, schema, tests), or act on a
 
 ## Rules
 - Tests first or alongside the change. Update `tests/golden/registry.yaml` when a golden test is implemented.
-- `python scripts/validate.py sample-house` and `pytest` pass. The privacy guard pre-commit hook is enabled (`git config core.hooksPath .githooks`).
+- `python scripts/validate.py sample-house` and `pytest` pass. Before reporting, run `python scripts/test_select.py --level round --run` (the selected tests plus golden and the naming fuzz) and say so in the hand-back; CI runs the full suite. Rebuild `tests/impact.yaml` (`--rebuild`) when you add a script or a test file. The privacy guard pre-commit hook is enabled (`git config core.hooksPath .githooks`).
 - Never touch the data repo. Never add house data, photos or scans to the engine repo. Sample data is synthetic.
 - Keep PRs small enough to review on a phone in about 20 minutes. Split anything bigger.
 - Adapted third-party code keeps its license header and gets an entry in THIRD_PARTY_NOTICES.md.

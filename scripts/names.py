@@ -286,6 +286,14 @@ class Namer:
                 # a loose unit is "the fridge": not enough when another fridge stands in the other list (a fixture on a wall)
                 if lone not in self._open and not self._base[lone].wall and len(self._kind_units(self._rawkind[lone])) > 1:
                     later.append(units)
+                elif lone not in self._open and self._base[lone].wall and \
+                        len([u for u in self._kind_units(self._rawkind[lone]) if self._wall.get(u) == self._wall[lone]]) > 1:
+                    # "the fridge on wall W2" isn't enough when a loose fridge stands against W2 too: order them along it
+                    got = self._on_wall_names(units, self._wall[lone], keep_wall=True)
+                    if got and self._fits(got, members_of):
+                        self._settle(solo, got)
+                    else:
+                        later.append(units)
                 else:
                     self._settle(solo, {lone: self._base[lone]})
                 continue

@@ -1799,6 +1799,25 @@ def test_door01_says_one_line_per_double_counted_unit_not_one_per_member(house):
     assert len(lines) == 1 and "one of the two storage units" in lines[0]["detail"]
 
 
+
+def test_door01_says_one_doorway_line_per_double_counted_unit_not_one_per_member(house):
+    # the scan put two boxes for one as-built cabinet in the entry door's doorway (x 8-40 on wall W1); a loose object
+    # there would be a real, movable obstruction (the arc check), but a fixture there is the model being off
+    def go(d):
+        d["fixtures"] += [cab(id=f"kitchen-cab-{k}", position=[20 + k, 2], width=8, depth=4) for k in (0, 2)]
+    edit_yaml(house / KITCHEN, go)
+    lines = [f for f in hits(run(house), "DOOR-01") if any(e.startswith("kitchen-cab") for e in f["entities"])]
+    assert len(lines) == 1 and "stands in the doorway" in lines[0]["detail"], lines
+    assert "one of the two base cabinets" in lines[0]["detail"] and lines[0]["severity"] == "INFO"
+
+
+def test_a_wall_with_two_windows_is_the_wall_with_the_windows():
+    import capture_checklist as cc
+    one = [{"wall": "w3", "kind": "window"}]
+    assert cc.windows_word("w3", one) == "window"
+    assert cc.windows_word("w3", one + [{"wall": "w3", "kind": "window"}]) == "windows"
+    assert cc.windows_word("w3", one + [{"wall": "w1", "kind": "window"}, {"wall": "w3", "kind": "door"}]) == "window"
+
 # --------------------------------------------------------------------------- where the kitchen rules apply (one function)
 
 def island_in_dining(d):

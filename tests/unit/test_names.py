@@ -210,3 +210,11 @@ def test_a_loose_unit_is_not_the_plain_kind_when_another_of_the_kind_stands_in_t
     r = room(fixtures=[fix("c1", "counter", "r-w3", 20, 60, 24)], objects=[obj("c2", "counter", 100, 100, 60, 24)])
     got = names(r)
     assert got["c2"] != "the counter" and got["c1"] != got["c2"]
+
+
+def test_a_fixture_is_not_plainly_named_when_a_loose_unit_of_its_kind_stands_on_its_wall():
+    """Round 6: 'the fridge on wall W2' beside 'the left fridge on wall W2' doesn't say which is which."""
+    r = room(fixtures=[fix("f1", "refrigerator", "r-w2", 20, 30, 28)], objects=[obj("f2", "refrigerator", 226, 150, 30, 28)])
+    n = Namer(r)
+    a, b = n.names["f1"], n.names["f2"]
+    assert a != b and {"left", "right"} <= {w for name in (a, b) for w in name.split()}, (a, b)

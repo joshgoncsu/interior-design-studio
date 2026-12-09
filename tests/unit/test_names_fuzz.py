@@ -133,6 +133,12 @@ def semantic_checks(n: Namer, room: dict, where: str) -> None:
             k = order.index(rep)
             assert (p.adj == ("left", "right")[k]) if len(order) == 2 else (p.order == (k + 1, "left")), (where, name)
         allu = units(raw[i])
+        if not (p.adj or p.order or p.loc or p.width or p.cluster):   # a plain name: nothing else of its kind it could mean
+            others = [v for v in allu if v != rep]
+            if p.wall:
+                assert not [v for v in others if n.wall_of(v) == wall], (where, name)
+            else:
+                assert not others, (where, name)
         if p.adj in ("north", "south", "east", "west", "north-east", "north-west", "south-east", "south-west", "middle"):
             mx = sum(n._c[v][0] for v in allu) / len(allu)
             my = sum(n._c[v][1] for v in allu) / len(allu)

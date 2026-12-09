@@ -232,7 +232,8 @@ def describe(fx: dict, walls: dict[str, dict], openings: list[dict]) -> str:
 def kitchen_scope(room: dict, room_poly: Polygon) -> tuple[Polygon | None, set[str]]:
     """Where the kitchen rules apply in a room: the union of its kitchen zones, else the whole room when the room is a
     kitchen by id or name, else nowhere (None). The capture checklist and the checker both ask this one function, so the
-    checklist never asks for a kitchen reading in a room where the checker runs no kitchen rule."""
+    checklist never asks for an island-aisle reading in a room where the checker runs no kitchen rule (the island-size,
+    sink and doorway items are not gated yet)."""
     zones = [z for z in room.get("zones", []) if z.get("kind") == "kitchen"]
     if zones:
         return unary_union([Polygon(z["polygon"]) for z in zones]), {z["id"] for z in zones}

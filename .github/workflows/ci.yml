@@ -27,11 +27,14 @@ jobs:
       - name: Install
         run: pip install -r requirements-dev.txt
       - name: Privacy guard (SPEC §14)
-        # Requires the repo secret PRIVACY_DENYLIST (one private string per line).
+        # Requires the repo secret PRIVACY_DENYLIST (one private string per line). The secret
+        # PRIVACY_FINGERPRINTS (the data repo's privacy/fingerprints.txt) adds PRIV-PRINT once the owner
+        # sets it; the guard loads it from the environment and needs no flag.
         # On pull requests the guard comes from the base branch when it has one, so a PR
         # cannot weaken the check that judges it. Output never includes matched text.
         env:
           PRIVACY_DENYLIST: ${{ secrets.PRIVACY_DENYLIST }}
+          PRIVACY_FINGERPRINTS: ${{ secrets.PRIVACY_FINGERPRINTS }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}

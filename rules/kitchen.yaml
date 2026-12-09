@@ -88,10 +88,14 @@ rules:
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     island_behind_in: 9         # NKBA: a cooking surface in an island or peninsula needs this much countertop behind it
     island_behind_in_source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
+    same_level_in: 1            # counter this close to a cooking surface's top is at its level; the side counter and the island behind count only then
+    same_level_in_source: studio
     notes: >
-      At least 12 in on one side of the cooking surface (a range or a cooktop) and at least 15 in on the other; a
-      cooking surface in an island or peninsula also needs island_behind_in of countertop behind it when the island
-      top is within 1 in of its top. A range's oven is covered here, not by KIT-14.
+      At least 12 in on one side of the cooking surface (a range or a cooktop) and at least 15 in on the other, of
+      counter at the cooking surface's own height (within same_level_in of its top; a bar-height counter beside a
+      range is not landing area); a cooking surface in an island or peninsula also needs island_behind_in of
+      countertop behind it when the island top is within same_level_in of its top. A range's oven is covered here,
+      not by KIT-14.
 
   - id: KIT-07
     name: Sink landing area
@@ -108,6 +112,18 @@ rules:
     shared_extra_in_source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     join_gap_in: 1              # counter pieces this close (or a corner stretch this short of the next run's front) are continuous
     join_gap_in_source: studio
+    height_slack_in: 1          # a piece within this of a hung piece's height is read as touching it (housings, a counter under a hung unit)
+    height_slack_in_source: studio
+    attach_in: 3                # a piece with no wall tag that stands within this of a wall belongs to that wall
+    attach_in_source: studio
+    corner_in: 1                # two wall ends this close are one corner
+    corner_in_source: studio
+    set_in_fraction: 0.5        # a sink or cooktop is set into a counter when at least this share of it overlaps the counter
+    set_in_fraction_source: studio
+    straight_joint_deg: 10      # walls (or freestanding pieces) within this of a straight line are one straight run, with no corner clip
+    straight_joint_deg_source: studio
+    undercounter_drop_in: 1     # an undercounter unit is lower than the counter beside it by more than this; it carries the run
+    undercounter_drop_in_source: studio
     source: NKBA Kitchen Planning Guidelines (older free guide); the 24 in side is confirmed by the 5th edition errata
     notes: >
       At least 24 in on one side of the sink and at least 18 in on the other. The landing_* depth and height values,
@@ -115,7 +131,10 @@ rules:
       surface is a base cabinet, counter, dishwasher, wine cooler, island or peninsula whose top is within the
       height range (a height that isn't recorded counts as counter height) and that is deep enough; wall-hung
       pieces aren't in the runs and every other floor-standing piece ends a run. Frontage runs round an inside
-      corner. No sink in the kitchen is one SKIP (the scan may have missed it) that also covers KIT-08.
+      corner (the front lines of the two runs cross at its exact angle) and straight through a bend of up to straight_joint_deg.
+      An undercounter unit between or set into higher counters carries the run. No sink in the kitchen is one SKIP that
+      also covers KIT-08. Known limit: a sink whose counter is a different height from the counter on its other side
+      is not told apart (both count as landing area when each is within the height range).
 
   - id: KIT-08
     name: Prep area

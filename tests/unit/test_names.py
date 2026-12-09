@@ -218,3 +218,4 @@ def test_a_fixture_is_not_plainly_named_when_a_loose_unit_of_its_kind_stands_on_
     n = Namer(r)
     a, b = n.names["f1"], n.names["f2"]
     assert a != b and {"left", "right"} <= {w for name in (a, b) for w in name.split()}, (a, b)
+    assert "right" in a.split() and "left" in b.split(), (a, b)   # facing the wall, the loose one is on the left

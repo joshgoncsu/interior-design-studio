@@ -483,9 +483,26 @@ Adapted from planhaus and converted to inches:
 
 Synthetic tests use `sample-house/`. Tests on the real house run only in the data repo's CI.
 
-### 11.2 Definition of done (each PR)
+### 11.2 Test regime [D] (owner, 2026-12-08)
+Each level runs only what it needs. Coverage is guaranteed where the code changed, not by rerunning everything.
+
+| When | Runs | Typical time |
+|---|---|---|
+| Every commit | Privacy guard, `validate.py sample-house`, and the tests mapped to the changed files (`scripts/test_select.py`) | 2–20 s |
+| Each review-fix round | The above, plus the golden tests and the default naming fuzz | under 30 s |
+| Before a PR (CI) | The full suite in parallel, and at least 90% coverage of the lines the PR changed | under 1 min |
+| End of a phase | The full suite with the slow tests; the reviewer's mutation pass on every changed function; a smoke run on the real house (data repo CI) | a few min |
+
+- **The map:** `tests/impact.yaml` links each source file to the test files that exercise it. It is rebuilt from coverage contexts (`scripts/test_select.py --rebuild`) at the end of each phase, and whenever a new test file or script is added. Changes to `tests/conftest.py`, `pytest.ini`, `requirements*.txt` or CI select the full suite. Changes to `rules/` or `schema/` select their consumers. A changed test file always runs. A change-tracking plugin (testmon) was measured and rejected: the session memo of mesh registration hides real dependencies from it.
+- **Slow tests** are marked `slow`, excluded by default, and run at phase end. These are the large naming fuzz and the extra mesh-registration angles.
+- **Mutation pass:** the reviewer changes the key comparisons of each changed function. Every surviving change gets a test, or a written reason in the PR.
+- **Independent checks:** a property test works out its answer without calling the code under test (as the naming fuzz does for left/right).
+- **Real-house smoke (data repo CI):** every data-repo push runs validate, scan review, the capture checklist and the rules checker on the real model. It fails on a crash or exit code 2. Findings are expected and don't fail it.
+- **Privacy fingerprints:** besides the denylist, the guard blocks a private list of the real model's precise values (numbers with 2 or more decimals) anywhere in the engine repo. The list is built from the data repo (`scripts/make_fingerprints.py`) and kept outside the engine repo, like the denylist.
+
+### 11.3 Definition of done (each PR)
 - The schema validates.
-- Golden tests pass.
+- Golden tests pass, and so does the full suite in CI, with ≥ 90% coverage of changed lines (§11.2).
 - The reviewer has passed it.
 - The owner can review it in about 20 minutes.
 - Any UI change has been tested on a phone.
@@ -609,3 +626,4 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - Added at the owner's choice: KIT-14 oven landing, KIT-15 microwave landing, and KIT-10's 4–9 ft per leg. Other guidelines the older guide has (total countertop length, outlets, lighting, ventilation) stay on the backlog.
   - Clarified from the guide: KIT-11's recessed tall corner unit is fine; KIT-12's knee space by counter height and the 36/44 in clearances behind seating; KIT-13 covers entry doors too. KIT-01's ERROR below 36 in is marked as this studio's own line.
   - Phase 3 part 1a as built (see the "As built" list in §8.2): the rules checker with KIT-01 to KIT-04, KIT-13, DOOR-01, GEOM-01, CIRC-01 and WIN-01; `rules/kitchen.yaml` and `rules/general.yaml`; optional `household.cooks` in house.yaml. Additions to §8: KIT-02 gets KIT-01's studio ERROR line below 36 in; KIT-03 and KIT-04 only WARN; the tolerance note for values within 1 in of a line; the as-built policy (a planned item makes a conflict an ERROR; between as-built items a static conflict is INFO and an in-use conflict is INFO within 2 in and an ERROR above; a fixture in a doorway is judged before the arc); `proposal` (anywhere inside an item) added to the provenance `src` list; a taped island aisle replaces the scan for the pair it was measured for; a scanned rotation gives no appliance front; CIRC-01 graded on the unrounded width and named by the strictest route; one name per item in a room, told apart only by what can be found on site; JSON output is always a list; capture items for missing door data, answered in the room file, ranked after scan review; GT-03 to GT-05 implemented.
+- **v1.6 draft, test regime** (owner decision, 2026-12-08): new §11.2 sets four test levels (commit, fix round, PR, phase end), with tests selected by a map of changed files, a 90% coverage gate on changed lines, slow tests at phase end, a mutation pass, a real-house smoke run in the data repo's CI, and privacy fingerprints. The definition of done becomes §11.3.

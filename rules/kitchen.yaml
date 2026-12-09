@@ -2,8 +2,9 @@
 # Lengths in inches. Severity: below min_in -> ERROR, below ideal_in -> WARN, missing data -> SKIP.
 # A rule with only ideal_in never gives an ERROR. `<key>_source` names where a single value comes from when it
 # isn't the rule's `source`. Part 1a of Phase 3 implements KIT-01 to KIT-04 and KIT-13; part 1b(1) builds KIT-05
-# to KIT-08, KIT-14 and KIT-15 (the counter model, scripts/counters.py); KIT-09 to KIT-12 follow. Their values are
-# all here so the table is complete.
+# to KIT-08, KIT-14 and KIT-15 (the counter model, scripts/counters.py); part 1b(2) builds KIT-09 to KIT-12, so every rule
+# here has a checker. Their values are all here so the table is complete. KIT-05 to KIT-12, KIT-14 and KIT-15 are best
+# practice: they WARN or say nothing, never ERROR, and missing data is a SKIP.
 version: 1
 
 source:
@@ -133,7 +134,16 @@ rules:
     max_distance_to_sink_in: 36
     min_standing_space_in: 21
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
-    notes: Within 36 in of the sink edge, with at least 21 in of standing space to perpendicular cabinets.
+    notes: >
+      Within 36 in of the sink edge, with at least 21 in of standing space to perpendicular cabinets. The distance is
+      from the dishwasher's nearest edge to the nearest edge of the nearest sink, along the frontage when both stand on one
+      run or one chain of runs round inside corners (scripts/counters.py), else the plan distance between the two
+      footprints. Standing space: on each side of a dishwasher on a wall, the clear stretch from its side edge to a
+      floor-standing fixture at a right angle to it, which is the front of the return run at an inside corner or any fixture
+      whose footprint reaches into the strip beside the open door (from the dishwasher's front line, plus the scan tolerance,
+      out to the door's swing_depth, 24 in when that isn't recorded); a fixture across from the dishwasher isn't at a right
+      angle (that is a work aisle, KIT-01). A dishwasher inside an island is checked for distance only. No sink in the
+      kitchen is the KIT-07 SKIP's business and leaves the distance unchecked, not the standing space.
 
   - id: KIT-10
     name: Work triangle
@@ -143,14 +153,27 @@ rules:
     max_leg_in: 108         # 9 ft
     max_island_intrusion_in: 12    # no leg may cut through an island or peninsula by more than this
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
-    notes: Legs run between the sink, the cooktop or range and the refrigerator.
+    notes: >
+      Legs run between the sink, the cooktop or range and the refrigerator, as straight lines between the middle of each one's
+      front edge (a sink or cooktop set into an island or peninsula: its centre projected onto the nearest long edge of the
+      island). With several of a kind, the combination with the smallest total is used. One WARN per broken limit (a short or
+      long leg, a leg through an island, the total). A missing refrigerator or cooking surface, or a freestanding one with no
+      recorded direction, is a SKIP. The traffic guideline (no major route through the triangle) isn't checked.
 
   - id: KIT-11
     name: Tall towers
     applies: layout
+    tall_min_in: 60                # a unit whose top is at least this is tall (the capture checklist's tall threshold)
+    tall_min_in_source: studio
+    full_depth_min_in: 20          # and full depth when at least this deep (deeper than any wall cabinet)
+    full_depth_min_in_source: studio
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     notes: >
-      No full-height, full-depth unit between two primary work centers. A recessed tall corner unit is fine.
+      No full-height, full-depth unit between two primary work centers (a sink, a cooking surface and a refrigerator; two of
+      the same kind aren't two centers). A recessed tall corner unit is fine: one that fills the end of its wall at an inside
+      corner of the chain. Checked on one wall run or runs joined at inside corners (the shortest route between the two
+      centers); an island and a wall have nothing between them. A refrigerator counts as a tall unit when it stands between
+      two other centers. A tall-cabinet, pantry or freezer with no recorded height is a SKIP.
 
   - id: KIT-12
     name: Seating
@@ -158,10 +181,20 @@ rules:
     width_per_seat_in: 24
     knee_depth_by_surface_height_in: {30: 18, 36: 15, 42: 12}   # table or counter height -> knee space depth
     behind_seat_in: {no_traffic: 32, edge_past: 36, walk_past: 44}
+    behind_default: edge_past      # which behind_seat_in line is checked; whether people pass behind isn't recorded
+    behind_default_source: studio
+    seat_reach_in: 24              # a seat belongs to the surface edge its centre is within this of
+    seat_reach_in_source: studio
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     notes: >
       24 in of width per seat, with the knee space above. Clearance behind a seated diner: 32 in where no one
-      walks behind, 36 in where people edge past, 44 in where they walk past.
+      walks behind, 36 in where people edge past, 44 in where they walk past. Surfaces are islands, peninsulas and counters
+      (fixtures) and tables and desks (objects) in the kitchen; seats are the chairs, stools and benches whose centre is within
+      seat_reach_in of a surface edge, on the nearest edge of the nearest surface. Per seating edge: the edge's length over
+      its seats; the knee space (the fixture's `overhang` on that side, against the depth for the entry of
+      knee_depth_by_surface_height_in nearest the top height; an overhang that isn't recorded is a SKIP; a table's legs leave
+      its knee space open, so tables aren't checked for it); and the clear distance from the edge to the nearest wall,
+      floor-standing fixture or object that isn't a seat, across the stretch the seats use.
 
   - id: KIT-13
     name: Door conflicts

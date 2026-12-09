@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build the private fingerprint list for the privacy guard (SPEC §11.2, §14, rule PRIV-PRINT).
 
-Reads the data repo's model YAML (house.yaml and every *.yaml under rooms, measurements, floors, evidence and systems), collects every
-number with 2 or more decimals, and writes them sorted and unique, one per line. The list is a
+Reads every text file in the data repo (*.yaml, *.json and *.md anywhere, except under privacy/, ci/, .github/ and .git/:
+precise numbers also turn up in evidence JSON, decision logs and notes), collects every number with 2 or more
+decimals (not numbers below 1), and writes them sorted and unique, one per line. The list is a
 private file: this script refuses to write it inside the engine repo.
 
 Afterwards it lists, by file and line only (never the value), every tracked file of the engine repo
@@ -29,15 +30,14 @@ DEFAULT_OUT = Path.home() / ".config" / "interior-design-studio" / "fingerprints
 PRECISE = re.compile(r"\d+\.\d{2,}")
 
 
-MODEL_DIRS = ("rooms", "measurements", "floors", "evidence", "systems")
+TEXT_SUFFIXES = {".yaml", ".json", ".md"}
+SKIP_DIRS = {"privacy", "ci", ".github", ".git"}  # the private lists themselves, CI config, git internals
 
 
 def model_files(data_dir: Path) -> list[Path]:
-    """house.yaml and every *.yaml under the model folders (rooms, measurements, floors, evidence, systems)."""
-    files = [data_dir / "house.yaml"]
-    for sub in MODEL_DIRS:
-        files.extend(sorted((data_dir / sub).rglob("*.yaml")))
-    return [f for f in files if f.is_file()]
+    """Every *.yaml, *.json and *.md file anywhere in the data repo except under privacy/, ci/, .github/ and .git/."""
+    return sorted(f for f in data_dir.rglob("*")
+                  if f.is_file() and f.suffix.lower() in TEXT_SUFFIXES and not SKIP_DIRS & set(f.relative_to(data_dir).parts[:-1]))
 
 
 def collect(files: list[Path]) -> list[str]:
@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None, engine_root: Path = ENGINE_ROOT) -> int:
         return 2
     files = model_files(args.data_dir)
     if not files:
-        print("make_fingerprints: ERROR no house.yaml or model YAML (rooms, measurements, floors, evidence, systems) found", file=sys.stderr)
+        print("make_fingerprints: ERROR no .yaml, .json or .md files found in the data folder", file=sys.stderr)
         return 2
     numbers = collect(files)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -498,7 +498,7 @@ Each level runs only what it needs. Coverage is guaranteed where the code change
 - **Mutation pass:** the reviewer changes the key comparisons of each changed function. Every surviving change gets a test, or a written reason in the PR.
 - **Independent checks:** a property test works out its answer without calling the code under test (as the naming fuzz does for left/right).
 - **Real-house smoke (data repo CI, `.github/workflows/smoke.yaml` on the data repo's `phase3-data` branch):** every data-repo push runs validate, scan review, the capture checklist and the rules checker on the real model. It fails on a crash or exit code 2. Findings are expected and don't fail it.
-- **Privacy fingerprints:** besides the denylist, the guard blocks a private list of the real model's precise values (numbers with 2 or more decimals) anywhere in the engine repo. The list is built from the data repo (`scripts/make_fingerprints.py`) and kept outside the engine repo, like the denylist.
+- **Privacy fingerprints:** besides the denylist, the guard blocks a private list of the real house's precise values (numbers with 2 or more decimals, from every text file of the data repo) anywhere in the engine repo. The list is built from the data repo (`scripts/make_fingerprints.py`) and kept outside the engine repo, like the denylist.
 
 ### 11.3 Definition of done (each PR)
 - The schema validates.
@@ -551,7 +551,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
   - images, scans, documents and archives (by extension or file signature), other binaries and LFS pointers;
   - data files outside the sample house, and files with real-capture provenance;
   - street addresses, coordinates, and a denylist of private strings, which is kept outside the engine repo.
-  - a private fingerprint list of the real model's precise numbers (2 or more decimals, built by `scripts/make_fingerprints.py`), matched only as whole numbers in files, commit messages and history, and kept outside the engine repo like the denylist (rule PRIV-PRINT).
+  - a private fingerprint list of the real model's precise numbers (2 or more decimals, read from every `.yaml`, `.json` and `.md` file of the data repo and built by `scripts/make_fingerprints.py`), matched only as whole numbers in files, commit messages and history, and kept outside the engine repo like the denylist (rule PRIV-PRINT).
 - CI scans every commit in the range, including commit messages, and fails until the `PRIVACY_DENYLIST` secret is set. Its output never shows what matched.
 - Private to the data repo only: the household profile (CAP-43), utility bills (CAP-50), the house location used for the sun study (CAP-45), library receipts and warranties, and journal photos.
 - The Drive drop folder is read by the owner's own Drive connector. Files are copied into the private data repo, never the engine repo.

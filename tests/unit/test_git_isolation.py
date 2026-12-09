@@ -32,15 +32,27 @@ def sentinel(tmp_path):
     return s
 
 
+def config_env(kind: str, hooks: Path) -> dict[str, str]:
+    """GIT_CONFIG_* settings that change what git does: every repo's hooks folder becomes `hooks`."""
+    if kind == "count":
+        return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": str(hooks)}
+    return {"GIT_CONFIG_PARAMETERS": f"'core.hooksPath={hooks}'"}
+
+
+@pytest.mark.parametrize("kind", ["count", "parameters"])
 @pytest.mark.parametrize("node", WRITERS)
-def test_git_writing_tests_never_touch_a_repo_named_by_hook_variables(sentinel, node):
+def test_git_writing_tests_never_touch_a_repo_named_by_hook_variables(sentinel, tmp_path, node, kind):
     before = snapshot(sentinel / ".git")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "COV_CORE", "COVERAGE"))}
+    hooks, marker = tmp_path / "hooks", tmp_path / "hook-ran"
+    hooks.mkdir()
+    (hooks / "post-commit").write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+    (hooks / "post-commit").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "COV_CORE", "COVERAGE", "GIT_CONFIG"))}
     env.update(ID)
     env.update({"GIT_DIR": str(sentinel / ".git"), "GIT_INDEX_FILE": str(sentinel / ".git" / "index"),
-                "GIT_WORK_TREE": str(sentinel), "GIT_CONFIG_PARAMETERS": "'core.bare=true'",
-                "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.bare", "GIT_CONFIG_VALUE_0": "true"})
+                "GIT_WORK_TREE": str(sentinel), **config_env(kind, hooks)})
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0", node],
                          cwd=ROOT, env=env, capture_output=True, text=True)
     assert "1 passed" in run.stdout, run.stdout + run.stderr
     assert snapshot(sentinel / ".git") == before  # refs, config, index, reflog, objects: all unchanged
+    assert not marker.exists(), "GIT_CONFIG_* reached a git command inside the test"

@@ -3,7 +3,7 @@
 `load(Path)` reads and parses a file (UTF-8). `load(str)` parses the text itself.
 The two loaders agree on valid YAML, dates included (tests/unit/test_yamlio.py compares them on the
 sample house). Measured differences, all on unusual input: a tab after `key:` (C accepts, pure-Python
-rejects), a lone surrogate escape (pure-Python accepts, C rejects), and nesting about 600 deep (pure-Python
+rejects), a lone surrogate escape (pure-Python accepts, C rejects), and nesting a few hundred deep (pure-Python
 raises RecursionError, which is not a yaml.YAMLError; C parses it). Error messages differ in wording.
 The model files are plain block YAML.
 """

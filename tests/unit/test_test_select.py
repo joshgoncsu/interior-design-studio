@@ -48,7 +48,7 @@ def test_spec_and_agents_select_their_tests():
     assert pick("agents/x.md").tests == {"tests/unit/test_agent_contracts.py"}
 
 
-@pytest.mark.parametrize("path", ["tests/conftest.py", "tests/golden/conftest.py", "pytest.ini", "requirements-dev.txt",
+@pytest.mark.parametrize("path", ["tests/conftest.py", "tests/golden/conftest.py", "pytest.ini", ".coveragerc", "requirements-dev.txt",
                                   "requirements.txt", ".github/workflows/ci.yml", "sample-house/house.yaml"])
 def test_environment_changes_select_the_full_suite(path):
     plan = pick(path)
@@ -202,11 +202,22 @@ def test_static_map_follows_test_to_test_imports_and_helpers(tmp_path):
         "tests/unit/test_via_helper.py": "import helper\n",
     })
     m = ts.static_map(tmp_path, tests, {})
-    assert m["scripts/core.py"] == {"tests/unit/test_base.py", "tests/unit/test_user.py", "tests/unit/test_user2.py",
-                                    "tests/unit/test_via_helper.py"}
+    # a script's tests: those naming it, and those that import a helper naming it. Tests that import another test file
+    # are not pulled in (they run the script's code through that file, which coverage contexts record).
+    assert m["scripts/core.py"] == {"tests/unit/test_base.py", "tests/unit/test_via_helper.py"}
     assert m["tests/unit/test_base.py"] == {"tests/unit/test_user.py", "tests/unit/test_user2.py"}
     assert m["tests/unit/test_user.py"] == {"tests/unit/test_user2.py"}
     assert m["tests/helper.py"] == {"tests/unit/test_via_helper.py"}
+
+
+def test_privacy_allow_selects_the_guard_tests_when_they_exist(tmp_path):
+    tests = _tree(tmp_path, {"scripts/privacy_guard.py": "X = 1\n", ".privacy-allow": "x/*.png\n",
+                             "tests/golden/test_gt08_privacy.py": "", "tests/unit/test_privacy_guard.py": "",
+                             "tests/unit/test_other.py": ""})
+    assert ts.static_map(tmp_path, tests, {})[".privacy-allow"] == {"tests/golden/test_gt08_privacy.py",
+                                                                    "tests/unit/test_privacy_guard.py"}
+    bare = _tree(tmp_path / "b", {"scripts/privacy_guard.py": "X = 1\n", ".privacy-allow": "x\n", "tests/unit/test_other.py": ""})
+    assert ".privacy-allow" not in ts.static_map(tmp_path / "b", bare, {})
 
 
 def test_static_map_maps_non_code_files_tests_read_by_name(tmp_path):

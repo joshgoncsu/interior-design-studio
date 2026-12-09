@@ -18,7 +18,14 @@ def data(tmp_path):
     (d / "house.yaml").write_text(f"id: h\nwidth: {A}\nshort: 12.5\nwhole: 40\n")
     (d / "rooms" / "a.yaml").write_text(f"x: [{B}, 3.25, -{A}, 0.25]\nnote: 'ref v1.2.33'\n")
     (d / "measurements" / "m.yaml").write_text(f"- {{v: {B}}}\n")
-    (d / "other.yaml").write_text("z: 9999.99\n")
+    for sub, name in (("privacy", "fingerprints.md"), ("ci", "x.yaml"), (".github", "w.md"), ("rooms/privacy", "deep.yaml")):
+        (d / sub).mkdir(parents=True, exist_ok=True)
+        (d / sub / name).write_text("z: 9999.99\n")
+    (d / "notes").mkdir()
+    (d / "notes" / "log.md").write_text("Decided: counter 6001.25 wide\n")
+    (d / "evidence").mkdir()
+    (d / "evidence" / "scan.json").write_text('{"w": 7002.5, "h": [7003.75]}\n')
+    (d / "readme.txt").write_text("8001.11\n")
     return d
 
 
@@ -35,7 +42,10 @@ def engine(tmp_path):
 
 
 def test_collects_two_or_more_decimals_sorted_unique(data):
-    assert mf.collect(mf.model_files(data)) == ["3.25", B, A]  # 12.5, 40, 0.25, v1.2.33 and other.yaml are out
+    # 12.5, 40, 0.25 and v1.2.33 are out; so are privacy/, ci/, .github/ (at any depth) and the .txt file
+    got = mf.collect(mf.model_files(data))
+    assert got == ["3.25", B, "6001.25", "7003.75", A]   # the json 7002.5 has one decimal: out
+    assert "9999.99" not in got and "8001.11" not in got
 
 
 def test_writes_the_list_and_reports_overlaps_without_values(data, engine, tmp_path, capsys):
@@ -53,7 +63,7 @@ def test_the_written_list_loads_in_the_guard(data, engine, tmp_path):
     out = tmp_path / "fp.txt"
     mf.main([str(data), "--out", str(out)], engine_root=engine)
     prints, _, ignored = pg.load_fingerprints(engine, out)
-    assert set(prints) == {"3.25", A, B} and ignored == 0
+    assert set(prints) == {"3.25", A, B, "6001.25", "7003.75"} and ignored == 0
 
 
 def test_refuses_to_write_inside_the_engine_repo(data, engine, capsys):
@@ -162,3 +172,32 @@ def test_an_engine_file_that_is_not_text_or_is_missing_is_skipped(tmp_path):
     subprocess.run(["git", "add", "-A"], cwd=e, check=True)
     (e / "gone.md").unlink()
     assert mf.tracked_hits(e, {"1234.56"}) == [("t.md", 1)]
+
+
+def test_a_subfolder_of_the_main_checkout_is_refused_from_another_worktree(data, repo_with_worktree, capsys):
+    """git reports the common dir relative to a subfolder ('../../.git'); it must be resolved before it is compared."""
+    main, other = repo_with_worktree
+    (main / "tests" / "unit").mkdir(parents=True)
+    target = main / "tests" / "unit" / "fp.txt"
+    assert mf.main([str(data), "--out", str(target)], engine_root=other) == 2
+    assert not target.exists() and "must not be written" in capsys.readouterr().err
+
+
+def test_a_symlink_into_a_worktree_is_refused(data, repo_with_worktree, tmp_path):
+    main, other = repo_with_worktree
+    link = tmp_path / "innocent"
+    link.symlink_to(main, target_is_directory=True)
+    target = link / "fp.txt"
+    assert mf.main([str(data), "--out", str(target)], engine_root=other) == 2
+    assert not (main / "fp.txt").exists()
+
+
+def test_a_dotdot_path_is_refused_when_it_lands_in_a_repo_and_accepted_when_it_leaves(data, repo_with_worktree, tmp_path):
+    main, other = repo_with_worktree
+    sneaky = tmp_path / "elsewhere" / ".." / "other" / "fp.txt"           # resolves into the other worktree
+    assert mf.main([str(data), "--out", str(sneaky)], engine_root=main) == 2
+    assert not (other / "fp.txt").exists()
+    (other / "sub").mkdir()
+    leaving = other / "sub" / ".." / ".." / "outside.txt"                   # starts in a worktree, ends outside every repo
+    assert mf.main([str(data), "--out", str(leaving)], engine_root=main) == 0
+    assert (tmp_path / "outside.txt").is_file()

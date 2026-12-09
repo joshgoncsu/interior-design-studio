@@ -50,8 +50,8 @@ import yamlio
 ROOT = Path(__file__).resolve().parent.parent
 MAP_PATH = ROOT / "tests" / "impact.yaml"
 
-FULL_SUITE = ["tests/conftest.py", "*/conftest.py", "pytest.ini", "requirements*.txt", ".github/*", "sample-house/*"]
-UNMAPPED_FULL = ["rules/*.yaml", "schema/*.json", "schema/*/*.json", "agents/*.md"]  # a new file here has no consumers yet
+FULL_SUITE = ["tests/conftest.py", "*/conftest.py", "pytest.ini", ".coveragerc", "requirements*.txt", ".github/*", "sample-house/*"]
+UNMAPPED_FULL = ["rules/*.yaml", "schema/*.json", "agents/*.md"]  # a new file here has no consumers yet
 ROUND_EXTRAS = ["tests/golden", "tests/unit/test_names_fuzz.py"]
 STATIC_SPEC_TEST = "tests/golden/test_registry.py"
 STATIC_AGENT_TEST = "tests/unit/test_agent_contracts.py"
@@ -194,11 +194,17 @@ def static_map(root: Path, tests: set[str], coverage_map: dict[str, set[str]]) -
             if unit_of[m] != u:
                 unit_importers[unit_of[m]].add(u)
 
-    def with_importers(seeds: set[str]) -> set[str]:
-        """The test files among the seeds and every file that imports one of them, directly or not."""
+    def with_importers(seeds: set[str], through_tests: bool = False) -> set[str]:
+        """The test files among the seeds, and every file that imports a seed or a helper, directly or not.
+        Importers of a *test* file are followed only when `through_tests` (a changed test selects the tests that import
+        it). A changed script doesn't select them: a test that imports `place` from another test file runs the
+        script's code through it, and coverage contexts already record that."""
         seen, todo = set(seeds), list(seeds)
         while todo:
-            for imp in unit_importers.get(todo.pop(), ()):
+            cur = todo.pop()
+            if cur in tests and not through_tests:
+                continue
+            for imp in unit_importers.get(cur, ()):
                 if imp not in seen:
                     seen.add(imp)
                     todo.append(imp)
@@ -246,7 +252,7 @@ def static_map(root: Path, tests: set[str], coverage_map: dict[str, set[str]]) -
     for f in sorted((root / ".githooks").glob("*")):
         result[f".githooks/{f.name}"] = {t for t, text in test_text.items() if f.name in text}
     for u in units:  # a changed test or helper selects the test files that import it
-        result[u] = with_importers(unit_importers[u]) - {u}
+        result[u] = with_importers(unit_importers[u], through_tests=True) - {u}
     # non-code files that tests read by name (THIRD_PARTY_NOTICES.md, docs, ...): a quoted file name or path on a line
     # that reads a repo file (read_text, read_bytes, open, or a path under ROOT). Names that only appear as test data
     # (a changed-file list in a test of this script) don't count.

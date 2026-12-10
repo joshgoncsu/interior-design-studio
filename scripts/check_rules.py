@@ -1777,12 +1777,12 @@ def check_prep(ctx: Ctx) -> list[Finding]:
 # --------------------------------------------------------------------------- KIT-09 to KIT-12
 
 def ftin(v: float) -> str:
-    """Inches as feet and inches for a sentence: 40 -> '3 ft 4 in', 48 -> '4 ft', 6.5 -> '6.5 in'."""
-    feet, inches = divmod(round(v, 2), 12)
-    inches = round(inches, 2)
-    if feet == 0:
-        return fmt(inches)
-    return f"{int(feet)} ft" + (f" {inches:g} in" if inches else "")
+    """Inches as feet and whole inches for a sentence: 40 -> '3 ft 4 in', 48 -> '4 ft', 6 -> '6 in'; a length that isn't whole
+    is rounded to the nearest inch and says so ('about 9 ft 2 in' for 110.15 in), never fractional inches in the feet form."""
+    whole = int(math.floor(v + 0.5))
+    feet, inches = divmod(whole, 12)
+    text = f"{inches} in" if feet == 0 else f"{feet} ft" + (f" {inches} in" if inches else "")
+    return text if abs(v - whole) <= 0.005 else f"about {text}"
 
 
 def check_dishwashers(ctx: Ctx) -> list[Finding]:

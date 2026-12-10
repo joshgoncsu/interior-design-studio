@@ -2693,9 +2693,10 @@ def test_kit10_the_three_legs_together_are_at_most_26_ft(house, tmp_path):
     # this room is too small for three legs of 4 to 9 ft to pass 26 ft, so the limit is lowered under the total
     res = run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=200))
     (f,) = hits(res, "KIT-10", "WARN")
-    assert f["detail"] == (f"The three legs of the work triangle add up to {total:.2f} in (19 ft {total - 228:.2f} in), over the 16 ft 8 in "
+    assert f["detail"] == (f"The three legs of the work triangle add up to {total:.2f} in (about 19 ft {round(total - 228)} in), over the 16 ft 8 in "
                            f"maximum.")
     assert f["values"]["total_in"] == pytest.approx(total, abs=0.01) and f["values"]["max_sum_in"] == 200
+    assert re.search(r"\(about 19 ft \d+ in\)", f["detail"]) and not re.search(r"ft \d+\.\d+ in", f["detail"])
     assert set(f["entities"]) == {"kitchen-sink", "kitchen-range", "kitchen-fridge"}
     assert not hits(run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=total + 0.5)), "KIT-10", "WARN")
     assert hits(run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=total - 0.5)), "KIT-10", "WARN")
@@ -3437,3 +3438,9 @@ def test_a_microwave_with_counter_below_it_but_too_little_reports_that_too(house
     res = lay(house, lf("c", "base-cabinet", "w3", 0, 10), lf("mw", "microwave", "w3", 0, 20, depth=16, height=12, mount_height=54))
     (f,) = hits(res, "KIT-15", "WARN")
     assert f["values"]["above_or_below_in"] == 10 and "10 in of counter above or below it" in f["detail"]
+
+
+@pytest.mark.parametrize("value,text", [(48, "4 ft"), (40, "3 ft 4 in"), (6, "6 in"), (110.15, "about 9 ft 2 in"), (143.6, "about 12 ft"),
+                                        (110, "9 ft 2 in"), (5.5, "about 6 in")])
+def test_feet_and_inches_text_gives_whole_inches_and_says_about_for_a_fraction(value, text):
+    assert cr.ftin(value) == text

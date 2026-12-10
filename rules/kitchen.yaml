@@ -127,11 +127,14 @@ rules:
     source: NKBA Kitchen Planning Guidelines (older free guide); the 24 in side is confirmed by the 5th edition errata
     notes: >
       At least 24 in on one side of the sink and at least 18 in on the other. The landing_* depth and height values,
-      shared_extra_in and join_gap_in are shared by every landing rule (KIT-05 to KIT-08, KIT-14, KIT-15): a landing
+      shared_extra_in, join_gap_in, height_slack_in, attach_in, corner_in, set_in_fraction, straight_joint_deg and
+      undercounter_drop_in are shared by every landing rule (KIT-05 to KIT-08, KIT-14, KIT-15): a landing
       surface is a base cabinet, counter, dishwasher, wine cooler, island or peninsula whose top is within the
       height range (a height that isn't recorded counts as counter height) and that is deep enough; wall-hung
       pieces aren't in the runs and every other floor-standing piece ends a run. Frontage runs round an inside
-      corner (the front lines of the two runs cross at its exact angle) and straight through a bend of up to straight_joint_deg.
+      corner, clipped where the front lines of the two runs cross (the clip tends to zero as the corner opens
+      out); a joint within straight_joint_deg of straight is not a corner for the "round the corner" wording and KIT-08;
+      an outward bend of up to straight_joint_deg continues the run with no clip, a larger one ends it (a cliff).
       An undercounter unit between or set into higher counters carries the run. No sink in the kitchen is one SKIP that
       also covers KIT-08. Known limit: a sink whose counter is a different height from the counter on its other side
       is not told apart (both count as landing area when each is within the height range).
@@ -216,5 +219,6 @@ rules:
     notes: >
       At least 15 in above, below, or next to the handle side of the microwave. Added at the owner's choice
       (SPEC §8.2, v1.6). Above: the microwave is at or below counter height with counter over it. Below: it hangs
-      with counter under its span. Beside: counter at counter height starting at its handle-side edge. A microwave
-      with no mounting height is a SKIP.
+      with counter under its span. Beside: counter at counter height starting at its handle-side edge; a drawer or
+      drop-down door has its handle across the top, so counter beside it on either side counts. A microwave with no
+      mounting height is a SKIP.

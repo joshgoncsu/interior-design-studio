@@ -2242,10 +2242,11 @@ def test_kit15_hung_over_a_range_needs_counter_on_its_handle_side(house):
     assert hits(micro_house(house, MW_L, 40, 0), "KIT-15", "WARN")
 
 
-def test_kit15_a_drawer_or_drop_down_microwave_only_counts_counter_above_or_below(house):
+def test_kit15_a_drawer_or_drop_down_microwave_counts_counter_above_below_or_beside_on_either_side(house):
     door = {"door": {"type": "drawer", "swing_depth": 10}}
-    (f,) = hits(micro_house(house, door, 40, 40), "KIT-15", "WARN")
-    assert "only counter above or below it counts" in f["detail"]
+    assert not hits(micro_house(house, door, 40, 0), "KIT-15") and not hits(micro_house(house, door, 0, 40), "KIT-15")
+    (f,) = hits(micro_house(house, door, 10, 10), "KIT-15", "WARN")
+    assert "with a drawer door a microwave needs 15 in above it, below it, or beside it on either side" in f["detail"]
     over_counter = [lf("cb", "base-cabinet", "w2", 120, 30)]
     mw = lf("mw", "microwave", "w2", 120, 30, depth=16, height=16, mount_height=54, **door)
     assert not hits(lay(house, *over_counter, mw), "KIT-15")                         # counter below a hung microwave: 30 in
@@ -2499,7 +2500,7 @@ def test_kit05_an_undercounter_fridge_needs_counter_over_it_or_beside_either_sid
     assert not hits(ok, "KIT-05")                                  # the latch is on its left, but either side will do
     bad = lay(house, lf("uf", "refrigerator", "w2", 60, 24, **{**low, "height": 34}), lf("cr", "base-cabinet", "w2", 46, 14))
     (f,) = hits(bad, "KIT-05", "WARN")
-    assert "an undercounter fridge needs 15 in on either side" in f["detail"]
+    assert "an undercounter fridge needs counter over it, 15 in on either side, or 15 in of counter" in f["detail"]
     over = lay(house, lf("uf", "refrigerator", "w2", 60, 24, **{**low, "height": 34}), lf("top", "counter", "w2", 40, 60, depth=24, height=2, mount_height=34))
     assert not hits(over, "KIT-05", "WARN")
 
@@ -2609,3 +2610,75 @@ def test_a_microwave_with_counter_below_it_but_too_little_reports_that_too(house
     res = lay(house, lf("c", "base-cabinet", "w3", 0, 10), lf("mw", "microwave", "w3", 0, 20, depth=16, height=12, mount_height=54))
     (f,) = hits(res, "KIT-15", "WARN")
     assert f["values"]["above_or_below_in"] == 10 and "10 in of counter above or below it" in f["detail"]
+
+
+# ---- landing rules, round 3 of review
+
+def test_kit06_names_a_counter_that_is_dropped_for_its_height_instead_of_saying_there_is_none(house):
+    res = lay(house, lf("r", "range", "w3", 60, 30), lf("cl", "base-cabinet", "w3", 90, 20, height=42), lf("cr", "base-cabinet", "w3", 40, 8))
+    (f,) = hits(res, "KIT-06", "WARN")
+    assert "no counter at its height on its left (the 42 in high counter there isn't at the cooking surface's height)" in f["detail"]
+    assert "none" not in f["detail"].split("(the 42")[0].split("and")[0]
+
+
+@pytest.mark.parametrize("above,kept", [(0.9, True), (1.1, False)])
+def test_kit06_drops_a_counter_only_when_more_than_same_level_in_above_the_cooking_surface(house, above, kept):
+    res = lay(house, lf("r", "range", "w3", 60, 30, height=36), lf("cl", "base-cabinet", "w3", 90, 20, height=36 + above),
+              lf("cr", "base-cabinet", "w3", 40, 20))
+    assert bool(hits(res, "KIT-06", "WARN")) is (not kept)
+
+
+@pytest.mark.parametrize("below,kept", [(1.9, True), (2.1, False)])
+def test_kit06_drops_a_counter_below_the_surface_only_beyond_same_level_in_plus_the_scan_tolerance(house, below, kept):
+    res = lay(house, lf("r", "range", "w3", 60, 30, height=36), lf("cl", "base-cabinet", "w3", 90, 20, height=36 - below),
+              lf("cr", "base-cabinet", "w3", 40, 20))
+    assert bool(hits(res, "KIT-06", "WARN")) is (not kept)
+
+
+@pytest.mark.parametrize("height", [20, 46])
+def test_kit06_does_not_filter_by_level_when_the_surface_is_outside_the_landing_height_range(house, height):
+    res = lay(house, lf("r", "range", "w3", 60, 30, height=height), lf("cl", "base-cabinet", "w3", 90, 20), lf("cr", "base-cabinet", "w3", 40, 20))
+    assert not hits(res, "KIT-06", "WARN")
+
+
+def test_a_cooktop_recorded_by_its_thickness_only_has_an_unknown_top_so_the_island_check_applies(house):
+    isl = free("isl", "island", 84, 75, 100, 36)
+    res = lay(house, isl, free("ct", "cooktop", 84, 80, 30, 21, height=4, prov=OWNER))
+    assert [h for h in hits(res, "KIT-06", "WARN") if "behind" in h["detail"]]
+    res = lay(house, isl, free("ct", "cooktop", 84, 80, 30, 21, height=2, mount_height=40, prov=OWNER))     # a surface 42 in up
+    assert not [h for h in hits(res, "KIT-06", "WARN") if "behind" in h["detail"]]
+
+
+def test_a_hung_microwave_with_exactly_the_minimum_of_counter_below_it_passes(house):
+    def mw(width):
+        return lay(house, lf("cb", "base-cabinet", "w3", 0, width), lf("mw", "microwave", "w3", 0, 30, depth=16, height=15, mount_height=54, **MW_R))
+    assert not hits(mw(15), "KIT-15", "WARN") and hits(mw(14.9), "KIT-15", "WARN")
+
+
+def test_an_oven_warn_says_how_much_counter_is_above_it(house):
+    res = lay(house, lf("ov", "wall-oven", "w3", 50, 30, height=30), lf("slab", "counter", "w3", 70, 10, height=2, mount_height=34))
+    (f,) = hits(res, "KIT-14", "WARN")
+    assert "10 in of counter above it" in f["detail"] and f["values"]["above_in"] == 10
+
+
+def test_a_fridge_warn_gets_the_tape_note_from_a_near_across_surface_when_the_beside_measure_is_far(house, tmp_path):
+    rules = tmp_path / "rules"
+    shutil.copytree(ENGINE_ROOT / "rules", rules)
+    path = rules / "kitchen.yaml"
+    path.write_text(path.read_text().replace("landing_across_in: 15", "landing_across_in: 36.5"))
+    lay(house, lf("fr", "refrigerator", "w2", 60, 36, depth=30, height=70, **FRIDGE_R), free("isl", "island", 98, 90, 60, 36))
+    (f,) = hits(run(house, rules_dir=rules), "KIT-05", "WARN")
+    assert "within 1 in of the 36.5 in line" in f["detail"] and f["values"]["near_line_in"] == 36.5
+
+
+def test_the_skip_for_an_unrecorded_handle_side_names_which_side_falls_short(house):
+    (s,) = hits(stretch_house(house, FR_NONE), "KIT-05", "SKIP")
+    assert "falls short if the handle is on its left side, and it is enough if the handle is on its right side" in s["detail"]
+
+
+def test_findings_values_dump_as_plain_yaml(house):
+    res = lay(house, free("c0", "base-cabinet", 153, 132, 30, 24, rotation=180.5, wall="kitchen-w3"),
+              free("s", "sink", 123, 132, 30, 24, rotation=180, wall="kitchen-w3"),
+              free("c1", "base-cabinet", 93, 132, 30, 24, rotation=180, wall="kitchen-w3"))
+    assert "numpy" not in yaml.safe_dump(res) and "!!python" not in yaml.safe_dump(res)         # a numpy float would raise
+    assert all(type(v) in (int, float, str, bool, type(None), list, dict) for f in res["findings"] for v in f["values"].values())

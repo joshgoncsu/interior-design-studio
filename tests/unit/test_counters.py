@@ -1395,3 +1395,51 @@ def test_a_tall_cabinet_around_a_sink_on_the_next_piece_is_its_housing_not_the_b
     fx = [along(pts, 0, 40, 0, 45, 24, "c0"), along(pts, 0, 85, 0, 30, 24, "s", kind="sink"), along(pts, 1, 0, 0, 40, 24, "p", "pantry", height=84)]
     left = build(fx, points=pts)[0].sides(fx[1])["left"]
     assert left.length == 0.0 and left.next_item is None
+
+
+# ---- review round 5
+
+@pytest.mark.parametrize("bend", [1.0, 2.0, 3.0, -2.0, -3.0])
+@pytest.mark.parametrize("kind,depth,height", [("refrigerator", 30, 70), ("sink", 24, 36)])
+def test_an_item_ending_at_a_split_reads_the_counter_beyond_it_whatever_its_depth_at_a_few_degrees(bend, kind, depth, height):
+    """Only the item's back edge is projected onto the next piece: its front corner would shift 30 x sin(3 degrees) = 1.6 in."""
+    pts = [(0, 0), (100, 0), (250, 150 * math.tan(math.radians(bend))), (250, 200), (0, 200)]
+    fx = [along(pts, 0, 40, 0, 30, 24, "c0"), along(pts, 0, 70, 0, 30, depth, "x", kind=kind, height=height), along(pts, 1, 0, 0, 60, 24, "c1")]
+    assert build(fx, points=pts)[0].sides(fx[1])["left"].length == pytest.approx(60, abs=0.1)
+
+
+@pytest.mark.parametrize("bend", [2.0, -2.0])
+def test_a_fridge_half_an_inch_short_of_a_bent_split_reads_the_counter_beyond_it(bend):
+    pts = [(0, 0), (100, 0), (250, 150 * math.tan(math.radians(bend))), (250, 200), (0, 200)]
+    fx = [along(pts, 0, 40, 0, 29.5, 24, "c0"), along(pts, 0, 69.5, 0, 30, 30, "x", "refrigerator", height=70), along(pts, 1, 0, 0, 60, 24, "c1")]
+    assert build(fx, points=pts)[0].sides(fx[1])["left"].length == pytest.approx(60, abs=0.5)
+
+
+@pytest.mark.parametrize("a,b,ch,da,db,gap", [(120, 150, 30, 24, 24, 1.98), (135, 135, 36, 24, 36, 0)])
+def test_counters_that_do_not_meet_across_a_chamfer_do_not_chain_through_its_copies(a, b, ch, da, db, gap):
+    """A chamfer wall with no counter of its own and counters that stop short of each other: no corner, only the first run."""
+    la = 200.0
+    ua = (1.0, 0.0)
+    ub = (math.cos(math.radians(180 - a)), math.sin(math.radians(180 - a)))                  # the chamfer leaves at the turn
+    p1 = (la, 0.0)
+    p2 = (p1[0] + ch * ub[0], p1[1] + ch * ub[1])
+    turn = math.radians(180 - b)
+    uc = (ub[0] * math.cos(turn) - ub[1] * math.sin(turn), ub[0] * math.sin(turn) + ub[1] * math.cos(turn))
+    p3 = (p2[0] + 150 * uc[0], p2[1] + 150 * uc[1])
+    pts = [(0, 0), p1, p2, p3, (0, p3[1] + 50)]
+    if not Polygon(pts).is_valid:
+        pytest.skip("layout isn't a simple polygon")
+    fx = [along(pts, 0, 20, 0, 30, 30, "t", "refrigerator", height=70), along(pts, 0, 50, 0, la - 50 - gap - 24, da, "a"),
+          along(pts, 2, 0, 0, 80, db, "b")]
+    left = build(fx, points=pts)[0].sides(fx[0])["left"]
+    assert not left.corner and left.pieces == ["a"]
+
+
+def test_a_blocker_ending_within_join_gap_past_a_straight_joint_does_not_cut_the_next_piece_and_one_starting_within_it_does_not_cut_the_last():
+    pts = [(0, 0), (100, 0), (250, 0), (250, 200), (0, 200)]
+    fx = [along(pts, 0, 40, 0, 60.8, 24, "c0"), along(pts, 0, 70, 0, 30.8, 24, "s", kind="sink"), along(pts, 1, 0, 0, 60, 24, "c1")]
+    runs, *_ = build(fx, points=pts)
+    assert runs.wall_runs["w2"].stretches[0].s0 == pytest.approx(0.0)         # the sink ends 0.8 in past the joint: within the gap
+    fx = [along(pts, 0, 40, 0, 60, 24, "c0"), along(pts, 1, -0.8, 0, 40, 24, "p", "pantry", height=84), along(pts, 1, 40, 0, 40, 24, "c1")]
+    runs, *_ = build(fx, points=pts)
+    assert runs.wall_runs["w1"].stretches[-1].s1 == pytest.approx(100.0)       # the pantry starts 0.8 in before it

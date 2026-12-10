@@ -43,8 +43,11 @@ footprint; its two ends are named by compass. A peninsula's run does not join th
 CORNERS. Two walls meet when an endpoint of one is within corner_in of an endpoint of the other. An inside joint chains
 round: a stretch on wall A that reaches it continues onto wall B when A's last landing piece and B's first are within
 join_gap_in of each other (or overlap; that also means both reach the other's front line). A wall that holds nothing but a copy of the piece A's stretch ends with, and where the walk goes
-no further, makes no corner (a wall with no counter of its own); a short wall between two counters (a split wall, a chamfer)
-does. Frontage is measured along the front faces, clipped where they cross: at interior angle theta the front line of B
+no further, makes no corner (a wall with no counter of its own); a short wall between two counters (a split wall) does. A short
+wall that is a real corner and holds no counter of its own (a chamfer) is skipped: the frontage goes along the front faces of the
+two counters and turns where the outer walls' front lines cross in plan, with no clip of its own; counters that don't meet
+across it (end pieces more than join_gap_in apart) make no corner and never chain through its copies. Limits: a chamfer under
+about 16 in that holds a counter of its own, and two chamfers in a row, are not handled. Frontage is measured along the front faces, clipped where they cross: at interior angle theta the front line of B
 (depth d_b) crosses A's front line (depth d_a) at (d_b + d_a cos theta) / sin theta along A from the corner, and
 symmetrically along B; the clip is capped at (d_a + d_b) tan((180 - theta) / 2) beyond 90 degrees, so a depth step at a
 nearly straight joint clips a few inches, never the far crossing of two nearly parallel lines. The clip tends to 0 as theta
@@ -54,8 +57,8 @@ no clip, a sharper one never chains (a cliff at the limit). Gaps at a joint coun
 may pass several corners (a U) but never revisits a wall.
 
 A SPLIT WALL. An item that straddles, or ends within join_gap_in of, the end of its wall piece, on a joint within
-straight_joint_deg of a straight line, looks for counter on the next wall piece from its own edge projected onto it (an item
-bent a degree off the next piece reads its edge to within its depth x sin(bend)).
+straight_joint_deg of a straight line, looks for counter on the next wall piece from its back edge (the part within attach_in of the wall line)
+projected onto it, so the front corner of an item bent off the wall doesn't shift the reading.
 
 Known limits: a peninsula's run does not join the wall run it touches; a piece turned more than a few degrees from its wall
 is read by its centre and sides only; a stretch that faces an item is measured by its whole straight length, not by the
@@ -709,6 +712,7 @@ class Runs:
                     hop = self._hop(run, st, s_end, going, from_s, j, visited, follow)
                     if hop is not None:                              # a short wall with no counter of its own (a chamfer)
                         return (*hop[:2], True, *hop[2:])            # is skipped: the front lines cross in plan
+                    continue                                         # counters that don't meet across it: no corner
                 if not other.stretches:
                     continue
                 y = other.stretches[0] if j.end == "low" else other.stretches[-1]
@@ -842,7 +846,8 @@ class Runs:
 
     def _over_the_end(self, item: dict, run: Run, ref: float, going: str):
         """An item that straddles, or ends at (within join_gap_in of), the end of its wall piece, on a joint that is a
-        straight line within straight_joint_deg: its edge on the next wall piece, (run, ref, going, housing ids), or None."""
+        straight line within straight_joint_deg: its back edge (the part within attach_in of the wall line) on the next wall
+        piece, (run, ref, going, housing ids), or None."""
         if run.kind != "wall":
             return None
         end = "high" if going == "high" else "low"
@@ -854,7 +859,12 @@ class Runs:
             other = j.run
             if not j.straight or other.length < EPS or shape is None:
                 continue
-            s0, s1, _, _ = _interval(shape, other.origin, other.u, other.n)
+            back = [pt for pt in _coords(shape) if _dot((pt[0] - run.origin[0], pt[1] - run.origin[1]), run.n) <= self.v["attach_in"] + EPS]
+            if back:               # only the back edge: the front corner of an item bent off the wall shifts along the next piece
+                along = [_dot((pt[0] - other.origin[0], pt[1] - other.origin[1]), other.u) for pt in back]
+                s0, s1 = float(min(along)), float(max(along))
+            else:
+                s0, s1, _, _ = _interval(shape, other.origin, other.u, other.n)
             go = "high" if j.end == "low" else "low"
             iv = (s0, s1)
             ref2, housing = self._housing(item, other, iv, go)

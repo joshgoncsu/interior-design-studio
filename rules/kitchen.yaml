@@ -137,7 +137,7 @@ rules:
       pieces aren't in the runs and every other floor-standing piece ends a run. Frontage runs round an inside
       corner, clipped where the front lines of the two runs cross (the clip tends to zero as the corner opens
       out); a joint within straight_joint_deg of straight is not a corner for the "round the corner" wording and KIT-08;
-      an outward bend of up to straight_joint_deg continues the run with no clip, a larger one ends it (a cliff).
+      an outward bend of up to straight_joint_deg continues the run with no clip, a larger one ends it (a cliff). A chamfer with no counter of its own is skipped: frontage runs along the counters' front faces and turns where the outer walls' front lines cross, and counters that don't meet across it make no corner. Known limits: a chamfer under about 16 in that holds a counter of its own, and two chamfers in a row.
       An undercounter unit (a blocker that isn't a sink, cooktop or range) that is set into a higher counter, or touches one on either side, carries the run, whatever is on its other side (a range, a fridge, a wall end); a chain of such units that touches a counter at one end or both is carried whole, and one touching the end or side of an island joins the island's run. A sink, cooktop or range always cuts the run, even over a carried unit. No sink in the kitchen is one SKIP that
       also covers KIT-08. Known limit: a sink whose counter is a different height from the counter on its other side
       is not told apart (both count as landing area when each is within the height range).

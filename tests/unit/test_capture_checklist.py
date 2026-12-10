@@ -11,7 +11,7 @@ from conftest import SAMPLE, edit_yaml, measured
 
 import capture_checklist as cc
 
-TARGET = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*([.][a-z_]+|:[a-z0-9]+(-[a-z0-9]+)*)$")  # measurement schema
+TARGET = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*([.][a-z_]+([.][nesw])?|:[a-z0-9]+(-[a-z0-9]+)*)$")  # measurement schema
 
 
 def items_by_what(model, room="kitchen", **kw):

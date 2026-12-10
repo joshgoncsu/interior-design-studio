@@ -456,8 +456,56 @@ def appliance_doors(room, fixtures, namer, shapes, scope) -> list[Item]:
             targets=[target], what=f"Door of {name}",
             where=(f"{who}: door type (drop-down, side-hinged on the left or right as you face it, french or drawer) "
                    "and how far it reaches into the room when fully open."),
-            rules=["KIT-13"], conf=None, priority=1, minutes=1, tightness=1001, entities=[f["id"]]))
+            rules=["KIT-05", "KIT-13"] if f["kind"] == "refrigerator" else ["KIT-13"], conf=None, priority=1, minutes=1,
+            tightness=1001, entities=[f["id"]]))
         items[-1].tidy()
+    return items
+
+
+def kitchen_gaps(room, fixtures, namer, facts, done: set[str] = frozenset()) -> list[Item]:
+    """Data the part 1b rules SKIP on, asked of the same fixtures by the same code the checker uses (roomfacts.py): a
+    microwave's door type (an answer, KIT-15, only when the verdict depends on it) and mounting height (a tape reading,
+    KIT-15), a seating side's knee space (a tape reading of the overhang, KIT-12) and a tall unit's height (a tape reading,
+    KIT-11). Only fixtures in the focus and in kitchen scope; tape readings and answers are never mixed in one item."""
+    from roomfacts import (kitchen_items, knee_gaps, overhang_instruction, read_microwave, runs_of, seat_word_of,
+                           tower_hits)
+    focus = {f["id"] for f in fixtures}
+    items: list[Item] = []
+    runs = runs_of(facts)
+    for mw in kitchen_items(facts, "microwave"):
+        if mw["id"] not in focus:
+            continue
+        rd = read_microwave(facts, runs, mw)
+        name = namer.name(mw["id"])
+        if rd.missing == "mount_height":
+            target = f"{mw['id']}.mount_height"
+            items.append(Item(targets=[target], what=f"Mounting height of {name}", where="Floor to the bottom of the microwave.",
+                              rules=["KIT-15"], conf=None, priority=1, minutes=1, tightness=1002, entities=[mw["id"]]))
+        elif rd.undecided and not rd.door:
+            who = cap(name.removeprefix("the "))
+            items.append(Item(targets=[f"{mw['id']}.door"], what=f"Door of {name}",
+                              where=(f"{who}: door type (drop-down, side-hinged on the left or right as you face it, french or "
+                                     "drawer)."),
+                              rules=["KIT-15"], conf=None, priority=1, minutes=0.5, tightness=1003, entities=[mw["id"]]))
+    for gap in knee_gaps(facts):
+        box = gap.boxes[0]
+        if box["id"] not in focus:
+            continue
+        target = f"{box['id']}.overhang.{gap.key}"
+        items.append(Item(targets=[target], what=f"Knee space on the {gap.side} side of {namer.name(box['id'])}",
+                          where=cap(overhang_instruction(gap.side, seat_word_of(gap.seats))) + ".",
+                          rules=["KIT-12"], conf=None, priority=1, minutes=1, tightness=1004,
+                          entities=[box["id"]]))
+    for hit in tower_hits(facts, runs):
+        item = hit.piece.item
+        if not hit.unknown or item["id"] not in focus:
+            continue
+        target = f"{item['id']}.height"
+        items.append(Item(targets=[target], what=f"Height of {namer.name(item['id'])}",
+                          where=f"Floor to the top of {namer.name(item['id'])}.", rules=["KIT-11"], conf=None, priority=1,
+                          minutes=1, tightness=1005, entities=[item["id"]]))
+    for it in items:
+        it.tidy()
     return items
 
 
@@ -660,12 +708,15 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
 
     fixtures = [f for f in all_fx if in_zone(f)]
     scope = kitchen_scope(room, room_poly)
+    from roomfacts import RoomFacts, rule_table   # imported here: roomfacts builds on this module
+    facts = RoomFacts(room, rule_table(Path(__file__).resolve().parent.parent / "rules"), {t: 0.0 for t in measured_targets(model_dir)})
     items = (island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly, namer=namer)
              + missing_sink(room, all_fx, shapes, scope)
              + doorways(room, zone_poly, openings, walls, namer, scope)
              + ceiling(room, zone_name)
              + door_swings(room, zone_poly, openings, walls, all_fx, namer)
              + appliance_doors(room, fixtures, namer, shapes, scope)
+             + kitchen_gaps(room, fixtures, namer, facts, done)
              + island_size(room, fixtures, namer, shapes, scope, done)
              + zone_walls(room, zone_poly, walls, all_fx, openings,
                           {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}}, namer)

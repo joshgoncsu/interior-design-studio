@@ -157,11 +157,7 @@ rules:
       Within 36 in of the sink edge, with at least 21 in of standing space to perpendicular cabinets. The distance is
       from the dishwasher's nearest edge to the nearest edge of the nearest sink, along the frontage when both stand on one
       run or one chain of runs round inside corners (scripts/counters.py), else the plan distance between the two
-      footprints. Standing space: on each side of a dishwasher on a wall, the clear stretch from its side edge to a
-      floor-standing fixture at a right angle to it, which is the front of the return run at an inside corner or any fixture
-      whose footprint reaches into the strip beside the open door (from the dishwasher's front line, plus the scan tolerance,
-      out to the door's swing_depth, 24 in when that isn't recorded); a fixture across from the dishwasher isn't at a right
-      angle (that is a work aisle, KIT-01). A dishwasher inside an island is checked for distance only. No sink in the
+      footprints. Standing space: on each side of a dishwasher on a wall, the clear stretch from its side edge to a floor-standing fixture at a right angle to it: the front of the return run at an inside corner, or a freestanding fixture or peninsula whose face is perpendicular to the dishwasher's front (its footprint reaches into the strip beside the open door: from the dishwasher's front line, plus the scan tolerance, out to the door's swing_depth, 24 in when that isn't recorded). A neighbour in the dishwasher's own run, beside it along the wall, is not at a right angle however much deeper than the dishwasher it is (a deep refrigerator next to it), and a fixture across from the dishwasher isn't either (that is a work aisle, KIT-01). A dishwasher inside an island is checked for distance only. No sink in the
       kitchen is the KIT-07 SKIP's business and leaves the distance unchecked, not the standing space.
 
   - id: KIT-10

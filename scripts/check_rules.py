@@ -1812,15 +1812,18 @@ def check_dishwashers(ctx: Ctx) -> list[Finding]:
 
 def standing_space(ctx: Ctx, runs: counters.Runs, dw: dict, rule: dict) -> list[Finding]:
     """KIT-09: on each side of a dishwasher along its wall run, the clear stretch from its side edge to a floor-standing
-    fixture at a right angle to it: one whose footprint reaches into the strip beside the open door (from the dishwasher's
-    front line, plus the scan tolerance, out to the door's swing depth, 24 in when unknown), as the front of a return run does
-    at an inside corner. A fixture that spans the dishwasher's own width is across from it (a work aisle, KIT-01), not at a
-    right angle. Nothing at a right angle on a side is nothing to check."""
+    fixture at a right angle to it: the front line of the return run at an inside corner, or a freestanding fixture or
+    peninsula whose face is perpendicular to the dishwasher's front (its footprint reaches into the strip beside the open
+    door: from the dishwasher's front line, plus the scan tolerance, out to the door's swing depth, 24 in when unknown). A
+    neighbour in the dishwasher's own run, beside it along the wall (tagged to its wall, or standing against it with its long
+    side along it), is not at a right angle, however much deeper than the dishwasher it is. A fixture that spans the
+    dishwasher's own width is across from it (a work aisle, KIT-01). Nothing at a right angle on a side is nothing to check."""
     pl = runs.placed(dw)
     if pl is None or pl.run.kind != "wall":
         return []
     run, need = pl.run, ctx.value("KIT-09", "min_standing_space_in")
     swing = num((dw.get("door") or {}).get("swing_depth")) or DEFAULT_SWING_IN
+    attach = ctx.value("KIT-07", "attach_in")
     d0, d1 = pl.front + ctx.tol, pl.front + swing
     if d1 <= d0:
         return []
@@ -1835,9 +1838,13 @@ def standing_space(ctx: Ctx, runs: counters.Runs, dw: dict, rule: dict) -> list[
         inter = local.intersection(band)
         if inter.is_empty or inter.area < 1e-6:
             continue
-        lo, _, hi, _ = inter.bounds
+        lo, hi = inter.bounds[0], inter.bounds[2]
         if min(hi, pl.s1) - max(lo, pl.s0) > ctx.tol:
             continue                                   # across from the dishwasher, not beside it
+        piece = runs.pieces.get(f["id"])
+        whole = local.bounds
+        if (piece is not None and piece.run is run) or (whole[1] <= attach and whole[2] - whole[0] > whole[3] - whole[1] + LEN_EPS):
+            continue                                   # in the dishwasher's own run, beside it along the wall: however deep
         for going, gap in (("high", lo - pl.s1), ("low", pl.s0 - hi)):
             gap = max(gap, 0.0) if gap > -ctx.tol else None
             if gap is not None and gap < need - LEN_EPS and (going not in found or gap < found[going][0]):

@@ -2602,22 +2602,37 @@ def test_kit09_an_unrecorded_swing_depth_reaches_24_in(house):
     assert not hits(lay(house, nodoor(), sink, peninsula(49)), "KIT-09", "WARN")
 
 
-def test_kit09_a_neighbour_in_line_with_the_dishwasher_is_not_in_the_strip_unless_it_sticks_out_more_than_the_tolerance(house):
-    for depth, warns in ((24, False), (25, False), (26, True), (30, True)):
+def test_kit09_a_neighbour_in_line_with_the_dishwasher_is_never_at_a_right_angle_however_deep(house):
+    for depth in (24, 25, 26, 30, 36):
         res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), lf("nb", "base-cabinet", "w3", 120, 30, depth=depth))
-        assert bool(hits(res, "KIT-09", "WARN")) is warns, depth
-    (f,) = hits(lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), lf("fr", "refrigerator", "w3", 120, 36, depth=30, height=70)),
-                "KIT-09", "WARN")
-    assert f["values"]["standing_in"] == 0 and "0 in of standing space" in f["detail"] and "round the corner" not in f["detail"]
+        assert not hits(res, "KIT-09"), depth
+    # a deeper fridge, touching the dishwasher, on either side
+    for off in (120, 72):
+        res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), lf("fr", "refrigerator", "w3", off, 36, depth=30, height=70))
+        assert not hits(res, "KIT-09"), off
+    # the same fridge tagged to the other wall but standing in line along the dishwasher's wall is still beside it
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), {**lf("fr", "refrigerator", "w3", 120, 36, depth=30, height=70), "wall": "kitchen-w4"})
+    assert not hits(res, "KIT-09")
+
+
+def test_kit09_a_return_run_and_a_freestanding_peninsula_are_still_at_a_right_angle(house):
+    # a counter on the east wall: the front of that return run is 8 in from the dishwasher's east side (x 168 - 44 - 24 = 100 .. 124)
+    res = lay(house, lf("sink", "sink", "w3", 100, 30), dwf(44), lf("ret", "base-cabinet", "w2", 70, 44), lf("deep", "refrigerator", "w3", 68, 36, depth=36, height=70))
+    got = {f["values"]["side"]: f["values"]["standing_in"] for f in hits(res, "KIT-09", "WARN")}
+    assert got and all(v < 21 for v in got.values()) and "left" not in got            # the deep fridge on the far side is in the run
+    # a peninsula whose end face is 8 in from the dishwasher's side (dishwasher x 48-72; peninsula x 80-100, y 80-120)
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), free("pen", "peninsula", 90, 100, 20, 40))
+    (f,) = hits(res, "KIT-09", "WARN")
+    assert f["values"]["standing_in"] == pytest.approx(8) and f["entities"] == ["kitchen-dw", "kitchen-pen"]
 
 
 def test_kit09_both_sides_are_reported_and_a_fixture_across_the_dishwasher_is_not_at_a_right_angle(house):
-    # a counter round the corner on its right (as you face the wall), a 30 in deep fridge touching it on its left, the sink on the
-    # east wall within reach
+    # a counter round the corner on its right (as you face the wall), a 30 in deep fridge touching it on its left (in its own
+    # run, so it doesn't count), the sink on the east wall within reach
     res = lay(house, dwf(40), lf("fr", "refrigerator", "w3", 64, 30, depth=30, height=70), lf("ret", "base-cabinet", "w2", 100, 44),
               lf("sink", "sink", "w2", 60, 36))
     got = {f["values"]["side"]: f["values"]["standing_in"] for f in hits(res, "KIT-09", "WARN")}
-    assert got == {"left": 0, "right": 16}
+    assert got == {"right": 16}                                    # the deeper fridge on its left is in its own run, not at a right angle
     # an island that spans the dishwasher's width, 10 in out from its front line, is across from it (KIT-01's business)
     res = lay(house, lf("sink", "sink", "w3", 84, 36), dwf(60), free("isl", "island", 100, 100, 70, 20))
     assert not hits(res, "KIT-09")

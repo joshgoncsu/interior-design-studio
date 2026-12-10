@@ -708,3 +708,179 @@ def test_a_level_keeps_only_the_counters_at_that_height():
     assert runs.sides(fx[0])["left"].length == pytest.approx(60)
     assert runs.sides(fx[0], level=(36, 1))["left"].length == pytest.approx(30)
     assert runs.sides(fx[0], level=(42, 1))["left"].length == pytest.approx(0)
+
+
+# --------------------------------------------------------------------------- thresholds the values decide
+
+def test_a_blocker_narrower_than_the_join_gap_sitting_in_a_gap_still_ends_the_stretch():
+    fx = [piece("a", "w1", 0, 30), piece("post", "w1", 30.2, 0.6, "tall-cabinet", height=84), piece("b", "w1", 31, 30),
+          piece("t", "w1", 61, 30, "refrigerator", height=70)]
+    runs, *_ = build(fx)
+    right = runs.sides(fx[3])["right"]
+    assert right.length == pytest.approx(30) and right.pieces == ["b"] and right.next_item == "post"
+
+
+def test_a_cooktop_recorded_only_by_its_thickness_still_cuts_the_counter_it_is_set_into():
+    fx = [piece("c", "w1", 0, 60), piece("ck", "w1", 20, 20, "cooktop", height=0.5),
+          piece("t", "w1", 60, 30, "refrigerator", height=70)]
+    runs, *_ = build(fx)
+    assert [(round(s.s0), round(s.s1)) for s in runs.wall_runs["w1"].stretches] == [(0, 20), (40, 60)]
+    assert runs.sides(fx[2])["right"].length == pytest.approx(20)
+
+
+def test_a_counter_slab_within_height_slack_of_a_unit_below_it_runs_over_it():
+    fx = [piece("slab", "w1", 0, 100, "counter", height=1, mount_height=35), piece("ov", "w1", 40, 30, "wall-oven", height=35.5),
+          piece("t", "w1", 100, 30, "refrigerator", height=70)]
+    runs, *_ = build(fx)
+    assert runs.sides(fx[2])["right"].length == pytest.approx(100)
+    fx[0]["mount_height"] = 34                                              # 1.5 in below the unit's top: the unit stands in it
+    runs, *_ = build(fx)
+    assert runs.sides(fx[2])["right"].length == pytest.approx(30)
+
+
+@pytest.mark.parametrize("unit_height,carried", [(27.5, False), (27.2, False), (26.9, True), (20, True)])
+def test_an_undercounter_unit_is_carried_only_when_lower_than_the_counter_by_more_than_the_drop(unit_height, carried):
+    fx = [piece("s", "w1", 0, 30, "sink"), piece("a1", "w1", 30, 30, height=28.2), piece("u", "w1", 60, 24, "dishwasher", height=unit_height),
+          piece("a2", "w1", 84, 30, height=28.2)]
+    runs, *_ = build(fx)
+    right = runs.sides(fx[0])["left"]
+    assert right.length == pytest.approx(84 if carried else 30)
+    assert right.next_item == (None if carried else "u")
+
+
+@pytest.mark.parametrize("gap,corner", [(0.0, True), (0.5, True), (1.0, True), (1.5, False)])
+def test_two_wall_ends_within_corner_in_of_each_other_are_one_corner(gap, corner):
+    walls = walls_of(RECT)
+    walls["w1"]["to"] = [200 - gap, 0]
+    poly = Polygon(RECT)
+    fx = [piece("t", "w1", 40, 60, "refrigerator", height=70), piece("a", "w1", 100, 100 - gap), piece("b", "w2", 0, 80)]
+    shapes = {f["id"]: footprint(f, walls, poly) for f in fx}
+    runs = counters.Runs(fx, shapes, walls, poly, VALUES)
+    left = runs.sides(fx[0])["left"]
+    assert left.corner is corner and left.length == pytest.approx(132 - gap if corner else 100 - gap, abs=0.01)
+
+
+@pytest.mark.parametrize("cy,inside", [(91.0, True), (93.0, True), (97.0, False)])
+def test_a_sink_is_set_into_an_island_when_half_of_it_or_more_overlaps(cy, inside):
+    fx = [box("i", "island", 100, 75, 80, 36), box("s", "sink", 100, cy, 30, 20)]
+    runs, *_ = build(fx)
+    assert (runs.host_of(fx[1]) is not None) is inside and (runs.sides(fx[1]) is not None) is inside
+
+
+def test_a_housing_that_covers_half_the_item_or_more_moves_the_reference_point_past_it():
+    fx = [piece("c1", "w1", 10, 30), piece("cab", "w1", 50, 30, "tall-cabinet", height=84),
+          piece("ov", "w1", 41.5, 30, "wall-oven", height=30, mount_height=30), piece("c2", "w1", 80, 30)]
+    runs, *_ = build(fx)
+    assert runs.sides(fx[2])["left"].length == pytest.approx(30)              # the cabinet covers 72% of the oven's span
+    fx[1] = piece("cab", "w1", 65, 30, "tall-cabinet", height=84)             # covers 22%: just a neighbour that overlaps
+    fx[3] = piece("c2", "w1", 95, 30)
+    runs, *_ = build(fx)
+    left = runs.sides(fx[2])["left"]
+    assert left.length == 0 and left.next_item == "cab"
+
+
+def test_a_level_takes_a_top_within_its_tolerance_and_no_further():
+    fx = [piece("t", "w1", 60, 30, "refrigerator", height=70), piece("a", "w1", 90, 30, height=36.9),
+          piece("b", "w1", 120, 30, height=37.5)]
+    runs, *_ = build(fx)
+    assert runs.sides(fx[0], level=(36, 1))["left"].length == pytest.approx(30)
+
+
+@pytest.mark.parametrize("shift,one", [(8.0, True), (12.0, False)])
+def test_freestanding_pieces_are_one_run_only_when_their_centre_lines_nearly_agree(shift, one):
+    fx = [box("i1", "island", 60, 75, 40, 36), box("i2", "island", 100, 75 + shift, 40, 36)]
+    runs, *_ = build(fx)
+    assert (len(runs.free_runs) == 1) is one
+
+
+@pytest.mark.parametrize("theta,corner", [(169, True), (171, False)])
+def test_a_bend_beyond_straight_joint_deg_is_a_corner_and_within_it_is_not(theta, corner):
+    pts, fx = l_room_layout(theta, 24, 24, 80, 60)
+    runs, *_ = build(fx, points=pts)
+    side = runs.sides(fx[0])["right"]
+    assert side.corner is corner
+
+
+def test_a_counter_set_off_its_wall_is_clipped_at_its_own_front_line():
+    pts = parallelogram(90)
+    lb = math.dist(pts[3], pts[0])
+    fx = [along(pts, 0, 80, 0, 30, 30, "t", "refrigerator", height=70), along(pts, 0, 0, 3, 80, 24, "a"),
+          along(pts, 3, lb - 60, 0, 60, 24, "b")]
+    runs, *_ = build(fx, points=pts)
+    assert runs.sides(fx[0])["right"].length == pytest.approx(80 - 24 + 60 - 27, abs=0.01)
+
+
+def test_an_untagged_counter_within_attach_in_of_a_wall_belongs_to_it_and_one_further_away_does_not():
+    fx = [piece("t", "w1", 0, 30, "refrigerator", height=70), box("c", "base-cabinet", 45, 14, 30, 24)]
+    runs, *_ = build(fx)
+    assert runs.sides(fx[0])["left"].length == pytest.approx(30) and not runs.free_runs
+    fx[1] = box("c", "base-cabinet", 45, 17, 30, 24)                           # 5 in off the wall
+    runs, *_ = build(fx)
+    assert runs.sides(fx[0])["left"].length == 0 and len(runs.free_runs) == 1
+
+
+@pytest.mark.parametrize("turn", [40.0, 50.0, 130.0, 140.0, -40.0, -50.0])
+def test_a_piece_turned_well_off_the_wall_is_read_along_the_side_nearer_the_wall_axis(turn):
+    fx = [box("p", "base-cabinet", 100, 20, 60, 24, rot=turn, wall="w1")]
+    runs, *_ = build(fx)
+    p = runs.pieces["p"]
+    along_len, other = (60, 24) if abs(math.cos(math.radians(turn))) >= abs(math.sin(math.radians(turn))) else (24, 60)
+    half = along_len * (abs(math.cos(math.radians(turn))) if along_len == 60 else abs(math.sin(math.radians(turn)))) / 2
+    assert (p.s0, p.s1) == pytest.approx((100 - half, 100 + half), abs=0.01)
+    assert p.depth == pytest.approx(other)
+
+
+def test_across_takes_a_row_of_slightly_turned_counters_as_one_surface():
+    pts = room_80()
+    fx = [piece("t", "w1", 100, 36, "refrigerator", depth=30, height=70), along(pts, 2, 70, 0, 20, 24, "n1", turn=3.0),
+          along(pts, 2, 90, 0, 20, 24, "n2", turn=-3.0)]
+    runs, walls, poly = build(fx, points=pts)
+    edge = front_edges_of(runs.shapes["t"], fx[0], walls, poly)[0]
+    hits = runs.across(fx[0], edge, 48)
+    assert hits and max(h.length for h in hits) == pytest.approx(40, abs=0.5) and set(hits[0].pieces) == {"n1", "n2"}
+
+
+def test_across_reports_the_nearest_face_of_a_surface_whose_pieces_have_different_depths():
+    pts = room_80()
+    fx = [piece("t", "w1", 100, 36, "refrigerator", depth=30, height=70), piece("n1", "w3", 70, 20, depth=24),
+          piece("n2", "w3", 90, 20, depth=18)]
+    runs, walls, poly = build(fx, points=pts)
+    edge = front_edges_of(runs.shapes["t"], fx[0], walls, poly)[0]
+    (hit,) = runs.across(fx[0], edge, 48)
+    assert hit.gap == pytest.approx(80 - 24 - 30)
+
+
+# --------------------------------------------------------------------------- odd inputs
+
+def test_a_wall_of_no_length_makes_no_run_and_pieces_tagged_to_it_are_ignored():
+    walls = walls_of(RECT)
+    poly = Polygon(RECT)
+    fx = [piece("t", "w1", 0, 30, "refrigerator", height=70), piece("x", "w1", 30, 30)]
+    shapes = {f["id"]: footprint(f, walls, poly) for f in fx}
+    walls["w5"] = {"from": [50, 0], "to": [50, 0]}
+    fx[1]["wall"] = "w5"
+    runs = counters.Runs(fx, shapes, walls, poly, VALUES)
+    assert runs.sides(fx[0])["left"].length == 0
+
+
+def test_a_wall_that_doubles_back_on_another_is_not_a_corner():
+    pts = [(0, 0), (200, 0), (200, 150), (0, 150)]
+    walls = walls_of(pts)
+    walls["w5"] = {"from": [200, 0], "to": [100, 0]}                      # folds back along w1
+    poly = Polygon(pts)
+    fx = [piece("t", "w1", 40, 60, "refrigerator", height=70), piece("a", "w1", 100, 100)]
+    shapes = {f["id"]: footprint(f, walls, poly) for f in fx}
+    runs = counters.Runs(fx, shapes, walls, poly, VALUES)
+    assert runs.sides(fx[0])["left"].length == pytest.approx(100)
+
+
+def test_an_unplaced_item_set_into_an_island_is_placed_in_it_though_it_is_not_a_piece():
+    fx = [box("i", "island", 100, 75, 80, 36), box("mw", "microwave", 100, 75, 20, 18, h=12)]      # no mount height: not a piece
+    runs, *_ = build(fx)
+    assert "mw" not in runs.pieces and runs.in_run(fx[1]) and runs.host_of(fx[1]).id == "i"
+
+
+def test_straight_on_a_side_the_run_does_not_have_is_empty():
+    fx = [piece("c", "w1", 0, 60), piece("t", "w1", 60, 30, "refrigerator", height=70)]
+    runs, *_ = build(fx)
+    assert runs.straight(fx[1], "north end", 36).length == 0

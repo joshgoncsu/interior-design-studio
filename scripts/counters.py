@@ -72,6 +72,7 @@ import math
 from dataclasses import dataclass, field
 from itertools import combinations
 
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
@@ -256,18 +257,7 @@ def _union_length(segs: list[tuple[float, float]]) -> float:
 
 
 def _coords(geom) -> list[tuple[float, float]]:
-    if geom.is_empty:
-        return []
-    if hasattr(geom, "geoms"):
-        return [c for g in geom.geoms for c in _coords(g)]
-    if hasattr(geom, "exterior"):
-        return list(geom.exterior.coords)
-    return list(geom.coords)
-
-
-def _long_axis(shape: Polygon):
-    centre, s0, s1 = rect(shape)
-    return s0 if s0[1] >= s1[1] else s1
+    return [tuple(p) for p in shapely.get_coordinates(geom)]
 
 
 def _aligned(a: Piece, b: Piece, thr_deg: float) -> bool:

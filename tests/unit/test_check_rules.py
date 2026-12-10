@@ -2596,3 +2596,16 @@ def test_the_landing_rules_run_on_defaults_when_the_rules_file_lacks_their_keys(
 def test_entities_list_the_item_then_the_pieces_in_id_order(house):
     (f,) = hits(sink_house(house, 10, 10), "KIT-07", "WARN")
     assert f["entities"] == ["kitchen-sink", "kitchen-cl", "kitchen-cr"]
+
+
+def test_an_oven_or_microwave_that_stands_in_no_run_is_a_skip(house):
+    res = lay(house, free("ov", "wall-oven", 84, 100, 30, 24, height=30, mount_height=30),
+              free("mw", "microwave", 60, 100, 20, 16, height=12, mount_height=40))
+    assert [h["values"]["missing"] for h in hits(res, "KIT-14", "SKIP")] == ["geometry"]
+    assert [h["values"]["missing"] for h in hits(res, "KIT-15", "SKIP")] == ["geometry"]
+
+
+def test_a_microwave_with_counter_below_it_but_too_little_reports_that_too(house):
+    res = lay(house, lf("c", "base-cabinet", "w3", 0, 10), lf("mw", "microwave", "w3", 0, 20, depth=16, height=12, mount_height=54))
+    (f,) = hits(res, "KIT-15", "WARN")
+    assert f["values"]["above_or_below_in"] == 10 and "10 in of counter above or below it" in f["detail"]

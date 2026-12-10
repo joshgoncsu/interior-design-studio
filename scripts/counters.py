@@ -27,7 +27,7 @@ to the run's front line), not only the pieces tagged to it: a landing piece tagg
 the corner counts in both runs (clipped to the band, and only when it is at least landing_min_depth_in deep there), and
 a blocker on the return wall that reaches the band (or stands within join_gap_in of the run's front line) shortens the
 run in front of it. So a corner piece counts the same whichever wall it is tagged to. Untagged non-landing pieces go to
-the wall they stand within attach_in of, or to the island or counter they sit in (at least nested_fraction of the
+the wall they stand within attach_in of, or to the island or peninsula they sit in (at least nested_fraction of the
 footprint inside it, set_in_fraction for a sink or cooktop).
 
 RUNS. A wall run is the landing intervals in the band, merged when the gap between neighbours is at most join_gap_in (the
@@ -37,15 +37,18 @@ of the shallower piece) and touch within join_gap_in form one run (a scan's isla
 touches two such groups, in line (a sink or cooktop between them), joins them. A run goes along the longer side of its
 footprint; its two ends are named by compass. A peninsula's run does not join the wall run it touches.
 
-CORNERS. Two walls meet when an endpoint of one is within corner_in of an endpoint of the other. If the room's interior
-angle there is within straight_joint_deg of 180 degrees, either way (a bent wall, a wall split in two), the joint is a
-straight continuation: the stretches join when each ends within join_gap_in of it, with no clip and no corner flag. An
-inside corner chains round: a stretch on wall A that reaches it continues onto wall B when A's last landing piece and B's
-first are within join_gap_in of each other (or overlap) and each stretch reaches the other's front line (stopping short
-of it by at most join_gap_in still reaches it). Frontage is measured along the front faces, clipped where they cross: at
-interior angle theta the front line of B (depth d_b) crosses A's front line (depth d_a) at (d_b + d_a cos theta) / sin theta
-along A from the corner, and symmetrically along B. Gaps at a corner count as frontage, as in a straight run. A chain may
-pass several corners (a U) but never revisits a wall. An outside corner sharper than straight_joint_deg never chains.
+CORNERS. Two walls meet when an endpoint of one is within corner_in of an endpoint of the other. An inside joint chains
+round: a stretch on wall A that reaches it continues onto wall B when A's last landing piece and B's first are within
+join_gap_in of each other (or overlap), each stretch reaches the other's front line (stopping short of it by at most
+join_gap_in still reaches it), and B's wall holds at least one landing piece of its own (a wall with no counter makes no
+corner). Frontage is measured along the front faces, clipped where they cross: at interior angle theta the front line of B
+(depth d_b) crosses A's front line (depth d_a) at (d_b + d_a cos theta) / sin theta along A from the corner, and
+symmetrically along B; the clip is capped at (d_a + d_b) tan((180 - theta) / 2) beyond 90 degrees, so a depth step at a
+nearly straight joint clips a few inches, never the far crossing of two nearly parallel lines. The clip tends to 0 as theta
+tends to 180. A joint within straight_joint_deg of 180 is clipped the same way but is not a corner for the corner flag
+(Side.corner) or for straight() (KIT-08); an outward bend (theta over 180) within straight_joint_deg continues the run with
+no clip, a sharper one never chains (a cliff at the limit). Gaps at a joint count as frontage, as in a straight run. A chain
+may pass several corners (a U) but never revisits a wall.
 
 Known limits: a peninsula's run does not join the wall run it touches; a piece turned more than a few degrees from its wall
 is read by its centre and sides only; a stretch that faces an item is measured by its whole straight length, not by the
@@ -54,8 +57,8 @@ part that faces; a landing piece in a different level run is only compared on a 
 API (one place for the logic). `Runs(fixtures, shapes, walls, poly, values)` is built once per room.
   sides(item, level=None)   {"left": Side, "right": Side} as you face the wall (the convention of names.py), in reading
                             order, or, for an item in a freestanding run, {"west end": Side, "east end": Side}; None when
-                            the item stands in no run. `level=(top, tol)` counts only landing pieces whose known top is
-                            within tol of `top`.
+                            the item stands in no run. `level=(top, above, below)` counts only landing pieces whose known
+                            top is at most `above` over `top` and at most `below` under it.
   under(item)               Under: landing frontage directly over (an item at or below counter height) or under (a hung
                             item) its own span, after the run has been cut by blockers
   across(item, edge, max_distance)  list of Across: landing surfaces whose front faces `edge` within max_distance
@@ -195,7 +198,8 @@ class Joint:
     end: str                  # "low" or "high" end of that wall
     sin: float
     cos: float                # of the interior angle
-    straight: bool
+    straight: bool            # within straight_joint_deg of a straight line: not a corner for the corner flag and KIT-08
+    theta: float = 90.0       # the interior angle in degrees
 
 
 @dataclass(eq=False)
@@ -369,7 +373,7 @@ class Runs:
                 continue
             top = z0 + h if h is not None else None
             p = Piece(it["id"], it, shape, kind, z0, top)
-            if self.level is not None and top is not None and abs(top - self.level[0]) > self.level[1] + EPS:
+            if self.level is not None and top is not None and (top - self.level[0] > self.level[1] + EPS or self.level[0] - top > self.level[2] + EPS):
                 p.ok = False
             self.pieces[it["id"]] = p
 
@@ -532,10 +536,11 @@ class Runs:
             return not b.carried
         return not (p.z0 > self.slack and p.z0 >= b.top - self.slack)
 
-    def _undercounter(self, b: Piece, pool: list[tuple[Piece, float | None]]) -> bool:
-        """An undercounter unit sits between two landing pieces, or is set into one, whose tops are more than
-        undercounter_drop_in above its own top."""
-        if b.kind in SET_IN or b.top is None:
+    def _undercounter(self, b: Piece, pool: list[tuple[Piece, float | None]], run: Run) -> bool:
+        """An undercounter unit sits between two landing pieces, or is set into one, or stands at the end of a wall with a
+        piece on its other side, whose tops are more than undercounter_drop_in above its own top. A range never is one
+        (its scanned height is its top, backguard and all)."""
+        if b.kind in SET_IN or b.kind == "range" or b.top is None:
             return False
         gap = self.gap + EPS
         higher = [(p, t) for p, t in pool if p is not b and t is not None and t - b.top > self.drop + EPS]
@@ -543,7 +548,9 @@ class Runs:
             return True
         low = any(p.s0 < b.s0 + EPS and p.s1 >= b.s0 - gap for p, _ in higher)
         high = any(p.s1 > b.s1 - EPS and p.s0 <= b.s1 + gap for p, _ in higher)
-        return low and high
+        wall_end = run.kind == "wall"
+        at_low, at_high = wall_end and b.s0 <= gap, wall_end and b.s1 >= run.length - gap
+        return (low and high) or (low and at_high) or (high and at_low)
 
     def _stretches(self, run: Run) -> None:
         pieces = [p for p in run.pieces if p.ok]
@@ -553,7 +560,7 @@ class Runs:
         while changed:
             changed = False
             for b in run.blockers:
-                if not b.carried and self._undercounter(b, pool):
+                if not b.carried and self._undercounter(b, pool, run):
                     b.carried = True
                     bridges.append(b)
                     tops = [t for p, t in pool if t is not None and p.s1 >= b.s0 - self.gap and p.s0 <= b.s1 + self.gap]
@@ -563,7 +570,9 @@ class Runs:
         for p in pieces:
             cuts = [(b.s0, b.s1) for b in run.blockers if self._carves(b, p)]
             segs += [(a, c, p) for a, c in _subtract([(p.s0, p.s1)], cuts) if c - a > EPS]
-        segs += [(b.s0, b.s1, b) for b in bridges]
+        for b in bridges:                                   # a sink or cooktop over a carried unit still cuts it
+            cuts = [(x.s0, x.s1) for x in run.blockers if x is not b and not x.carried and x.kind in SET_IN]
+            segs += [(a, c, b) for a, c in _subtract([(b.s0, b.s1)], cuts) if c - a > EPS]
         segs.sort(key=lambda t: (t[0], t[1]))
         out: list[Stretch] = []
         for a, c, p in segs:
@@ -604,9 +613,9 @@ class Runs:
                     straight = abs(theta - 180.0) <= thr + EPS
                     if not straight and theta > 180.0:
                         continue                                  # an outside corner never chains
-                    sin, cos = (1.0, -1.0) if straight else (abs(cross), dot)
-                    out.setdefault((ra.key, ea), []).append(Joint(rb, eb, sin, cos, straight))
-                    out.setdefault((rb.key, eb), []).append(Joint(ra, ea, sin, cos, straight))
+                    sin, cos = (1.0, -1.0) if theta >= 180.0 - 1e-3 else (abs(cross), dot)
+                    out.setdefault((ra.key, ea), []).append(Joint(rb, eb, sin, cos, straight, theta))
+                    out.setdefault((rb.key, eb), []).append(Joint(ra, ea, sin, cos, straight, theta))
         return out
 
     # -- where an item stands
@@ -804,18 +813,21 @@ class Runs:
                 y = other.stretches[0] if j.end == "low" else other.stretches[-1]
                 y_edge = y.s0 if j.end == "low" else y.s1
                 t_y = y.s0 if j.end == "low" else other.length - y.s1
-                if j.straight:
+                if j.theta >= 180.0 - 1e-3:                           # a joint that bends outward within straight_joint_deg
                     t_b = t_a = 0.0
                     if t_lo > self.gap + EPS or t_y > self.gap + EPS:
                         continue
                 else:
                     d_b = self._end_depth(other, y, y_edge)
                     t_b, t_a = max(0.0, (d_b + depth * j.cos) / j.sin), max(0.0, (depth + d_b * j.cos) / j.sin)
+                    if j.theta > 90.0:                                # lines that are nearly parallel cross far away: cap at
+                        half = math.tan(math.radians((180.0 - j.theta) / 2))       # the equal-depth clip of both depths
+                        t_b, t_a = min(t_b, (d_b + depth) * half), min(t_a, (d_b + depth) * half)
                     if t_lo > t_b + self.gap + EPS or t_y > t_a + self.gap + EPS:
                         continue
                 room = (y.s1 - max(t_a, y.s0)) if j.end == "low" else (min(other.length - t_a, y.s1) - y.s0)
-                if room <= EPS:
-                    continue                                      # only the corner piece itself, seen from the other wall
+                if room <= EPS or not any(self.pieces.get(q.id) is q for q in y.pieces):
+                    continue            # only the corner piece itself, or a wall with no counter of its own
                 if self._end_piece(st, s_end).shape.distance(self._end_piece(y, y_edge).shape) > self.gap + EPS:
                     continue
                 length = max(0.0, t_from - t_b)
@@ -872,7 +884,7 @@ class Runs:
             nxt = None
         return Side(name, length, [i for i in dict.fromkeys(pieces) if i != item["id"]], corner, nxt, span, lead), st, from_s
 
-    def sides(self, item: dict, level: tuple[float, float] | None = None) -> dict[str, Side] | None:
+    def sides(self, item: dict, level: tuple[float, float, float] | None = None) -> dict[str, Side] | None:
         if level is not None:
             return self._at(level).sides(item)
         placed = self._place(item)
@@ -886,8 +898,8 @@ class Runs:
         order = ("left", "right") if run.kind == "wall" else sorted(out, key=lambda k: not out[k].lead)
         return {k: out[k] for k in order}
 
-    def _at(self, level: tuple[float, float]) -> "Runs":
-        key = (round(level[0], 3), round(level[1], 3))
+    def _at(self, level: tuple[float, float, float]) -> "Runs":
+        key = tuple(round(x, 3) for x in level)
         if key not in self._levels:
             fixtures, shapes, walls, poly, values = self._ctor
             self._levels[key] = Runs(fixtures, shapes, walls, poly, values, level=level)

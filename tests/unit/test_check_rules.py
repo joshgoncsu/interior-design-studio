@@ -1044,8 +1044,9 @@ def test_conflict_severity_is_the_one_policy(house):
 
 
 def test_every_rule_value_in_the_tables_is_read_by_the_code_or_is_not_there():
-    """Every value of every rule in both tables (all KIT rules now) is named in check_rules.py or counters.py."""
-    code = (ENGINE_ROOT / "scripts/check_rules.py").read_text() + (ENGINE_ROOT / "scripts/counters.py").read_text()
+    """Every value of every rule in both tables (all KIT rules now) is named in check_rules.py, counters.py or roomfacts.py."""
+    code = (ENGINE_ROOT / "scripts/check_rules.py").read_text() + (ENGINE_ROOT / "scripts/counters.py").read_text() \
+        + (ENGINE_ROOT / "scripts/roomfacts.py").read_text()
     docs = {"id", "name", "applies", "source", "notes"}
     for fname in ("general.yaml", "kitchen.yaml"):
         data = yaml.safe_load((ENGINE_ROOT / "rules" / fname).read_text())
@@ -3183,7 +3184,8 @@ def test_kit12_a_counter_fixture_is_a_surface_on_its_front_edge_only(house):
 def test_kit12_a_missing_overhang_is_a_skip_naming_the_side(house):
     (f,) = hits(seats_in(house, [seat_island()], THREE[:2]), "KIT-12")
     assert f["severity"] == "SKIP" and f["detail"] == ("The island's knee space on its south side isn't recorded (its overhang), so the seating "
-                                                       "there can't be checked for knee room; tape the overhang on that side to settle it.")
+                                                       "there can't be checked for knee room; tape the overhang (from the face of the cabinet under the countertop to the "
+                                                       "countertop's edge, on the south side, where the stools are) to settle it.")
     assert f["entities"] == ["kitchen-isl", "kitchen-s1", "kitchen-s2"] and f["values"] == {"missing": "overhang", "side": "south"}
     # an overhang recorded for another side doesn't help
     assert hits(seats_in(house, [seat_island(overhang={"n": 15})], THREE[:2]), "KIT-12", "SKIP")

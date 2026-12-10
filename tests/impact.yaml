@@ -442,6 +442,10 @@ map:
   scripts/question_card.py:
     - tests/golden/test_gt09_question_card.py
     - tests/unit/test_scan_review.py
+  scripts/roomfacts.py:
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_check_rules.py
   scripts/scan_mesh.py:
     - tests/golden/test_gt03_gt05_rules.py
     - tests/golden/test_gt10_capture_checklist.py

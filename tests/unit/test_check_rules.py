@@ -1,7 +1,9 @@
-"""Rules checker (SPEC §8): framework, output, exit codes, and KIT-01 to KIT-08, KIT-13 to KIT-15, DOOR-01, GEOM-01,
-CIRC-01 and WIN-01 (pass, fail and skip cases). Synthetic data only: sample-house/ and edited copies of it."""
+"""Rules checker (SPEC §8): framework, output, exit codes, and KIT-01 to KIT-15, DOOR-01, GEOM-01, CIRC-01 and WIN-01 (pass,
+fail and skip cases). Synthetic data only: sample-house/ and edited copies of it."""
 
 import json
+import math
+import random
 import re
 import subprocess
 import sys
@@ -95,8 +97,9 @@ def test_json_shape(capsys):
         assert f["severity"] in cr.SEVERITIES and f["rule"] in rules
         assert isinstance(f["entities"], list) and isinstance(f["values"], dict) and f["source"]
     s = out["summary"]
-    assert s["errors"] == 0 and s["warnings"] == 2 and s["skipped"] == 1       # KIT-01 and the shared fridge-range stretch
-    assert {"KIT-01", "KIT-13", "DOOR-01", "WIN-01"} <= set(s["rules_checked"])
+    # warnings: KIT-01, the shared fridge-range stretch and the fridge-to-sink leg; skips: KIT-02 (cooks) and KIT-12 (overhang)
+    assert s["errors"] == 0 and s["warnings"] == 3 and s["skipped"] == 2
+    assert {"KIT-01", "KIT-09", "KIT-10", "KIT-11", "KIT-12", "KIT-13", "DOOR-01", "WIN-01"} <= set(s["rules_checked"])
 
 
 def test_json_for_several_rooms_is_a_list(capsys):
@@ -155,16 +158,16 @@ def test_script_runs_standalone():
     assert p.returncode == 0 and "KIT-01" in p.stdout
 
 
-def test_a_rule_with_no_checker_yet_emits_nothing(house, tmp_path):
-    # KIT-09 to KIT-12 are in the table but not built: nothing for them, not even a SKIP
-    ids = {f["rule"] for f in run(house)["findings"]}
-    assert not any(r in ids for r in [f"KIT-{i:02d}" for i in range(9, 13)])
+def test_every_kit_rule_has_a_checker_and_a_rules_folder_without_kitchen_yaml_has_none(house, tmp_path):
+    table = yaml.safe_load((ENGINE_ROOT / "rules/kitchen.yaml").read_text())["rules"]
+    assert {r["id"] for r in table} <= {r for c in cr.CHECKERS for r in c.rules}
+    assert {"KIT-09", "KIT-10", "KIT-11", "KIT-12"} <= set(run(house)["summary"]["rules_checked"])
     only_general = tmp_path / "rules"
     only_general.mkdir()
     (only_general / "general.yaml").write_text((ENGINE_ROOT / "rules/general.yaml").read_text())
     res = run(house, rules_dir=only_general)
     assert not [f for f in res["findings"] if f["rule"].startswith("KIT-")]
-    assert "KIT-01" not in res["summary"]["rules_checked"]
+    assert not [r for r in res["summary"]["rules_checked"] if r.startswith("KIT-")]
 
 
 # --------------------------------------------------------------------------- KIT-01, KIT-02
@@ -1041,14 +1044,12 @@ def test_conflict_severity_is_the_one_policy(house):
 
 
 def test_every_rule_value_in_the_tables_is_read_by_the_code_or_is_not_there():
+    """Every value of every rule in both tables (all KIT rules now) is named in check_rules.py or counters.py."""
     code = (ENGINE_ROOT / "scripts/check_rules.py").read_text() + (ENGINE_ROOT / "scripts/counters.py").read_text()
     docs = {"id", "name", "applies", "source", "notes"}
     for fname in ("general.yaml", "kitchen.yaml"):
         data = yaml.safe_load((ENGINE_ROOT / "rules" / fname).read_text())
         for rule in data["rules"]:
-            if rule["id"] not in ("KIT-01", "KIT-02", "KIT-03", "KIT-04", "KIT-05", "KIT-06", "KIT-07", "KIT-08", "KIT-13",
-                                  "KIT-14", "KIT-15", "DOOR-01", "WIN-01", "GEOM-01", "CIRC-01"):
-                continue                                          # KIT-09 to KIT-12 aren't read yet
             for key in set(rule) - docs:
                 if key.endswith("_source") or key in ("min_in", "ideal_in"):
                     continue
@@ -1995,10 +1996,11 @@ def test_kit07_a_taped_sink_with_scanned_counters_still_gets_the_note(house):
 def test_a_kitchen_with_no_sink_gets_one_skip_that_also_covers_the_prep_area(house):
     res = lay(house, lf("c", "base-cabinet", "w3", 0, 60))
     (f,) = hits(res, "KIT-07")
-    assert f["severity"] == "SKIP" and f["values"] == {"rules": ["KIT-07", "KIT-08"]} and f["entities"] == []
-    assert f["detail"] == ("No sink is recorded in the kitchen (the scan didn't find one), so the sink landing area (KIT-07) and the prep area "
-                           "(KIT-08) weren't checked.")
-    assert not hits(res, "KIT-08")
+    assert f["severity"] == "SKIP" and f["values"] == {"rules": ["KIT-07", "KIT-08", "KIT-09", "KIT-10"]} and f["entities"] == []
+    assert f["detail"] == ("No sink is recorded in the kitchen (the scan didn't find one), so the sink landing area (KIT-07), the prep "
+                           "area (KIT-08), the dishwasher's distance to the sink (KIT-09) and the work triangle (KIT-10) weren't "
+                           "checked.")
+    assert not hits(res, "KIT-08") and not hits(res, "KIT-09") and not hits(res, "KIT-10")
 
 
 def test_kit07_a_sink_set_into_a_long_counter_has_counter_on_both_sides(house):
@@ -2438,6 +2440,900 @@ def test_landing_lines_name_things_without_ids_and_say_left_and_right_once(house
     assert "kitchen-" not in out.replace("# room: kitchen", "").replace("# kitchen:", "") and out.count(cr.LEGEND) == 1
 
 
+# --------------------------------------------------------------------------- KIT-09 to KIT-12
+# The kitchen is 168 x 144 in: the north wall (w3) runs east to west from x = 168, the east wall (w2) south to north from
+# y = 0, the south wall (w1) west to east. Items on w3 stand at y = 144 - depth, on w2 at x = 168 - depth.
+
+DW_DOOR = {"type": "drop-down", "swing_depth": 27}
+
+
+def dwf(off, name="dw", **kw):
+    return lf(name, "dishwasher", "w3", off, 24, **{"height": 34.5, "door": DW_DOOR, **kw})
+
+
+def rules_with(tmp_path, rule_id, **changes):
+    """A copy of the rules folder with some values of one rule changed."""
+    rules = tmp_path / "rules"
+    rules.mkdir(exist_ok=True)
+    data = yaml.safe_load((ENGINE_ROOT / "rules/kitchen.yaml").read_text())
+    next(r for r in data["rules"] if r["id"] == rule_id).update(changes)
+    (rules / "kitchen.yaml").write_text(yaml.safe_dump(data))
+    (rules / "general.yaml").write_text((ENGINE_ROOT / "rules/general.yaml").read_text())
+    return rules
+
+
+# ---- KIT-09, the dishwasher's distance to the sink
+
+@pytest.mark.parametrize("gap,ok", [(0, True), (12, True), (36, True), (36.1, False), (40, False)])
+def test_kit09_the_dishwasher_must_be_within_36_in_of_the_sink_edge(house, gap, ok):
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96 + gap))
+    assert bool(hits(res, "KIT-09", "WARN")) is (not ok)
+    assert not hits(res, "KIT-09", "ERROR") and not hits(res, "KIT-09", "SKIP")
+
+
+def test_kit09_warn_text_names_both_and_says_nearest_edges(house):
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(136))
+    (f,) = hits(res, "KIT-09", "WARN")
+    assert f["detail"] == ("The dishwasher on wall W3 (the wall behind the sink) is 40 in from the sink on wall W3 (nearest edges); "
+                           "it should be within 36 in.")
+    assert f["entities"] == ["kitchen-dw", "kitchen-sink"] and f["values"]["distance_in"] == 40 and f["values"]["max_in"] == 36
+    assert f["source"].startswith("NKBA") and not hits(res, "KIT-09", "ERROR")
+
+
+def test_kit09_a_dishwasher_or_sink_outside_the_kitchen_scope_is_not_checked(house):
+    assert not hits(lay(house, lf("sink", "sink", "w3", 60, 36), dwf(136, zone="kitchen-eat")), "KIT-09")
+    res = lay(house, lf("sink", "sink", "w3", 60, 36, zone="kitchen-eat"), dwf(136))
+    assert not hits(res, "KIT-09") and hits(res, "KIT-07", "SKIP")
+
+
+def test_kit09_either_side_of_the_sink_counts(house):
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(30))                     # 6 in to the sink's other side
+    assert not hits(res, "KIT-09")
+    res = lay(house, lf("sink", "sink", "w3", 100, 36), dwf(30))                    # 46 in
+    assert hits(res, "KIT-09", "WARN")[0]["values"]["distance_in"] == 46
+
+
+def test_kit09_tolerance_note_within_one_inch_unless_taped(house):
+    (f,) = hits(lay(house, lf("sink", "sink", "w3", 60, 36), dwf(132.5)), "KIT-09", "WARN")      # 36.5 in
+    assert "within 1 in of the 36 in line" in f["detail"] and "tape check" in f["detail"] and f["values"]["near_line_in"] == 36
+    assert "tape check" not in hits(lay(house, lf("sink", "sink", "w3", 60, 36), dwf(138)), "KIT-09", "WARN")[0]["detail"]     # 42 in
+    (f,) = hits(lay(house, lf("sink", "sink", "w3", 60, 36), dwf(132.5), taped=True), "KIT-09", "WARN")
+    assert "tape check" not in f["detail"] and f["values"]["confidence"] == "H" and "near_line_in" not in f["values"]
+
+
+def test_kit09_the_nearest_sink_counts(house):
+    res = lay(house, lf("s1", "sink", "w3", 0, 36), lf("s2", "sink", "w3", 130, 30), dwf(60))     # 24 from s1's edge, 40 from s2's
+    assert not hits(res, "KIT-09")
+    res = lay(house, lf("s1", "sink", "w3", 0, 30), lf("s2", "sink", "w3", 130, 30), dwf(60))     # 30 and 40... both within
+    assert not hits(res, "KIT-09")
+    res = lay(house, lf("s1", "sink", "w3", 0, 20), lf("s2", "sink", "w3", 140, 28), dwf(70))      # 50 and 46
+    (f,) = hits(res, "KIT-09", "WARN")
+    assert f["values"]["distance_in"] == 46 and "kitchen-s2" in f["entities"]
+
+
+def test_kit09_round_a_corner_the_distance_is_along_the_front_faces_not_the_plan_distance(house):
+    # w3: the corner counter (0-52), the dishwasher at 52-76; w2: a counter in the corner (108-144) and the sink (72-108).
+    # Along the fronts: 52 - 24 (the east counter's front line) = 28, then 12 along the east wall to the sink: 40 in.
+    # In plan the two are only 30.5 in apart, so a plan distance would pass it.
+    res = lay(house, lf("cc", "base-cabinet", "w3", 0, 52), dwf(52), lf("ret", "base-cabinet", "w2", 108, 36),
+              lf("sink", "sink", "w2", 72, 36))
+    (f,) = hits(res, "KIT-09", "WARN")
+    assert f["values"]["distance_in"] == 40 and "40 in from the sink" in f["detail"]
+    res = lay(house, lf("cc", "base-cabinet", "w3", 0, 40), dwf(40), lf("ret", "base-cabinet", "w2", 108, 36),
+              lf("sink", "sink", "w2", 72, 36))                                              # 16 + 12 = 28
+    assert not [h for h in hits(res, "KIT-09", "WARN") if "distance_in" in h["values"]]
+
+
+def test_kit09_the_plan_distance_is_used_from_an_island_sink_to_a_wall_dishwasher(house):
+    # the sink (30 x 22) at x 51-81 and the island's y; the dishwasher on the north wall at x 84-108, y 120-144
+    def at(island_y):
+        return lay(house, free("isl", "island", 84, island_y, 80, 36), free("sink", "sink", 66, island_y, 30, 22), dwf(60))
+    (f,) = hits(at(72), "KIT-09", "WARN")                       # dx 3, dy 120 - 83 = 37
+    assert f["values"]["distance_in"] == pytest.approx(math.hypot(3, 37), abs=0.01)
+    assert "from the sink (nearest edges)" in f["detail"] or "from the sink" in f["detail"]
+    assert not hits(at(80), "KIT-09")                           # dy 29: 29.15 in
+
+
+def test_kit09_no_sink_leaves_the_distance_to_the_one_kit07_skip_but_still_checks_standing_space(house):
+    res = lay(house, dwf(30), lf("ret", "base-cabinet", "w2", 100, 44))
+    assert hits(res, "KIT-07", "SKIP") and "KIT-09" in hits(res, "KIT-07", "SKIP")[0]["values"]["rules"]
+    assert not hits(res, "KIT-09", "SKIP")
+    assert len(hits(res, "KIT-09", "WARN")) == 1 and "standing space" in hits(res, "KIT-09", "WARN")[0]["detail"]
+
+
+# ---- KIT-09, standing space
+
+def corner_dw(house, dw_at, ret=(100, 44), *extra, **kw):
+    """A dishwasher on the north wall `dw_at` in from the east corner with a counter round the corner on the east wall (its
+    front line 24 in from that wall) and the sink next to the dishwasher's far side."""
+    fx = [dwf(dw_at), lf("sink", "sink", "w3", dw_at + 24, 36), lf("ret", "base-cabinet", "w2", ret[0], ret[1]), *extra]
+    return lay(house, *fx, **kw)
+
+
+@pytest.mark.parametrize("dw_at,ok", [(45, True), (60, True), (44.9, False), (44, False), (39, False), (24, False)])
+def test_kit09_needs_21_in_of_standing_space_to_a_counter_round_the_corner(house, dw_at, ok):
+    res = corner_dw(house, dw_at)                                     # standing space = dw_at - 24
+    assert bool(hits(res, "KIT-09", "WARN")) is (not ok)
+    assert not hits(res, "KIT-09", "ERROR") and not hits(res, "KIT-09", "SKIP")
+
+
+def test_kit09_standing_space_text_and_values(house):
+    (f,) = hits(corner_dw(house, 39), "KIT-09", "WARN")
+    assert f["detail"] == ("There's 15 in of standing space between the dishwasher on wall W3 (the wall behind the sink) and the base "
+                           "cabinet on wall W2 (next to the wall behind the sink), round the corner; 21 in is the guideline.")
+    assert f["entities"] == ["kitchen-dw", "kitchen-ret"] and f["source"].startswith("NKBA")
+    assert f["values"]["standing_in"] == 15 and f["values"]["min_in"] == 21 and f["values"]["side"] == "right"
+
+
+def test_kit09_tolerance_note_on_standing_space_unless_taped(house):
+    (f,) = hits(corner_dw(house, 44.5), "KIT-09", "WARN")             # 20.5 in
+    assert "within 1 in of the 21 in line" in f["detail"] and f["values"]["near_line_in"] == 21
+    assert "tape check" not in hits(corner_dw(house, 40), "KIT-09", "WARN")[0]["detail"]
+    (f,) = hits(corner_dw(house, 44.5, taped=True), "KIT-09", "WARN")
+    assert "tape check" not in f["detail"] and f["values"]["confidence"] == "H"
+
+
+def test_kit09_a_return_run_that_stays_behind_the_front_line_is_not_at_a_right_angle(house):
+    # a counter round the corner only reaches as far out from the north wall as it is long: up to the dishwasher's own front
+    # line (24 in) and the 1 in tolerance beyond it, it stays behind the front line and nothing stands beside the door
+    for length, warns in ((20, False), (24, False), (25, False), (26, True), (34, True)):
+        assert bool(hits(corner_dw(house, 30, ret=(144 - length, length)), "KIT-09", "WARN")) is warns, length
+
+
+def test_kit09_a_fixture_in_the_strip_beside_the_open_door_counts_and_one_outside_it_does_not(house):
+    def pen(depth_from_wall):
+        # a peninsula at right angles to the wall: x 118-142, y from `depth_from_wall` in out from the north wall for 40 in
+        y_hi = 144 - depth_from_wall
+        return free("pen", "peninsula", 130, y_hi - 20, 40, 24, rotation=90)
+    base = [lf("sink", "sink", "w3", 84, 36), dwf(60)]
+    (f,) = hits(lay(house, *base, pen(24)), "KIT-09", "WARN")             # 10 in east of the dishwasher's edge (x 108)
+    assert f["values"]["standing_in"] == 10 and "peninsula" in f["detail"] and ", round the corner" not in f["detail"]
+    assert not hits(lay(house, *base, pen(60)), "KIT-09", "WARN")        # starts 60 in out: beyond the 27 in the door swings
+    short_swing = [lf("sink", "sink", "w3", 84, 36), dwf(60, door={"type": "drop-down", "swing_depth": 10})]
+    assert not hits(lay(house, *short_swing, pen(36)), "KIT-09", "WARN")       # 36 in out is past 24 + 10 in
+    assert hits(lay(house, *short_swing, pen(33)), "KIT-09", "WARN")
+    assert hits(lay(house, *base, pen(36)), "KIT-09", "WARN")                  # but within the 27 in swing of the recorded door
+
+
+def test_kit09_an_unrecorded_swing_depth_reaches_24_in(house):
+    nodoor = lambda: lf("dw", "dishwasher", "w3", 60, 24, height=34.5)
+    sink = lf("sink", "sink", "w3", 84, 36)
+    peninsula = lambda out: free("pen", "peninsula", 130, 144 - out - 20, 40, 24, rotation=90)
+    assert hits(lay(house, nodoor(), sink, peninsula(40)), "KIT-09", "WARN")        # y band 25-48 in out
+    assert not hits(lay(house, nodoor(), sink, peninsula(49)), "KIT-09", "WARN")
+
+
+def test_kit09_a_neighbour_in_line_with_the_dishwasher_is_never_at_a_right_angle_however_deep(house):
+    for depth in (24, 25, 26, 30, 36):
+        res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), lf("nb", "base-cabinet", "w3", 120, 30, depth=depth))
+        assert not hits(res, "KIT-09"), depth
+    # a deeper fridge, touching the dishwasher, on either side
+    for off in (120, 72):
+        res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), lf("fr", "refrigerator", "w3", off, 36, depth=30, height=70))
+        assert not hits(res, "KIT-09"), off
+    # the same fridge placed by position and rotation with a wrong wall tag: where it stands decides, not the tag (x 72-108 against
+    # the north wall, 8 in deeper than the dishwasher beside it)
+    for tag in ("kitchen-w4", "kitchen-w1", "kitchen-w2"):
+        fridge = free("fr", "refrigerator", 90, 129, 36, 30, height=70, wall=tag)
+        assert not hits(lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), fridge), "KIT-09"), tag
+
+
+def test_kit09_a_return_run_and_a_freestanding_peninsula_are_still_at_a_right_angle(house):
+    # a counter on the east wall: the front of that return run is 8 in from the dishwasher's east side (x 168 - 44 - 24 = 100 .. 124)
+    res = lay(house, lf("sink", "sink", "w3", 100, 30), dwf(44), lf("ret", "base-cabinet", "w2", 70, 44), lf("deep", "refrigerator", "w3", 68, 36, depth=36, height=70))
+    got = {f["values"]["side"]: f["values"]["standing_in"] for f in hits(res, "KIT-09", "WARN")}
+    assert got and all(v < 21 for v in got.values()) and "left" not in got            # the deep fridge on the far side is in the run
+    # a return-run cabinet tagged to the dishwasher's own wall but standing against the east wall (long side along it) is the
+    # return run, whatever its tag: its front line is 20 in from the dishwasher (x 100-124 against x 144)
+    ret = free("ret2", "base-cabinet", 156, 122, 44, 24, rotation=90, wall="kitchen-w3")
+    res = lay(house, lf("sink", "sink", "w3", 100, 30), dwf(44), ret)
+    (f,) = hits(res, "KIT-09", "WARN")
+    assert f["values"]["standing_in"] == pytest.approx(20) and ", round the corner" in f["detail"]
+    # a peninsula whose end face is 8 in from the dishwasher's side (dishwasher x 48-72; peninsula x 80-100, y 80-120)
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), free("pen", "peninsula", 90, 100, 20, 40))
+    (f,) = hits(res, "KIT-09", "WARN")
+    assert f["values"]["standing_in"] == pytest.approx(8) and f["entities"] == ["kitchen-dw", "kitchen-pen"]
+
+
+def test_kit09_both_sides_are_reported_and_a_fixture_across_the_dishwasher_is_not_at_a_right_angle(house):
+    # a counter round the corner on its right (as you face the wall), a 30 in deep fridge touching it on its left (in its own
+    # run, so it doesn't count), the sink on the east wall within reach
+    res = lay(house, dwf(40), lf("fr", "refrigerator", "w3", 64, 30, depth=30, height=70), lf("ret", "base-cabinet", "w2", 100, 44),
+              lf("sink", "sink", "w2", 60, 36))
+    got = {f["values"]["side"]: f["values"]["standing_in"] for f in hits(res, "KIT-09", "WARN")}
+    assert got == {"right": 16}                                    # the deeper fridge on its left is in its own run, not at a right angle
+    # an island that spans the dishwasher's width, 10 in out from its front line, is across from it (KIT-01's business)
+    res = lay(house, lf("sink", "sink", "w3", 84, 36), dwf(60), free("isl", "island", 100, 100, 70, 20))
+    assert not hits(res, "KIT-09")
+
+
+def test_kit09_a_dishwasher_set_into_an_island_is_checked_for_distance_only(house):
+    res = lay(house, free("isl", "island", 84, 72, 80, 36), free("dw", "dishwasher", 60, 72, 24, 24, height=34.5, door=DW_DOOR),
+              free("sink", "sink", 100, 72, 30, 22))
+    assert not hits(res, "KIT-09")
+
+
+# ---- KIT-10, the work triangle
+
+def tri(house, so=0, ro=66, fo=24, *extra, **kw):
+    """Sink 36 in wide on the north wall `so` in from the east corner, a 30 in range on the north wall at `ro`, and the fridge
+    (36 x 30) on the east wall `fo` in from the south end: centre-front points (168-so-18, 120), (168-ro-15, 120), (138, fo+18)."""
+    return lay(house, lf("sink", "sink", "w3", so, 36), lf("range", "range", "w3", ro, 30, fuel="gas"),
+               lf("fridge", "refrigerator", "w2", fo, 36, depth=30, height=70), *extra, **kw)
+
+
+def the_legs(so, ro, fo):
+    sink, rng, fridge = (150 - so, 120), (153 - ro, 120), (138, fo + 18)
+    return math.dist(sink, rng), math.dist(rng, fridge), math.dist(fridge, sink)
+
+
+def test_kit10_a_triangle_within_every_limit_gives_nothing(house):
+    legs = the_legs(0, 66, 24)
+    assert all(48 <= x <= 108 for x in legs) and sum(legs) <= 312
+    assert not hits(tri(house), "KIT-10")
+
+
+def test_kit10_a_short_leg_warns_in_feet_and_inches(house):
+    (f,) = hits(tri(house, ro=43), "KIT-10", "WARN")                    # sink to range: 40 in
+    assert f["detail"] == ("The leg of the work triangle from the sink on wall W3 (the wall behind the range) to the range on wall W3 is "
+                           "40 in (3 ft 4 in), under the 4 ft minimum.")
+    assert f["entities"] == ["kitchen-sink", "kitchen-range"] and f["values"]["leg_in"] == 40 and f["values"]["min_leg_in"] == 48
+    assert f["values"]["sink_to_cooking_surface_in"] == 40 and f["source"].startswith("NKBA")
+    assert f["values"]["total_in"] == pytest.approx(sum(the_legs(0, 43, 24)), abs=0.01)
+
+
+@pytest.mark.parametrize("ro,ok", [(66, True), (54, True), (51, True), (50.5, False), (50, False)])
+def test_kit10_each_leg_is_at_least_4_ft(house, ro, ok):
+    legs = the_legs(0, ro, 24)                                       # the sink to range leg is ro - 3 in
+    assert (legs[0] >= 48) is ok and all(x <= 108 for x in legs)
+    assert bool(hits(tri(house, ro=ro), "KIT-10", "WARN")) is (not ok)
+
+
+@pytest.mark.parametrize("ro,ok", [(111, True), (111.5, False), (140, False)])
+def test_kit10_each_leg_is_at_most_9_ft(house, ro, ok):
+    legs = the_legs(0, ro, 24)                                       # the sink to range leg is 153 - ro in the other direction: 150 - (153 - ro)
+    assert (legs[0] <= 108) is ok
+    pair = [h for h in hits(tri(house, ro=ro), "KIT-10", "WARN") if h["entities"][:2] == ["kitchen-sink", "kitchen-range"]]
+    assert bool(pair) is (not ok) and (ok or "over the 9 ft maximum" in pair[0]["detail"])
+
+
+def test_kit10_items_outside_the_kitchen_scope_are_not_used(house):
+    res = lay(house, lf("sink", "sink", "w3", 0, 36, zone="kitchen-eat"), lf("range", "range", "w3", 66, 30),
+              lf("fridge", "refrigerator", "w2", 24, 36, depth=30, height=70))
+    assert [h["severity"] for h in hits(res, "KIT-10")] == [] and hits(res, "KIT-07", "SKIP")
+
+
+def test_kit10_a_long_leg_warns_over_9_ft(house):
+    (f,) = hits(tri(house, ro=81, fo=14), "KIT-10", "WARN")             # range (72, 120) to fridge (138, 32): 66, 88 -> 110 in
+    assert f["detail"] == ("The leg of the work triangle from the range on wall W3 to the fridge on wall W2 is 110 in (9 ft 2 in), over "
+                           "the 9 ft maximum.")
+    assert f["values"]["leg_in"] == 110 and f["values"]["max_leg_in"] == 108 and f["entities"] == ["kitchen-range", "kitchen-fridge"]
+
+
+def test_kit10_the_three_legs_together_are_at_most_26_ft(house, tmp_path):
+    legs = the_legs(0, 66, 24)
+    total = sum(legs)
+    assert 233 < total < 236 and not hits(tri(house), "KIT-10")
+    # this room is too small for three legs of 4 to 9 ft to pass 26 ft, so the limit is lowered under the total
+    res = run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=200))
+    (f,) = hits(res, "KIT-10", "WARN")
+    assert f["detail"] == (f"The three legs of the work triangle add up to {total:.2f} in (about 19 ft {round(total - 228)} in), over the 16 ft 8 in "
+                           f"maximum.")
+    assert f["values"]["total_in"] == pytest.approx(total, abs=0.01) and f["values"]["max_sum_in"] == 200
+    assert re.search(r"\(about 19 ft \d+ in\)", f["detail"]) and not re.search(r"ft \d+\.\d+ in", f["detail"])
+    assert set(f["entities"]) == {"kitchen-sink", "kitchen-range", "kitchen-fridge"}
+    assert not hits(run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=total + 0.5)), "KIT-10", "WARN")
+    assert hits(run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=total - 0.5)), "KIT-10", "WARN")
+
+
+def test_kit10_one_warn_per_broken_limit(house):
+    res = tri(house, so=120, ro=10, fo=0)
+    legs = the_legs(120, 10, 0)
+    broken = [x < 48 or x > 108 for x in legs]
+    assert sum(broken) >= 2
+    assert len(hits(res, "KIT-10", "WARN")) == sum(broken) + (1 if sum(legs) > 312 else 0)
+
+
+@pytest.mark.parametrize("through,warns", [(12, False), (12.5, True), (24, True), (6, False)])
+def test_kit10_a_leg_through_an_island_or_peninsula_by_more_than_12_in_warns(house, through, warns):
+    # the sink at (138, 120) and the fridge at (138, 18): a vertical leg that crosses an island `through` in deep
+    kind = "island" if through != 24 else "peninsula"
+    res = lay(house, lf("sink", "sink", "w3", 12, 36), lf("range", "range", "w3", 100, 30), lf("fridge", "refrigerator", "w2", 0, 36, depth=30, height=70),
+              free("isl", kind, 138, 70, 36, through))
+    cut = [h for h in hits(res, "KIT-10", "WARN") if "through_in" in h["values"]]
+    assert bool(cut) is warns
+    if warns:
+        (f,) = cut
+        assert f["values"]["through_in"] == pytest.approx(through) and f["values"]["max_through_in"] == 12
+        assert f["detail"].startswith(f"The leg of the work triangle from the fridge on wall W2 to the sink on wall W3 (the wall behind the range) "
+                                      f"cuts {through:g} in through the {kind}; no leg should cut through an island or peninsula by more than 12 in.")
+        assert ("tape check" in f["detail"]) is (through == 12.5)
+        assert f["entities"] == ["kitchen-fridge", "kitchen-isl", "kitchen-sink"]
+
+
+def test_kit10_a_leg_that_misses_the_island_is_fine(house):
+    island = free("isl", "island", 72, 60, 60, 36)                          # x 42-102, y 42-78; the legs run along the east side
+    assert not [h for h in hits(tri(house, 0, 66, 24, island), "KIT-10", "WARN") if "through_in" in h["values"]]
+
+
+def add_up(res):
+    """The 'legs add up' WARN of a run with the sum limit lowered to 10 in, whatever else the layout breaks."""
+    (f,) = [h for h in hits(res, "KIT-10", "WARN") if "add up" in h["detail"]]
+    return f["values"]
+
+
+def test_kit10_a_cooktop_set_into_an_island_is_placed_on_the_nearest_long_edge(house, tmp_path):
+    rules = rules_with(tmp_path, "KIT-10", max_sum_in=10)
+    isl = free("isl", "island", 84, 72, 80, 36)                                          # long edges at y = 54 and y = 90
+    sink = lf("sink", "sink", "w3", 0, 36)
+    fridge = lf("fridge", "refrigerator", "w2", 14, 36, depth=30, height=70)
+    for y, edge_y in ((60, 54), (82, 90)):                                               # nearer the south edge, nearer the north edge
+        lay(house, isl, free("ct", "cooktop", 90, y, 30, 21), sink, fridge)
+        got = add_up(run(house, rules_dir=rules))
+        assert got["sink_to_cooking_surface_in"] == pytest.approx(math.dist((150, 120), (90, edge_y)), abs=0.01)
+        assert got["cooking_surface_to_refrigerator_in"] == pytest.approx(math.dist((90, edge_y), (138, 32)), abs=0.01)
+
+
+def test_kit10_a_sink_set_into_an_island_starts_its_legs_on_the_island_edge(house, tmp_path):
+    rules = rules_with(tmp_path, "KIT-10", max_sum_in=10)
+    lay(house, free("isl", "island", 84, 72, 80, 36), free("sink", "sink", 66, 62, 30, 22), lf("range", "range", "w3", 0, 30),
+        lf("fridge", "refrigerator", "w2", 14, 36, depth=30, height=70))
+    got = add_up(run(house, rules_dir=rules))
+    assert got["sink_to_cooking_surface_in"] == pytest.approx(math.dist((66, 54), (153, 120)), abs=0.01)
+    assert got["refrigerator_to_sink_in"] == pytest.approx(math.dist((138, 32), (66, 54)), abs=0.01)
+
+
+def test_kit10_with_several_of_a_kind_the_combination_with_the_smallest_total_is_used(house):
+    near = lf("sink", "sink", "w3", 0, 36)
+    far = lf("far-sink", "sink", "w3", 120, 36)                                           # centre (30, 120): over 108 in from the fridge
+    base = [lf("range", "range", "w3", 66, 30, fuel="gas"), lf("fridge", "refrigerator", "w2", 24, 36, depth=30, height=70)]
+    assert not hits(lay(house, far, near, *base), "KIT-10")                              # the near sink's triangle is fine
+    res = lay(house, far, *base)
+    assert hits(res, "KIT-10", "WARN") and all("kitchen-far-sink" in h["entities"] for h in hits(res, "KIT-10", "WARN") if "leg" in h["values"])
+    # two ranges (a range and a cooktop): the nearer to the sink and fridge is used
+    cooktop = free("ct", "cooktop", 20, 30, 30, 21)
+    assert not hits(lay(house, near, cooktop, *base), "KIT-10")
+    # two fridges
+    other = lf("fridge2", "refrigerator", "w4", 20, 36, depth=30, height=70)
+    assert not hits(lay(house, near, other, *base), "KIT-10")
+
+
+def test_kit10_a_missing_refrigerator_or_cooking_surface_is_a_skip_naming_it(house):
+    sink, rng, fridge = lf("sink", "sink", "w3", 0, 36), lf("range", "range", "w3", 66, 30), lf("fridge", "refrigerator", "w2", 24, 36, depth=30, height=70)
+    (f,) = hits(lay(house, sink, rng), "KIT-10")
+    assert f["severity"] == "SKIP" and f["detail"] == "No refrigerator is recorded, so the work triangle (KIT-10) wasn't checked."
+    (f,) = hits(lay(house, sink, fridge), "KIT-10")
+    assert f["detail"] == "No cooking surface (range or cooktop) is recorded, so the work triangle (KIT-10) wasn't checked."
+    (f,) = hits(lay(house, sink), "KIT-10")
+    assert f["detail"] == ("No cooking surface (range or cooktop) or refrigerator is recorded, so the work triangle (KIT-10) wasn't "
+                           "checked.")
+    assert not hits(lay(house, sink, rng, fridge), "KIT-10", "SKIP")
+
+
+def test_kit10_a_freestanding_fridge_with_no_recorded_direction_is_a_skip(house):
+    sink, rng = lf("sink", "sink", "w3", 0, 36), lf("range", "range", "w3", 66, 30)
+    free_fridge = free("fridge", "refrigerator", 100, 60, 36, 30, height=70)
+    (f,) = hits(lay(house, sink, rng, free_fridge), "KIT-10")
+    assert f["severity"] == "SKIP" and "stands free with no recorded direction" in f["detail"] and f["entities"] == ["kitchen-fridge"]
+    # the owner says which way it faces: it is placed (rotation 180 faces north, +y)
+    owner = {**free_fridge, "rotation": 180, "prov": OWNER}
+    assert not hits(lay(house, sink, rng, owner), "KIT-10", "SKIP")
+
+
+def test_kit10_no_sink_is_the_one_kit07_skip_and_nothing_more_from_kit10(house):
+    res = lay(house, lf("range", "range", "w3", 66, 30))
+    assert not hits(res, "KIT-10") and hits(res, "KIT-07", "SKIP")
+
+
+def test_kit10_tolerance_note_within_one_inch_unless_taped(house):
+    # a 47.5 in leg: sink (150, 120) to a range centred at 102.5
+    (f,) = hits(tri(house, ro=50.5), "KIT-10", "WARN")
+    assert "47.5 in" in f["detail"] and "within 1 in of the 48 in line" in f["detail"] and f["values"]["near_line_in"] == 48
+    (f,) = hits(tri(house, ro=50.5, taped=True), "KIT-10", "WARN")
+    assert "tape check" not in f["detail"] and f["values"]["confidence"] == "H"
+    assert "tape check" not in hits(tri(house, ro=45), "KIT-10", "WARN")[0]["detail"]
+
+
+def test_kit10_notes_say_legs_are_straight_lines_and_traffic_is_not_checked():
+    notes = next(r for r in yaml.safe_load((ENGINE_ROOT / "rules/kitchen.yaml").read_text())["rules"] if r["id"] == "KIT-10")["notes"]
+    assert "straight lines" in notes and "traffic guideline" in notes and "isn't checked" in notes
+
+
+def test_kit10_property_legs_and_verdicts_match_a_separate_formula():
+    rules = cr.load_rules(ENGINE_ROOT / "rules")
+    house, rooms = cr.load_model(SAMPLE)
+    base = rooms["kitchen"]
+    rng = random.Random(1010)
+    walls = {"w2": lambda o, w, d: (168 - d, o + w / 2), "w3": lambda o, w, d: (168 - (o + w / 2), 144 - d),
+             "w4": lambda o, w, d: (d, 144 - (o + w / 2))}
+    length = {"w2": 144, "w3": 168, "w4": 144}
+    island = (50.0, 50.0, 110.0, 86.0)                                       # x0, y0, x1, y1 of the island put in some cases
+
+    def inside(p, q, box_):
+        """(length of the segment p-q through the interior of an axis-aligned box (Liang-Barsky clipping), 0 along an edge;
+        how deep the middle of that part is)."""
+        if (abs(p[1] - q[1]) < 1e-9 and p[1] in (box_[1], box_[3])) or (abs(p[0] - q[0]) < 1e-9 and p[0] in (box_[0], box_[2])):
+            return 0.0, 0.0
+        t0, t1 = 0.0, 1.0
+        for lo, hi, a, b in ((box_[0], box_[2], p[0], q[0]), (box_[1], box_[3], p[1], q[1])):
+            d = b - a
+            if abs(d) < 1e-12:
+                if not lo <= a <= hi:
+                    return 0.0, 0.0
+                continue
+            u0, u1 = sorted(((lo - a) / d, (hi - a) / d))
+            t0, t1 = max(t0, u0), min(t1, u1)
+            if t0 >= t1:
+                return 0.0, 0.0
+        mid = ((p[0] + q[0]) / 2 + (t0 + t1 - 1) / 2 * (q[0] - p[0]), (p[1] + q[1]) / 2 + (t0 + t1 - 1) / 2 * (q[1] - p[1]))
+        depth = min(mid[0] - box_[0], box_[2] - mid[0], mid[1] - box_[1], box_[3] - mid[1])
+        return (t1 - t0) * math.dist(p, q), depth
+
+    checked = 0
+    for case in range(400):
+        with_island = rng.random() < 0.5
+
+        def make(kind, n):
+            if with_island and kind in ("sink", "cooktop") and rng.random() < 0.4:       # set into the island: projected to its nearer long edge
+                x, y = rng.choice([65, 72, 80, 88, 95]), rng.choice([58, 62, 74, 78])
+                return free(f"{kind}-{n}", kind, x, y, 30, 22), (x, island[1] if y < 68 else island[3])
+            wall = rng.choice(list(walls))
+            width = {"sink": 36, "range": 30, "cooktop": 30, "refrigerator": 36}[kind]
+            depth = {"sink": 24, "range": 26, "cooktop": 24, "refrigerator": 30}[kind]
+            off = rng.randrange(0, length[wall] - width, 6)
+            item = {"id": f"kitchen-{kind}-{n}", "kind": kind, "wall": f"kitchen-{wall}", "offset": off, "width": width, "depth": depth,
+                    "height": 70 if kind == "refrigerator" else 36}
+            return item, walls[wall](off, width, depth)
+        kinds = ["sink"] * rng.choice([1, 1, 2]) + [rng.choice(["range", "cooktop"])] + ["refrigerator"] * rng.choice([1, 1, 2])
+        made = [make(k, i) for i, k in enumerate(kinds)]
+        fixtures = [m[0] for m in made]
+        if with_island:
+            fixtures.append(free("isl", "island", 80, 68, 60, 36))
+        room = {**base, "fixtures": fixtures, "objects": [], "zones": [], "id": "kitchen"}
+        ctx = cr.Ctx(room, {"kitchen": room}, rules, house, {}, 1.0)
+        pts = {m[0]["id"]: m[1] for m in made}
+        by = lambda kinds_: [m[0]["id"] for m in made if m[0]["kind"] in kinds_]
+        best = None
+        for s in by({"sink"}):
+            for r in by({"range", "cooktop"}):
+                for f in by({"refrigerator"}):
+                    legs = [(s, r), (r, f), (f, s)]
+                    total = sum(math.dist(pts[a], pts[b]) for a, b in legs)
+                    if best is None or total < best[0] - 1e-9:
+                        best = (total, legs, 1)
+                    elif abs(total - best[0]) <= 1e-9:
+                        best = (best[0], best[1], 2)
+        total, legs, ties = best
+        if ties > 1:
+            continue
+        lens = [math.dist(pts[a], pts[b]) for a, b in legs]
+        cuts = [inside(pts[a], pts[b], island) if with_island else (0.0, 0.0) for a, b in legs]
+        through = [c[0] for c in cuts]
+        near = [0 < c[0] and c[1] < 1.0 for c in cuts] + [abs(x - 48) < 0.05 or abs(x - 108) < 0.05 for x in lens] + [abs(total - 312) < 0.05] + [abs(t - 12) < 0.05 for t in through]
+        if any(near):
+            continue
+        expected = set()
+        for (a, b), x, t in zip(legs, lens, through):
+            if x < 48:
+                expected.add(("min", frozenset((a, b))))
+            if x > 108:
+                expected.add(("max", frozenset((a, b))))
+            if t > 12:
+                expected.add(("through", frozenset((a, b))))
+        if total > 312:
+            expected.add(("sum", None))
+        got = set()
+        for f in cr.check_triangle(ctx):
+            assert f.severity == "WARN" and f.rule == "KIT-10"
+            kind = ("min" if "min_leg_in" in f.values else "max" if "max_leg_in" in f.values else
+                    "through" if "through_in" in f.values else "sum")
+            got.add((kind, None if kind == "sum" else frozenset(e for e in f.entities if e != "kitchen-isl")))
+            assert f.values["total_in"] == pytest.approx(total, abs=0.02)
+        assert got == expected, (case, kinds, legs)
+        checked += 1
+    assert checked > 250
+
+
+# ---- KIT-11, tall towers
+
+def tall(name, wall, off, width=24, **kw):
+    return lf(name, "tall-cabinet", wall, off, width, **{"depth": 24, "height": 84, **kw})
+
+
+def towers(house, *fx, **kw):
+    return lay(house, *fx, **kw)
+
+
+def test_kit11_a_tall_full_depth_unit_between_the_sink_and_the_range_warns(house):
+    res = towers(house, lf("sink", "sink", "w3", 20, 36), tall("t", "w3", 70), lf("range", "range", "w3", 110, 30, depth=26))
+    (f,) = hits(res, "KIT-11", "WARN")
+    assert f["detail"] == ("The tall cabinet on wall W3 (the wall behind the range) stands between the sink on wall W3 and the range on wall W3; "
+                           "a full-height, full-depth unit shouldn't separate two work centers.")
+    assert f["entities"] == ["kitchen-t", "kitchen-range", "kitchen-sink"] and f["source"].startswith("NKBA")
+    assert f["values"]["top_in"] == 84 and f["values"]["depth_in"] == 24 and not hits(res, "KIT-11", "ERROR")
+
+
+def test_kit11_it_is_between_only_when_it_stands_strictly_between(house):
+    sink, rng = lf("sink", "sink", "w3", 20, 36), lf("range", "range", "w3", 110, 30, depth=26)           # the sink ends at 56, the range starts at 110
+    for off, warns in ((56, True), (80, True), (102, True), (103, True), (104, True), (105, True), (106, False), (50, False), (52, False),
+                        (10, False), (140, False)):         # by its centre: 8 in wide, so 106 puts the centre at the range's edge
+        assert bool(hits(towers(house, sink, rng, tall("t", "w3", off, 8)), "KIT-11", "WARN")) is warns, off
+    # the sink and the range in the other order along the wall
+    assert hits(towers(house, lf("sink", "sink", "w3", 110, 36), tall("t", "w3", 70), lf("range", "range", "w3", 20, 30, depth=26)), "KIT-11", "WARN")
+
+
+@pytest.mark.parametrize("top,depth,warns", [(60, 24, True), (59.9, 24, False), (84, 20, True), (84, 19.9, False), (60, 20, True), (36, 24, False)])
+def test_kit11_tall_is_60_in_and_full_depth_is_20_in(house, top, depth, warns):
+    res = towers(house, lf("sink", "sink", "w3", 20, 36), tall("t", "w3", 70, height=top, depth=depth), lf("range", "range", "w3", 110, 30, depth=26))
+    assert bool(hits(res, "KIT-11", "WARN")) is warns
+
+
+def test_kit11_a_refrigerator_between_two_other_centers_counts_as_a_tall_unit(house):
+    res = towers(house, lf("sink", "sink", "w3", 20, 36), lf("fridge", "refrigerator", "w3", 70, 36, depth=30, height=70),
+                 lf("range", "range", "w3", 110, 30, depth=26))
+    (f,) = hits(res, "KIT-11", "WARN")
+    assert f["detail"].startswith("The fridge on wall W3 (the wall behind the range) stands between the sink on wall W3 and the range on wall W3;")
+    # at the end of the run, beside the sink, it separates nothing; and a fridge with no recorded height is tall; a low one isn't
+    assert not hits(towers(house, lf("fridge", "refrigerator", "w3", 0, 36, depth=30, height=70), lf("sink", "sink", "w3", 60, 36),
+                           lf("range", "range", "w3", 100, 30, depth=26)), "KIT-11")
+    no_height = {k: v for k, v in lf("fridge", "refrigerator", "w3", 70, 36, depth=30).items() if k != "height"}
+    base = [lf("sink", "sink", "w3", 20, 36), lf("range", "range", "w3", 110, 30, depth=26)]
+    assert hits(towers(house, *base, no_height), "KIT-11", "WARN")
+    assert not hits(towers(house, *base, lf("fridge", "refrigerator", "w3", 70, 36, depth=30, height=34)), "KIT-11")
+
+
+def test_kit11_the_cooking_surface_may_be_a_cooktop_and_two_of_a_kind_are_not_two_centers(house):
+    res = towers(house, lf("sink", "sink", "w3", 20, 36), tall("t", "w3", 70), lf("ct", "cooktop", "w3", 110, 30, depth=22, height=4))
+    assert hits(res, "KIT-11", "WARN")
+    assert not hits(towers(house, lf("s1", "sink", "w3", 20, 36), tall("t", "w3", 70), lf("s2", "sink", "w3", 110, 36)), "KIT-11")
+    assert not hits(towers(house, lf("r1", "range", "w3", 20, 30, depth=26), tall("t", "w3", 70), lf("r2", "range", "w3", 110, 30, depth=26)), "KIT-11")
+
+
+def test_kit11_a_tall_unit_in_the_corner_square_is_a_recessed_corner_unit_and_fine(house):
+    # the sink on the north wall, the range on the east wall, a counter filling the east wall's corner end
+    ret = lf("ret", "base-cabinet", "w2", 100, 44)
+    rng = lf("range", "range", "w2", 60, 30, depth=26)
+    sink = lf("sink", "sink", "w3", 80, 36)
+    assert not hits(towers(house, sink, tall("t", "w3", 0), ret, rng), "KIT-11")                    # at the end of the north wall
+    assert not hits(towers(house, sink, lf("cc", "base-cabinet", "w3", 0, 24), tall("t", "w2", 120), rng), "KIT-11")   # at the end of the east wall
+    # the same unit one step out from the corner stands between the two centers
+    (f,) = hits(towers(house, sink, lf("cc", "base-cabinet", "w3", 0, 24), tall("t", "w3", 30), ret, rng), "KIT-11", "WARN")
+    assert "between the sink on wall W3" in f["detail"] and "the range on wall W2" in f["detail"]
+    (f,) = hits(towers(house, sink, tall("t", "w2", 110), lf("cc", "base-cabinet", "w2", 134, 10), lf("cd", "base-cabinet", "w3", 0, 24), rng), "KIT-11", "WARN")
+    assert f["entities"][0] == "kitchen-t"
+
+
+def tagged_tall(name, tag, x, y):
+    """A 24 x 24 x 84 in unit against the north wall (back to it) placed by position, with another wall as its tag (as a scan has)."""
+    return free(name, "tall-cabinet", x, y, 24, 24, height=84, rotation=0, wall=f"kitchen-{tag}")
+
+
+def test_kit11_a_unit_in_the_corner_square_is_a_corner_unit_whichever_wall_it_is_tagged_to(house):
+    sink, rng = lf("sink", "sink", "w3", 80, 36), lf("range", "range", "w2", 60, 30, depth=26)
+    ret = lf("ret", "base-cabinet", "w2", 100, 36)                                    # x 144-168, y 100-136
+    for tag in ("w3", "w2"):
+        res = towers(house, sink, rng, ret, tagged_tall("t", tag, 156, 132))              # x 144-168, y 120-144: the corner square
+        assert not hits(res, "KIT-11"), tag
+
+
+def test_kit11_a_unit_flush_with_the_return_runs_front_line_but_outside_the_corner_square_is_between(house):
+    sink, rng = lf("sink", "sink", "w3", 80, 36), lf("range", "range", "w2", 60, 30, depth=26)
+    ret = lf("ret", "base-cabinet", "w2", 100, 44)                                    # x 144-168, y 100-144: the corner square is full
+    for tag in ("w3", "w2"):
+        res = towers(house, sink, rng, ret, tagged_tall("t", tag, 132, 132))              # x 120-144: touching the return run's front line
+        (f,) = hits(res, "KIT-11", "WARN")
+        assert f["entities"][0] == "kitchen-t" and "stands between the" in f["detail"], tag
+
+
+def test_kit11_runs_join_round_a_corner_only_where_the_pieces_at_the_corner_meet(house):
+    sink, rng = lf("sink", "sink", "w3", 80, 36), lf("range", "range", "w2", 60, 30, depth=26)
+    nothing_in_the_corner = [sink, tall("t", "w3", 40), rng]
+    assert not hits(towers(house, *nothing_in_the_corner), "KIT-11")
+    assert hits(towers(house, *nothing_in_the_corner, lf("cc", "base-cabinet", "w3", 0, 24), lf("ret", "base-cabinet", "w2", 100, 44)), "KIT-11", "WARN")
+
+
+def test_kit11_an_island_and_a_wall_have_nothing_between_them(house):
+    res = towers(house, free("isl", "island", 84, 70, 80, 36), free("sink", "sink", 66, 70, 30, 22), tall("t", "w3", 70),
+                 lf("range", "range", "w3", 110, 30, depth=26))
+    assert not hits(res, "KIT-11")
+    # opposite walls with nothing joining them (a galley) have none either
+    assert not hits(towers(house, lf("sink", "sink", "w3", 60, 36), tall("t", "w1", 110), lf("range", "range", "w1", 140, 28)), "KIT-11")
+    # but two centers on the wall with the tall unit between them do, whatever stands in the island
+    assert hits(towers(house, free("isl", "island", 84, 70, 80, 36), lf("sink", "sink", "w3", 20, 36), tall("t", "w3", 70),
+                       lf("range", "range", "w3", 110, 30, depth=26)), "KIT-11", "WARN")
+
+
+def test_kit11_a_tall_unit_outside_the_kitchen_scope_is_not_checked(house):
+    res = towers(house, lf("sink", "sink", "w3", 20, 36), tall("t", "w3", 70, zone="kitchen-eat"), lf("range", "range", "w3", 110, 30, depth=26))
+    assert not hits(res, "KIT-11")
+
+
+def test_kit11_an_unrecorded_height_is_a_skip_for_a_tall_cabinet_only(house):
+    base = [lf("sink", "sink", "w3", 20, 36), lf("range", "range", "w3", 110, 30, depth=26)]
+    unit = {k: v for k, v in tall("t", "w3", 70).items() if k != "height"}
+    (f,) = hits(towers(house, *base, unit), "KIT-11")
+    assert f["severity"] == "SKIP" and "its height isn't recorded" in f["detail"] and f["entities"][0] == "kitchen-t"
+    assert not hits(towers(house, *base, {**unit, "kind": "other"}), "KIT-11")            # not tall by kind: nothing to say
+
+
+def test_kit11_tolerance_note_within_one_inch_of_either_line_unless_taped(house):
+    base = lambda **kw: [lf("sink", "sink", "w3", 20, 36), tall("t", "w3", 70, **kw), lf("range", "range", "w3", 110, 30, depth=26)]
+    (f,) = hits(towers(house, *base(height=60.5)), "KIT-11", "WARN")
+    assert "within 1 in of the 60 in line" in f["detail"] and f["values"]["near_line_in"] == 60
+    (f,) = hits(towers(house, *base(depth=20.5)), "KIT-11", "WARN")
+    assert "within 1 in of the 20 in line" in f["detail"]
+    assert "tape check" not in hits(towers(house, *base(height=84)), "KIT-11", "WARN")[0]["detail"]
+    (f,) = hits(towers(house, *base(height=60.5), taped=True), "KIT-11", "WARN")
+    assert "tape check" not in f["detail"] and f["values"]["confidence"] == "H"
+
+
+# ---- KIT-12, seating
+# An island 36 deep centred at (84, 80): its south edge is y = 62 and its seats sit south of it, their centres 8 in out.
+
+def stool(name, x, y=54, kind="stool", **kw):
+    return {"id": f"kitchen-{name}", "kind": kind, "position": [x, y], "width": 16, "depth": 16, "height": 26, **kw}
+
+
+def seat_island(height=36, width=72, overhang=None, **kw):
+    fx = free("isl", "island", 84, 80, width, 36, height=height, **kw)
+    if overhang is not None:
+        fx["overhang"] = overhang
+    return fx
+
+
+def seats_in(house, fixtures, objects):
+    def change(d):
+        d["fixtures"], d["objects"] = list(fixtures), list(objects)
+    edit_yaml(house / KITCHEN, change)
+    return run(house)
+
+
+THREE = [stool("s1", 60), stool("s2", 84), stool("s3", 108)]
+
+
+def test_kit12_each_seat_needs_24_in_of_the_edge(house):
+    assert not hits(seats_in(house, [seat_island(overhang={"s": 15})], THREE), "KIT-12")                     # 72 in / 3 = 24 in
+    (f,) = hits(seats_in(house, [seat_island(width=60, overhang={"s": 15})], THREE), "KIT-12", "WARN")
+    assert f["detail"] == "The island's south side seats 3 in 60 in, 20 in each; allow 24 in per seat."
+    assert f["entities"] == ["kitchen-isl", "kitchen-s1", "kitchen-s2", "kitchen-s3"] and f["source"].startswith("NKBA")
+    assert f["values"]["seats"] == 3 and f["values"]["edge_in"] == 60 and f["values"]["each_in"] == 20 and f["values"]["side"] == "south"
+    assert not hits(seats_in(house, [seat_island(width=60, overhang={"s": 15})], THREE[:2]), "KIT-12")      # 30 each
+    assert not hits(seats_in(house, [seat_island(overhang={"s": 15})], []), "KIT-12")                         # no seats, nothing to check
+
+
+def test_kit12_width_tolerance_note_unless_taped(house):
+    # the note compares the edge's whole length with the seats times 24 in (here 72), not each seat's share
+    assert "tape check" not in hits(seats_in(house, [seat_island(width=70.5, overhang={"s": 15})], THREE), "KIT-12", "WARN")[0]["detail"]
+    island = seat_island(width=71.5, overhang={"s": 15})
+    (f,) = hits(seats_in(house, [island], THREE), "KIT-12", "WARN")                                          # 71.5 in for three seats
+    assert "within 1 in of the 72 in line" in f["detail"] and f["values"]["near_line_in"] == 72 and f["values"]["confidence"] == "M"
+    taped = [{**o, "prov": TAPED} for o in THREE]
+    (f,) = hits(seats_in(house, [{**island, "prov": TAPED}], taped), "KIT-12", "WARN")
+    assert "tape check" not in f["detail"] and f["values"]["confidence"] == "H"
+    (f,) = hits(seats_in(house, [{**island, "prov": TAPED}], THREE), "KIT-12", "WARN")                         # the scanned seats pull it down
+    assert "tape check" in f["detail"]
+    (f,) = hits(seats_in(house, [seat_island(width=66, overhang={"s": 15})], THREE), "KIT-12", "WARN")        # 22 in: not within 1 in
+    assert "tape check" not in f["detail"]
+
+
+def test_kit12_a_seat_belongs_to_the_nearest_edge_of_the_nearest_surface_within_reach(house):
+    island = seat_island(overhang={"s": 15, "e": 15})
+    # a stool 32 in from the south edge is out of reach (24 in) and ignored: nothing seats on the island
+    assert not hits(seats_in(house, [island], [stool("far", 84, 30)]), "KIT-12")
+    assert not hits(seats_in(house, [island], [stool("s1", 84, 38)]), "KIT-12")                  # exactly 24 in away: a seat, 72 in for one
+    bare = seat_island()                                                                         # with no overhang recorded, a seat shows as a SKIP
+    assert hits(seats_in(house, [bare], [stool("s1", 84, 38)]), "KIT-12", "SKIP")
+    assert not hits(seats_in(house, [bare], [stool("s1", 84, 37)]), "KIT-12")                    # 25 in away: not at the island
+    # three stools off the east end (x 120) belong to the east edge, 36 in long; one 8 in off the south edge to the south edge
+    objects = [stool("e1", 128, 70), stool("e2", 128, 80), stool("e3", 128, 90), stool("s1", 60)]
+    (f,) = hits(seats_in(house, [island], objects), "KIT-12", "WARN")
+    assert "east side seats 3 in 36 in, 12 in each" in f["detail"]
+    assert set(f["entities"]) == {"kitchen-isl", "kitchen-e1", "kitchen-e2", "kitchen-e3"}
+    # a stool within reach of the island's south edge and of a table's west edge goes to the nearer, the table
+    table = {"id": "kitchen-table", "kind": "table", "position": [130, 28], "width": 60, "depth": 30, "height": 30}      # x 100-160, y 13-43
+    res = seats_in(house, [island], [table, stool("t1", 96, 40, kind="chair"), stool("t2", 96, 30, kind="chair")])           # t1: 22 in from the island
+    (f,) = hits(res, "KIT-12", "WARN")
+    assert f["detail"] == "The table's west side seats 2 in 30 in, 15 in each; allow 24 in per seat."
+    assert f["entities"] == ["kitchen-table", "kitchen-t1", "kitchen-t2"]
+
+
+def test_kit12_seats_count_whatever_their_zone_and_kind_but_only_seating_kinds(house):
+    objects = [stool("s1", 60, zone="kitchen-eat"), stool("s2", 84, kind="chair"), stool("s3", 108, kind="bench"),
+               stool("s4", 90, kind="barstool"), stool("s5", 70, kind="bar-stool"), stool("lamp", 30, kind="lamp")]
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": 15})], objects), "KIT-12", "WARN")            # the lamp is within reach, but no seat
+    assert "seats 5 in 72 in" in f["detail"] and "kitchen-lamp" not in f["entities"]
+
+
+def test_kit12_tables_and_desks_are_surfaces_and_their_knee_space_is_not_checked(house):
+    table = {"id": "kitchen-table", "kind": "table", "position": [120, 80], "width": 60, "depth": 36, "height": 30}      # long edges y = 62 and y = 98
+    chairs = [stool("c1", 105, 54, "chair"), stool("c2", 120, 54, "chair"), stool("c3", 135, 54, "chair"), stool("c4", 112, 106, "chair")]
+    res = seats_in(house, [], [table, *chairs])
+    (f,) = hits(res, "KIT-12", "WARN")
+    assert f["detail"] == "The table's south side seats 3 in 60 in, 20 in each; allow 24 in per seat."
+    assert not hits(res, "KIT-12", "SKIP")
+    desk = {**table, "id": "kitchen-desk", "kind": "writing-desk"}
+    assert hits(seats_in(house, [], [desk, *chairs]), "KIT-12", "WARN")
+
+
+def test_kit12_a_chair_at_a_table_outside_the_kitchen_zone_is_not_counted_at_a_nearby_island(house):
+    island = seat_island(width=60, overhang={"s": 15})                                  # three 20-in seats would be one too many
+    table = {"id": "kitchen-table", "kind": "table", "position": [84, 36], "width": 72, "depth": 28, "height": 30, "zone": "kitchen-eat"}
+    chairs = [stool(f"c{i}", x, 54, "chair") for i, x in enumerate((60, 84, 108))]      # 4 in from the table's edge, 8 in from the island's
+    assert not hits(seats_in(house, [island], [table, *chairs]), "KIT-12")
+    assert hits(seats_in(house, [island], chairs), "KIT-12", "WARN")                     # with no table at all they are at the island
+    in_kitchen = {**table, "zone": "kitchen-cook"}
+    assert hits(seats_in(house, [island], [in_kitchen, *chairs]), "KIT-12", "WARN")      # a table in the kitchen is checked, not the island
+
+
+def test_kit12_a_counter_fixture_is_a_surface_on_its_front_edge_only(house):
+    counter = lf("bar", "counter", "w3", 20, 72, height=42, overhang={"s": 12})
+    stools = [stool("s1", 70, 112), stool("s2", 100, 112)]                              # 8 in south of the front edge (y 120)
+    assert not hits(seats_in(house, [counter], stools), "KIT-12")
+    (f,) = hits(seats_in(house, [{**counter, "overhang": {"s": 11}}], stools), "KIT-12", "WARN")
+    assert "has 11 in of knee space" in f["detail"] and "42 in top needs 12 in" in f["detail"]
+    # a stool behind the counter, against the wall, belongs to no edge there
+    assert not hits(seats_in(house, [counter], [stool("back", 70, 140)]), "KIT-12")
+
+
+# ---- KIT-12, knee space
+
+def test_kit12_a_missing_overhang_is_a_skip_naming_the_side(house):
+    (f,) = hits(seats_in(house, [seat_island()], THREE[:2]), "KIT-12")
+    assert f["severity"] == "SKIP" and f["detail"] == ("The island's knee space on its south side isn't recorded (its overhang), so the seating "
+                                                       "there can't be checked for knee room; tape the overhang on that side to settle it.")
+    assert f["entities"] == ["kitchen-isl", "kitchen-s1", "kitchen-s2"] and f["values"] == {"missing": "overhang", "side": "south"}
+    # an overhang recorded for another side doesn't help
+    assert hits(seats_in(house, [seat_island(overhang={"n": 15})], THREE[:2]), "KIT-12", "SKIP")
+    assert not hits(seats_in(house, [seat_island(overhang={"s": 15})], THREE[:2]), "KIT-12")
+
+
+@pytest.mark.parametrize("height,need", [(30, 18), (36, 15), (42, 12)])
+def test_kit12_knee_depth_is_18_in_at_30_15_in_at_36_and_12_in_at_42(house, height, need):
+    two = THREE[:2]
+    assert not hits(seats_in(house, [seat_island(height, overhang={"s": need})], two), "KIT-12")
+    assert not hits(seats_in(house, [seat_island(height, overhang={"s": need + 5})], two), "KIT-12")
+    (f,) = hits(seats_in(house, [seat_island(height, overhang={"s": need - 2})], two), "KIT-12", "WARN")
+    assert f["detail"] == (f"The island's south side has {need - 2} in of knee space (its overhang); seating at a {height} in top needs "
+                           f"{need} in.")
+    assert f["values"]["overhang_in"] == need - 2 and f["values"]["needs_in"] == need and f["values"]["surface_height_in"] == height
+    (f,) = hits(seats_in(house, [seat_island(height, overhang={"s": need - 0.5})], two), "KIT-12", "WARN")
+    assert "within 1 in of the" in f["detail"]
+
+
+@pytest.mark.parametrize("top,height,need", [(31, 30, 18), (32.9, 30, 18), (34, 36, 15), (35, 36, 15), (38, 36, 15), (40, 42, 12), (45, 42, 12),
+                                             (27, 30, 18), (33, 36, 15), (39, 42, 12)])
+def test_kit12_the_entry_nearest_the_top_height_is_used_and_a_tie_takes_the_higher_one(house, top, height, need):
+    two = THREE[:2]
+    assert not hits(seats_in(house, [seat_island(top, overhang={"s": need})], two), "KIT-12")
+    assert hits(seats_in(house, [seat_island(top, overhang={"s": need - 1.5})], two), "KIT-12", "WARN")[0]["values"]["surface_height_in"] == height
+
+
+def test_kit12_a_fixture_with_no_height_counts_as_counter_height(house):
+    island = {k: v for k, v in seat_island(overhang={"s": 14}).items() if k != "height"}
+    (f,) = hits(seats_in(house, [island], THREE[:2]), "KIT-12", "WARN")
+    assert "seating at a 36 in top needs 15 in" in f["detail"]
+    assert not hits(seats_in(house, [{**island, "overhang": {"s": 15}}], THREE[:2]), "KIT-12")
+
+
+def test_kit12_a_mount_height_adds_to_the_top(house):
+    island = seat_island(30, overhang={"s": 16}, mount_height=6)                          # top at 36 in
+    assert not hits(seats_in(house, [island], THREE[:2]), "KIT-12")
+
+
+def test_kit12_knee_space_tolerance_note_unless_the_overhang_is_taped(house):
+    two = THREE[:2]
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": 14.5})], two), "KIT-12", "WARN")
+    assert "within 1 in of the 15 in line" in f["detail"] and f["values"]["confidence"] == "M"
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": measured(14.5)})], two), "KIT-12", "WARN")      # a taped value of its own
+    assert "tape check" not in f["detail"] and f["values"]["confidence"] == "H"
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": measured(14.5, conf="M")})], two), "KIT-12", "WARN")
+    assert "tape check" in f["detail"]
+    assert "tape check" not in hits(seats_in(house, [seat_island(overhang={"s": 12})], two), "KIT-12", "WARN")[0]["detail"]
+
+
+def test_kit12_a_tape_check_of_the_overhang_replaces_the_recorded_value(house):
+    def tape(value):
+        edit_yaml(house / "measurements/tape-sample-1.yaml",
+                  lambda d: d["checks"].append({"id": "c9", "target": "kitchen-isl.overhang.s", "value": value}))
+    tape(10)
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": 20})], THREE[:2]), "KIT-12", "WARN")
+    assert "has 10 in of knee space" in f["detail"] and f["values"]["confidence"] == "H" and "tape check" not in f["detail"]
+    res = seats_in(house, [seat_island()], THREE[:2])                                       # nothing recorded in the room file: the tape is the overhang
+    assert not hits(res, "KIT-12", "SKIP") and hits(res, "KIT-12", "WARN")
+
+
+# ---- KIT-12, behind the seats
+
+def sideboard(clear, **kw):
+    """A 60 in wide piece whose north face is `clear` in south of the island's south edge (y = 62)."""
+    return {"id": "kitchen-sideboard", "kind": "sideboard", "position": [84, 62 - clear - 6], "width": 60, "depth": 12, "height": 36, **kw}
+
+
+@pytest.mark.parametrize("clear,warns", [(46, False), (44, False), (40, False), (36, False), (35.9, True), (34, True), (32, True), (30, True), (20, True)])
+def test_kit12_behind_the_seats_needs_36_in_to_edge_past(house, clear, warns):
+    res = seats_in(house, [seat_island(overhang={"s": 15})], [*THREE[:2], sideboard(clear)])
+    assert bool(hits(res, "KIT-12", "WARN")) is warns
+    assert not hits(res, "KIT-12", "ERROR")
+
+
+def test_kit12_the_text_says_what_each_line_allows_between_32_and_44(house):
+    def says(clear, rules=None):
+        res = seats_in(house, [seat_island(overhang={"s": 15})], [*THREE[:2], sideboard(clear)])
+        return hits(res, "KIT-12", "WARN")[0]
+    f = says(34)
+    assert f["detail"] == ("Behind the stools at the island's south side there's 34 in to the sideboard: enough if no one passes behind (32 in), short of 36 in "
+                           "to edge past and 44 in to walk past.")
+    assert f["values"]["behind_in"] == 34 and f["values"]["needs_in"] == 36 and f["values"]["behind_default"] == "edge_past"
+    assert f["entities"] == ["kitchen-isl", "kitchen-s1", "kitchen-s2", "kitchen-sideboard"]          # what limits it is named too
+    assert says(32)["detail"].endswith("enough if no one passes behind (32 in), short of 36 in to edge past and 44 in to walk past.")
+    assert "short of even the 32 in needed where no one passes behind" in says(30)["detail"]
+
+
+def test_kit12_behind_default_picks_the_line_and_is_a_studio_choice(house, tmp_path):
+    rule = next(r for r in yaml.safe_load((ENGINE_ROOT / "rules/kitchen.yaml").read_text())["rules"] if r["id"] == "KIT-12")
+    assert rule["behind_default"] == "edge_past" and rule["behind_default_source"] == "studio" and rule["seat_reach_in_source"] == "studio"
+    objects = [*THREE[:2], sideboard(40)]
+    fixtures = [seat_island(overhang={"s": 15})]
+    edit_yaml(house / KITCHEN, lambda d: d.update(fixtures=fixtures, objects=objects))
+    assert not hits(run(house), "KIT-12")
+    walk = rules_with(tmp_path, "KIT-12", behind_default="walk_past")
+    (f,) = hits(run(house, rules_dir=walk), "KIT-12", "WARN")
+    assert f["detail"].endswith("there's 40 in to the sideboard: enough if no one passes behind (32 in) or to edge past (36 in), short of 44 in to walk past.")
+    assert f["values"]["needs_in"] == 44
+    (tmp_path / "q").mkdir()
+    assert not hits(run(house, rules_dir=rules_with(tmp_path / "q", "KIT-12", behind_default="no_traffic")), "KIT-12")
+
+
+def test_kit12_what_counts_behind_the_seats(house):
+    two = THREE[:2]
+    island = seat_island(overhang={"s": 15})
+    # a wall: an island 34 in from the south wall
+    wall = free("isl", "island", 84, 52, 72, 36, overhang={"s": 15})                      # south edge y = 34
+    res = seats_in(house, [wall], [stool("s1", 60, 26), stool("s2", 84, 26)])
+    (f,) = hits(res, "KIT-12", "WARN")
+    assert "there's 34 in" in f["detail"]
+    # a floor-standing fixture and a non-seating object count; a wall cabinet hung above, a seat and a thin sliver do not
+    cab = free("cab", "base-cabinet", 84, 22, 60, 24, height=36)                           # north face at y = 34: 28 in behind
+    (f,) = hits(seats_in(house, [island, cab], two), "KIT-12", "WARN")
+    assert "there's 28 in" in f["detail"]
+    hung = free("hung", "wall-cabinet", 84, 22, 60, 24, height=30, mount_height=54)
+    assert not hits(seats_in(house, [island, hung], two), "KIT-12")
+    assert not hits(seats_in(house, [island], [*two, stool("chair", 84, 20, "chair")]), "KIT-12")      # a seat is no obstacle
+    beside = {**sideboard(20), "position": [30, 36], "width": 20}                          # off to the side of the stretch the seats use
+    assert not hits(seats_in(house, [island], [*two, beside]), "KIT-12")
+    sliver = {**sideboard(20), "width": 4, "position": [60, 36]}                           # a 4 in wide intrusion is below the 6 in overlap
+    assert not hits(seats_in(house, [island], [*two, sliver]), "KIT-12")
+    thin = {**sideboard(20), "width": 8, "position": [60, 36]}
+    assert hits(seats_in(house, [island], [*two, thin]), "KIT-12", "WARN")
+
+
+def test_kit12_behind_tolerance_note_unless_taped(house):
+    objects = [*THREE[:2], sideboard(35.5)]
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": 15})], objects), "KIT-12", "WARN")
+    assert "within 1 in of the 36 in line" in f["detail"] and f["values"]["near_line_in"] == 36
+    taped = [{**o, "prov": TAPED} for o in objects]
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": 15}, prov=TAPED)], taped), "KIT-12", "WARN")
+    assert "tape check" not in f["detail"]
+
+
+def test_kit12_and_the_other_new_rules_give_the_sample_house_what_the_brief_expects():
+    res = run(SAMPLE)
+    assert not hits(res, "KIT-09") and not hits(res, "KIT-11")
+    (f,) = hits(res, "KIT-12")
+    assert f["severity"] == "SKIP" and "island's knee space on its south side" in f["detail"] and f["entities"] == ["kitchen-island", "kitchen-stool-1", "kitchen-stool-2"]
+    (f,) = hits(res, "KIT-10")
+    assert f["severity"] == "WARN" and "from the fridge on wall W2" in f["detail"] and "to the sink on wall W3" in f["detail"] and "over the 9 ft maximum" in f["detail"]
+
+
+def test_the_new_rules_never_give_an_error_and_name_things_without_ids(house, capsys):
+    lay(house, lf("sink", "sink", "w3", 60, 36), dwf(136), tall("t", "w2", 10), free("isl", "island", 84, 60, 60, 36))
+    assert cr.main([str(house), "--room", "kitchen"]) == 0
+    out = capsys.readouterr().out
+    assert "kitchen-" not in out.replace("# room: kitchen", "").replace("# kitchen:", "")
+    res = run(house)
+    assert not [h for h in res["findings"] if h["rule"] in ("KIT-09", "KIT-10", "KIT-11", "KIT-12") and h["severity"] in ("ERROR", "INFO")]
+
+
 # ---- landing rules, round 2 of review: unknown handle sides, levels, tolerances, defaults, scope
 
 FR_NONE = {}                                                            # no door block: the handle side isn't recorded
@@ -2530,7 +3426,8 @@ def test_the_no_sink_skip_mentions_the_scan_only_for_a_scanned_room(house):
     edit_yaml(house / KITCHEN, lambda d: d.__setitem__("prov", {**d["prov"], "src": TAPE, "ref": "ev-tape-sample"}))
     res = lay(house, lf("c", "base-cabinet", "w3", 0, 60))
     (f,) = hits(res, "KIT-07", "SKIP")
-    assert f["detail"] == "No sink is recorded in the kitchen, so the sink landing area (KIT-07) and the prep area (KIT-08) weren't checked."
+    assert f["detail"] == ("No sink is recorded in the kitchen, so the sink landing area (KIT-07), the prep area (KIT-08), the dishwasher's "
+                           "distance to the sink (KIT-09) and the work triangle (KIT-10) weren't checked.")
 
 
 def test_a_sink_outside_the_kitchen_zone_is_not_a_kitchen_sink(house):
@@ -2610,6 +3507,12 @@ def test_a_microwave_with_counter_below_it_but_too_little_reports_that_too(house
     res = lay(house, lf("c", "base-cabinet", "w3", 0, 10), lf("mw", "microwave", "w3", 0, 20, depth=16, height=12, mount_height=54))
     (f,) = hits(res, "KIT-15", "WARN")
     assert f["values"]["above_or_below_in"] == 10 and "10 in of counter above or below it" in f["detail"]
+
+
+@pytest.mark.parametrize("value,text", [(48, "4 ft"), (40, "3 ft 4 in"), (6, "6 in"), (110.15, "about 9 ft 2 in"), (143.6, "about 12 ft"),
+                                        (110, "9 ft 2 in"), (5.5, "about 6 in")])
+def test_feet_and_inches_text_gives_whole_inches_and_says_about_for_a_fraction(value, text):
+    assert cr.ftin(value) == text
 
 
 # ---- landing rules, round 3 of review
@@ -2712,6 +3615,428 @@ def test_findings_values_dump_as_plain_yaml(house):
     assert all(type(v) in (int, float, str, bool, type(None), list, dict) for f in res["findings"] for v in f["values"].values())
 
 
+# ---- review round 1 of KIT-09 to KIT-12
+
+def test_kit10_sink_and_cooktop_set_into_one_island_edge_have_a_leg_along_it_that_cuts_nothing(house):
+    isl = free("isl", "island", 84, 72, 80, 36)                                          # long edges at y = 54 and y = 90, x 44-124
+    res = lay(house, isl, free("sink", "sink", 52, 62, 30, 22), free("ct", "cooktop", 116, 62, 30, 22),
+              lf("fridge", "refrigerator", "w2", 14, 36, depth=30, height=70))
+    assert not [h for h in hits(res, "KIT-10", "WARN") if "through_in" in h["values"]]       # the 64 in leg lies on the south edge
+    res = lay(house, isl, free("sink", "sink", 52, 62, 30, 22), free("ct", "cooktop", 116, 82, 30, 22),
+              lf("fridge", "refrigerator", "w2", 14, 36, depth=30, height=70))                # opposite edges: the leg crosses the island
+    assert [h for h in hits(res, "KIT-10", "WARN") if "through_in" in h["values"]]
+
+
+def test_kit10_an_island_scanned_as_two_boxes_is_one_island_with_one_warn_for_the_union(house):
+    common = [lf("sink", "sink", "w3", 12, 36), lf("range", "range", "w3", 100, 30), lf("fridge", "refrigerator", "w2", 0, 36, depth=30, height=70)]
+    one = lay(house, *common, free("isl", "island", 138, 70, 36, 24))
+    two = lay(house, *common, free("isl", "island", 138, 64, 36, 12), free("isl2", "island", 138, 76, 36, 12))   # 12 in each, 24 in together
+    cut = lambda res: [h for h in hits(res, "KIT-10", "WARN") if "through_in" in h["values"]]
+    (a,), (b,) = cut(one), cut(two)
+    assert a["values"]["through_in"] == pytest.approx(24) and b["values"]["through_in"] == pytest.approx(24)
+    assert b["entities"] == ["kitchen-fridge", "kitchen-isl", "kitchen-isl2", "kitchen-sink"]
+    assert not cut(lay(house, *common, free("isl", "island", 138, 64, 36, 12), free("isl2", "island", 138, 86, 36, 12)))   # not touching
+
+
+@pytest.mark.parametrize("stools", [(56, 79, 108), (60, 84, 108)])
+@pytest.mark.parametrize("width,overhang", [(72, 15), (60, 15), (72, 12)])
+def test_kit12_an_island_scanned_as_two_boxes_gives_the_result_of_one_box(house, stools, width, overhang):
+    seats = [stool(f"s{i}", x) for i, x in enumerate(stools)]
+    left, right = 84 - width / 4, 84 + width / 4
+    one = seat_island(width=width, overhang={"s": overhang})
+    two = [free("isl", "island", left, 80, width / 2, 36, overhang={"s": overhang}),
+           free("isl2", "island", right, 80, width / 2, 36, overhang={"s": overhang})]
+    keep = lambda res: [(h["severity"], h["detail"], h["values"]) for h in hits(res, "KIT-12")]
+    assert keep(seats_in(house, two, seats)) == keep(seats_in(house, [one], seats))
+
+
+def test_kit12_surfaces_are_the_listed_table_and_desk_kinds_not_any_name_containing_table(house):
+    def chairs_at(kind):
+        table = {"id": "kitchen-tb", "kind": kind, "position": [120, 80], "width": 40, "depth": 28, "height": 30}      # south edge y = 66
+        return seats_in(house, [], [table, stool("c1", 106, 60, "chair"), stool("c2", 134, 60, "chair"), stool("c3", 120, 60, "chair")])
+    for kind in ("dining-table", "kitchen-table", "bar-table", "desk", "table"):
+        assert hits(chairs_at(kind), "KIT-12", "WARN"), kind
+    for kind in ("side-table", "end-table", "coffee-table", "console-table", "night-table", "tablecloth"):
+        assert not hits(chairs_at(kind), "KIT-12"), kind
+
+
+def test_kit11_a_cabinet_reaching_beyond_the_corner_square_is_between_and_one_inside_it_is_not(house):
+    sink, rng = lf("sink", "sink", "w3", 80, 36), lf("range", "range", "w2", 60, 30, depth=26)
+    ret = lf("ret", "base-cabinet", "w2", 100, 36)
+    assert not hits(towers(house, sink, rng, ret, tall("t", "w3", 0)), "KIT-11")                      # 24 in: the corner square
+    assert not hits(towers(house, sink, rng, ret, tall("t", "w3", 0, width=25)), "KIT-11")            # within join_gap_in of it
+    (f,) = hits(towers(house, sink, rng, ret, tall("t", "w3", 0, width=48)), "KIT-11", "WARN")        # 48 in: reaches 24 in beyond it
+    assert f["entities"][0] == "kitchen-t"
+
+
+def test_kit11_a_wall_oven_in_its_tall_cabinet_is_part_of_the_tower_one_warn(house):
+    sink, rng = lf("sink", "sink", "w3", 20, 36), lf("range", "range", "w3", 110, 30, depth=26)
+    cabinet = tall("t", "w3", 70, width=30)
+    oven = lf("oven", "wall-oven", "w3", 73, 24, height=30, mount_height=30)
+    (f,) = hits(towers(house, sink, rng, cabinet, oven), "KIT-11", "WARN")
+    assert f["entities"][0] == "kitchen-t"
+    (g,) = hits(towers(house, sink, rng, oven), "KIT-11", "WARN")                                   # on its own it is the tower
+    assert g["entities"][0] == "kitchen-oven"
+
+
+@pytest.mark.parametrize("kind", ["tall-cabinet", "pantry", "freezer"])
+def test_kit11_an_unrecorded_height_is_a_skip_for_a_tall_cabinet_a_pantry_and_a_freezer(house, kind):
+    unit = {k: v for k, v in {**tall("t", "w3", 70), "kind": kind}.items() if k != "height"}
+    res = towers(house, lf("sink", "sink", "w3", 20, 36), unit, lf("range", "range", "w3", 110, 30, depth=26))
+    (f,) = hits(res, "KIT-11")
+    assert f["severity"] == "SKIP" and f["values"] == {"missing": "height"}
+
+
+def test_kit09_the_nearest_neighbour_on_a_side_is_the_one_reported(house):
+    ret = lf("ret", "base-cabinet", "w2", 70, 44)                                  # x 144-168: its front line is 20 in from the dishwasher
+    pen = free("pen", "peninsula", 134, 105, 12, 30)                               # x 128-140, y 90-120: 4 in from it, reaching the door strip
+    base = [lf("sink", "sink", "w3", 100, 30), dwf(44)]                            # the dishwasher is x 100-124
+    for order in ((ret, pen), (pen, ret)):
+        (f,) = hits(lay(house, *base, *order), "KIT-09", "WARN")
+        assert f["values"]["standing_in"] == pytest.approx(4) and f["entities"] == ["kitchen-dw", "kitchen-pen"]
+
+
+def test_kit12_behind_the_seats_only_the_stretch_the_seats_use_counts(house):
+    island = seat_island(overhang={"s": 15})                                      # x 48-120
+    far = {"id": "kitchen-sideboard", "kind": "sideboard", "position": [114, 42], "width": 12, "depth": 12, "height": 36}     # y 36-48, x 108-120
+    assert not hits(seats_in(house, [island], [stool("s1", 60), stool("s2", 84), far]), "KIT-12")      # the stools use x 52-92
+    assert hits(seats_in(house, [island], [stool("s1", 60), stool("s2", 112), far]), "KIT-12", "WARN")  # one is in front of it
+
+
+def test_kit12_behind_names_what_limits_it_and_takes_its_confidence(house):
+    island = {**seat_island(overhang={"s": 15}), "prov": TAPED}
+    seats = [{**s, "prov": TAPED} for s in THREE[:2]]
+    board = {**sideboard(34), "prov": TAPED}
+    (f,) = hits(seats_in(house, [island], [*seats, board]), "KIT-12", "WARN")
+    assert f["values"]["confidence"] == "H" and "to the sideboard" in f["detail"] and f["entities"][-1] == "kitchen-sideboard"
+    (f,) = hits(seats_in(house, [island], [*seats, sideboard(34)]), "KIT-12", "WARN")                  # a scanned sideboard pulls it down
+    assert f["values"]["confidence"] == "M" and "tape check" not in f["detail"]
+    (f,) = hits(seats_in(house, [island], [*seats, sideboard(35.5)]), "KIT-12", "WARN")
+    assert "tape check" in f["detail"]
+    res = seats_in(house, [island], seats)                                                             # nothing behind but the wall
+    assert not [h for h in hits(res, "KIT-12", "WARN") if "to the sideboard" in h["detail"]]
+
+
+def test_kit12_a_hinted_name_reads_the_side_before_the_name(house):
+    counter = lf("bar", "counter", "w3", 20, 72, height=42, overhang={"s": 11})
+    (f,) = hits(seats_in(house, [counter, lf("range", "range", "w3", 100, 30)], [stool("s1", 70, 112), stool("s2", 100, 112)]), "KIT-12", "WARN")
+    assert "south side of the counter on wall W3" in f["detail"] and "'s south side" not in f["detail"]
+
+
+def test_kit12_a_bad_behind_default_or_knee_key_is_a_rules_file_error_at_load(house, tmp_path):
+    for change in ({"behind_default": "sprint"}, {"knee_depth_by_surface_height_in": {"tall": 12}},
+                   {"behind_seat_in": {}}):
+        rules = rules_with(tmp_path, "KIT-12", **change)
+        with pytest.raises(cr.DataError, match="KIT-12") as err:
+            cr.load_rules(rules)
+        assert "internal error" not in str(err.value)
+    assert cr.main([str(house), "--rules", str(rules_with(tmp_path, "KIT-12", behind_default="sprint"))]) == 2
+
+
+@pytest.mark.parametrize("value,text", [(0.5, "about 1 in"), (12.5, "about 1 ft 1 in"), (24.5, "about 2 ft 1 in"), (1.5, "about 2 in")])
+def test_ftin_rounds_half_up_not_to_even(value, text):
+    assert cr.ftin(value) == text
+
+
+def test_kit10_the_total_has_an_upper_limit_tape_note_only_when_it_is_over_the_line_and_within_the_tolerance(house, tmp_path):
+    legs = the_legs(0, 66, 24)
+    total = sum(legs)
+    tri(house)
+    near = run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=total - 0.5))
+    (f,) = hits(near, "KIT-10", "WARN")
+    assert "within 1 in of the" in f["detail"] and "tape check" in f["detail"]
+    far = run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=total - 2))
+    assert "tape check" not in hits(far, "KIT-10", "WARN")[0]["detail"]
+    assert not hits(run(house, rules_dir=rules_with(tmp_path, "KIT-10", max_sum_in=total + 0.5)), "KIT-10", "WARN")
+
+
+def test_kit09_to_kit12_read_their_values_from_the_rules_file(house, tmp_path):
+    def rules(rule_id, **changes):
+        sub = tmp_path / f"{rule_id}-{'-'.join(changes)}"
+        sub.mkdir()
+        return rules_with(sub, rule_id, **changes)
+    # KIT-09: the distance and the standing space
+    far = [lf("sink", "sink", "w3", 60, 36), dwf(96 + 20)]                                             # 20 in from the sink
+    assert not hits(lay(house, *far), "KIT-09") and hits(run(house, rules_dir=rules("KIT-09", max_distance_to_sink_in=10)), "KIT-09", "WARN")
+    ret = [lf("sink", "sink", "w3", 100, 30), dwf(44), lf("ret", "base-cabinet", "w2", 70, 44)]       # 20 in of standing space
+    lay(house, *ret)
+    assert hits(run(house), "KIT-09", "WARN") and not hits(run(house, rules_dir=rules("KIT-09", min_standing_space_in=19)), "KIT-09")
+    # KIT-11: the tall and full-depth lines
+    lay(house, lf("sink", "sink", "w3", 20, 36), tall("t", "w3", 70), lf("range", "range", "w3", 110, 30, depth=26))
+    assert hits(run(house), "KIT-11", "WARN")
+    assert not hits(run(house, rules_dir=rules("KIT-11", tall_min_in=90)), "KIT-11")
+    assert not hits(run(house, rules_dir=rules("KIT-11", full_depth_min_in=30)), "KIT-11")
+    # KIT-12: width per seat, the knee table, the reach
+    edit_yaml(house / KITCHEN, lambda d: d.update(fixtures=[seat_island(width=60, overhang={"s": 15})], objects=list(THREE)))
+    assert hits(run(house), "KIT-12", "WARN") and not hits(run(house, rules_dir=rules("KIT-12", width_per_seat_in=20)), "KIT-12")
+    edit_yaml(house / KITCHEN, lambda d: d.update(fixtures=[seat_island(overhang={"s": 12})], objects=list(THREE[:2])))
+    assert hits(run(house), "KIT-12", "WARN") and not hits(run(house, rules_dir=rules("KIT-12", knee_depth_by_surface_height_in={36: 12})), "KIT-12")
+    edit_yaml(house / KITCHEN, lambda d: d.update(fixtures=[seat_island(width=60, overhang={"s": 15})], objects=[stool(f"s{i}", x, 40) for i, x in enumerate((60, 84, 108))]))
+    assert hits(run(house), "KIT-12", "WARN")                                                           # the stools are 22 in from the edge
+    assert not hits(run(house, rules_dir=rules("KIT-12", seat_reach_in=10)), "KIT-12")
+
+
+def test_kit10_a_corner_fridge_has_the_same_front_point_whichever_wall_it_is_tagged_to(house, tmp_path):
+    rules = rules_with(tmp_path, "KIT-10", max_sum_in=10)
+    got = []
+    for tag in ("kitchen-w3", "kitchen-w2", "kitchen-w1"):
+        lay(house, lf("sink", "sink", "w3", 60, 36), lf("range", "range", "w3", 100, 30),
+            free("fridge", "refrigerator", 150, 129, 36, 30, height=70, wall=tag))        # x 132-168, y 114-144: against the north wall
+        got.append(add_up(run(house, rules_dir=rules)))
+    for g in got[1:]:
+        assert g["refrigerator_to_sink_in"] == pytest.approx(got[0]["refrigerator_to_sink_in"], abs=0.01)
+    assert got[0]["refrigerator_to_sink_in"] == pytest.approx(math.dist((150, 114), (90, 120)), abs=0.01)    # the south-facing front
+
+
+def test_kit12_a_union_takes_the_smallest_overhang_of_the_boxes_on_the_edge_and_ignores_boxes_behind(house):
+    front = free("a", "island", 84, 80, 72, 36, overhang={"s": 15})                      # y 62-98, x 48-120
+    behind = free("b", "island", 84, 116, 72, 36, overhang={"s": 5})                     # y 98-134: its south side is inside the union
+    two = THREE[:2]
+    assert not hits(seats_in(house, [behind, front], two), "KIT-12")                       # only the box on the edge speaks for it
+    halves = [free("l", "island", 66, 80, 36, 36, overhang={"s": 15}), free("r", "island", 102, 80, 36, 36, overhang={"s": 11})]
+    (f,) = hits(seats_in(house, halves, two), "KIT-12", "WARN")                          # both are on the edge: the worse one
+    assert f["values"]["overhang_in"] == 11
+
+
+def test_kit12_two_islands_are_told_apart_even_when_one_is_scanned_as_two_boxes(house):
+    halves = [free("l", "island", 66, 80, 36, 36, overhang={"s": 11}), free("r", "island", 102, 80, 36, 36, overhang={"s": 11})]
+    other = free("far", "island", 145, 125, 30, 30, overhang={"s": 15})
+    (f,) = hits(seats_in(house, [*halves, other], THREE[:2]), "KIT-12", "WARN")
+    assert not f["detail"].startswith("The island's")
+
+
+def test_kit12_something_overlapping_the_edge_behind_the_seats_gives_no_clear_space_not_a_negative(house):
+    (f,) = hits(seats_in(house, [seat_island(overhang={"s": 15})], [*THREE[:2], sideboard(-3)]), "KIT-12", "WARN")
+    assert f["values"]["behind_in"] == 0
+
+
+def test_kit09_to_kit12_values_are_plain_python_numbers(house):
+    res = lay(house, lf("sink", "sink", "w3", 100, 30), dwf(44), lf("ret", "base-cabinet", "w2", 70, 44), tall("t", "w3", 40),
+              lf("range", "range", "w3", 0, 30, depth=26), lf("fridge", "refrigerator", "w2", 0, 36, depth=30, height=70),
+              seat_island(width=60, overhang={"s": 10}))
+    found = [h for h in res["findings"] if h["rule"] in ("KIT-09", "KIT-10", "KIT-11", "KIT-12")]
+    assert {h["rule"] for h in found} >= {"KIT-09", "KIT-10", "KIT-11"}
+    for h in found:
+        for key, v in h["values"].items():
+            assert type(v) in (int, float, str, bool, list, dict, type(None)), (h["rule"], key, type(v))
+
+
+# ---- review round 2 of KIT-09 to KIT-12
+
+def two_box_island(dy=0.0, rot=0.0, overhang=15, width=60, **kw):
+    """An island 120 in wide (x 12-132, y 62-98) scanned as two boxes; the east one `dy` in north and turned `rot` degrees."""
+    ov = {"overhang": {"s": overhang}} if overhang is not None else {}
+    return [free("isla", "island", 42, 80, width, 36, **ov, **kw), free("islb", "island", 102, 80 + dy, width, 36, rotation=rot, **ov, **kw)]
+
+
+@pytest.mark.parametrize("xs", [(25, 50, 73, 98, 121), (22, 46, 71, 95, 119), (30, 54, 74, 100, 124)])
+@pytest.mark.parametrize("dy,rot", [(0, 0), (1, 0), (0, 0.5), (0, 1.0), (1, 1.0), (1, -1.0), (0.5, -1.0), (-1, 1.0), (1, -0.5)])
+def test_kit12_scan_noise_between_two_boxes_gives_the_aligned_box_result(house, xs, dy, rot):
+    seats = [stool(f"s{i}", x) for i, x in enumerate(xs)]
+    got = hits(seats_in(house, two_box_island(dy, rot), seats), "KIT-12")
+    # five seats on 120 in: 24 in each, on one merged south side. A box turned the other way hides up to 0.3 in of its edge in the
+    # other box, so that case may be a WARN a hair short of 24 in each (never a split side, a SKIP or another side)
+    assert all(h["severity"] == "WARN" and h["values"]["side"] == "south" and h["values"]["seats"] == 5
+               and h["values"]["edge_in"] >= 119.5 for h in got), (dy, rot, got)
+    assert not got or rot < 0, (dy, rot)
+
+
+def test_kit12_a_step_between_boxes_wider_than_the_join_gap_is_two_sides(house):
+    res = seats_in(house, two_box_island(dy=3), [stool(f"s{i}", x) for i, x in enumerate((25, 50, 73, 98, 121))])
+    got = hits(res, "KIT-12", "WARN")
+    assert got and all("side seats" in h["detail"] for h in got)                                 # 60 in each for two or three seats: too tight
+
+
+def test_kit12_no_side_shorter_than_the_facing_overlap_takes_a_seat(house):
+    narrow = free("pen", "peninsula", 84, 80, 60, 4, overhang={"s": 15, "n": 15, "e": 15, "w": 15})       # 4 in deep: its ends are 4 in long
+    res = seats_in(house, [narrow], [stool("s1", 46, 80)])                                            # off the west end
+    assert not [h for h in hits(res, "KIT-12", "WARN") if "4 in" in h["detail"]]
+    assert all(h["values"].get("side") != "west" for h in hits(res, "KIT-12"))
+
+
+def test_kit12_a_seat_at_an_islands_corner_goes_to_the_side_it_faces(house):
+    island = free("isl", "island", 72, 80, 120, 36, overhang={"s": 15, "w": 15, "e": 15})               # x 12-132, y 62-98
+    seats = [stool(f"s{i}", x) for i, x in enumerate((10, 34, 58, 82, 106, 130))]                       # the end ones stand off the corners
+    res = seats_in(house, [island], seats)
+    (f,) = hits(res, "KIT-12")
+    assert f["severity"] == "WARN" and f["values"]["side"] == "south" and f["values"]["seats"] == 6 and f["values"]["each_in"] == 20
+    assert not [h for h in hits(res, "KIT-12") if h["values"].get("side") in ("west", "east")]
+
+
+def test_kit12_a_union_is_one_surface_when_boxes_touch_only_at_a_corner_without_a_hull(house):
+    a = free("a", "island", 60, 80, 36, 36, overhang={"s": 15})                                        # x 42-78, y 62-98
+    b = free("b", "island", 96, 116, 36, 36, overhang={"s": 15})                                       # x 78-114, y 98-134: touches at (78, 98)
+    house_, rooms = cr.load_model(SAMPLE)
+    room = {**rooms["kitchen"], "fixtures": [a, b], "objects": []}
+    ctx = cr.Ctx(room, {"kitchen": room}, cr.load_rules(ENGINE_ROOT / "rules"), house_, {}, 1.0)
+    (grp,) = cr.touching_groups(ctx, [a, b])
+    shape = cr.union_shape(ctx, grp)
+    assert shape.geom_type == "Polygon" and shape.area < ctx.shapes[a["id"]].convex_hull.union(ctx.shapes[b["id"]]).convex_hull.area - 100
+    assert shape.area >= ctx.shapes[a["id"]].area + ctx.shapes[b["id"]].area - 1
+
+
+def test_boxes_group_when_they_touch_or_sit_within_the_join_gap_and_not_beyond_it(house):
+    house_, rooms = cr.load_model(SAMPLE)
+    def groups(gap):
+        a = free("a", "island", 60, 80, 36, 36)
+        b = free("b", "island", 96 + gap, 80, 36, 36)
+        room = {**rooms["kitchen"], "fixtures": [a, b], "objects": []}
+        ctx = cr.Ctx(room, {"kitchen": room}, cr.load_rules(ENGINE_ROOT / "rules"), house_, {}, 1.0)
+        return len(cr.touching_groups(ctx, [a, b]))
+    assert [groups(g) for g in (0, 0.5, 1.0, 1.5, 2.0, 3.0)] == [1, 1, 1, 2, 2, 2]
+
+
+def test_kit12_the_knee_space_comes_from_boxes_with_a_seat_in_front_of_them_only(house):
+    boxes = [free("l", "island", 66, 80, 36, 36, overhang={"s": 15}), free("r", "island", 102, 80, 36, 36, overhang={"s": 5})]
+    assert not hits(seats_in(house, boxes, [stool("s1", 56), stool("s2", 76)]), "KIT-12")              # the stools are in front of the left box
+    assert hits(seats_in(house, boxes, [stool("s1", 56), stool("s2", 96)]), "KIT-12", "WARN")           # one is in front of the right one
+
+
+def halves(**kw):
+    return [free("l", "island", 66, 80, 36, 36, overhang={"s": 15}, **kw), free("r", "island", 102, 80, 36, 36, overhang={"s": 15}, **kw)]
+
+
+FOUR = [stool(f"s{i}", x) for i, x in enumerate((56, 72, 88, 104))]                                      # 72 in for four seats: 18 each
+
+
+def test_kit12_a_union_is_checked_when_any_box_is_in_the_kitchen_and_names_every_box(house):
+    left, right = halves()
+    (f,) = hits(seats_in(house, [left, {**right, "zone": "kitchen-eat"}], FOUR), "KIT-12", "WARN")
+    assert "seats 4 in 72 in" in f["detail"] and f["entities"][:3] == ["kitchen-l", "kitchen-r", "kitchen-s0"]
+    assert hits(seats_in(house, [{**left, "zone": "kitchen-eat"}, right], FOUR), "KIT-12", "WARN")
+    assert not hits(seats_in(house, [{**left, "zone": "kitchen-eat"}, {**right, "zone": "kitchen-eat"}], FOUR), "KIT-12")
+
+
+def test_kit12_a_union_has_the_lowest_confidence_of_all_its_boxes(house):
+    left, right = halves()
+    taped = [{**s, "prov": TAPED} for s in FOUR]
+    (f,) = hits(seats_in(house, [{**left, "prov": TAPED}, right], taped), "KIT-12", "WARN")
+    assert f["values"]["confidence"] == "M"
+    (f,) = hits(seats_in(house, [{**left, "prov": TAPED}, {**right, "prov": TAPED}], taped), "KIT-12", "WARN")
+    assert f["values"]["confidence"] == "H"
+
+
+def test_kit12_counters_on_different_walls_are_separate_surfaces_even_where_they_touch(house):
+    a = lf("a", "counter", "w3", 0, 60, height=42, overhang={"s": 8})                                    # x 108-168, y 120-144: front y = 120
+    b = lf("b", "counter", "w2", 100, 44, height=42, overhang={"w": 8})                                  # x 144-168, y 100-144: touches it
+    (f,) = hits(seats_in(house, [a, b], [stool("s1", 120, 112), stool("s2", 134, 112)]), "KIT-12", "WARN")
+    assert f["values"]["side"] == "south" and f["values"]["overhang_in"] == 8 and f["entities"][0] == "kitchen-a"
+
+
+def test_kit12_behind_the_seats_a_box_of_the_same_surface_is_never_the_obstacle(house):
+    front = free("a", "island", 84, 80, 72, 36, overhang={"s": 15})                                     # x 48-120, y 62-98
+    wing = free("b", "island", 138, 62, 36, 72, overhang={"s": 15})                                     # x 120-156, y 26-98: runs on south
+    seats = [stool("s1", 84), stool("s2", 116)]                                                         # the second reaches x 124
+    res = seats_in(house, [front, wing], seats)
+    assert not [h for h in hits(res, "KIT-12", "WARN") if "Behind" in h["detail"]]
+
+
+def test_kit12_behind_an_item_flush_with_the_wall_is_named_before_the_wall(house):
+    island = free("isl", "island", 84, 50, 72, 36, overhang={"s": 15})                                  # south edge y = 32
+    board = {"id": "kitchen-sideboard", "kind": "sideboard", "position": [84, -6], "width": 60, "depth": 12, "height": 36}   # its face on y = 0
+    (f,) = [h for h in hits(seats_in(house, [island], [stool("s1", 60, 24), stool("s2", 84, 24), board]), "KIT-12", "WARN") if "Behind" in h["detail"]]
+    assert "to the sideboard" in f["detail"]
+
+
+def test_kit11_a_wall_oven_housed_in_a_cabinet_is_part_of_it_but_one_barely_in_is_its_own_unit(house):
+    sink, rng = lf("sink", "sink", "w3", 10, 30), lf("range", "range", "w3", 120, 30, depth=26)
+    cabinet = tall("t", "w3", 70, width=30)
+    inside = lf("oven", "wall-oven", "w3", 82, 24, height=30, mount_height=30)                          # 18 of its 24 in inside: 75 %
+    (f,) = hits(towers(house, sink, rng, cabinet, inside), "KIT-11", "WARN")
+    assert f["entities"] == ["kitchen-t", "kitchen-range", "kitchen-sink"]
+    barely = lf("oven", "wall-oven", "w3", 90, 24, height=30, mount_height=30)                          # 10 of 24 in: 42 %, not housed
+    (f,) = hits(towers(house, sink, rng, cabinet, barely), "KIT-11", "WARN")
+    assert f["entities"][0] == "kitchen-oven" and "kitchen-t" in f["entities"]                      # a bank of two
+
+
+def test_kit11_two_units_one_on_top_of_the_other_are_one_tower_with_the_lower_id(house):
+    sink, rng = lf("sink", "sink", "w3", 10, 30), lf("range", "range", "w3", 120, 30, depth=26)
+    (f,) = hits(towers(house, sink, rng, tall("u", "w3", 70), tall("t", "w3", 70)), "KIT-11", "WARN")
+    assert f["entities"][0] == "kitchen-t" and "kitchen-u" not in f["entities"]
+
+
+def test_kit11_two_abutting_tall_units_are_one_bank_with_one_warn(house):
+    sink, rng = lf("sink", "sink", "w3", 10, 30), lf("range", "range", "w3", 120, 30, depth=26)
+    (f,) = hits(towers(house, sink, rng, tall("t", "w3", 60), tall("u", "w3", 84)), "KIT-11", "WARN")
+    assert f["entities"][0] == "kitchen-t" and "kitchen-u" in f["entities"]
+    assert len(hits(towers(house, sink, rng, tall("t", "w3", 60), tall("u", "w3", 86)), "KIT-11", "WARN")) == 2    # 2 in apart: two units
+
+
+def split_wall(bend):
+    """The north wall split in two at its middle with the joint `bend` in off the line (walls w3 and w5)."""
+    def change(d):
+        d["zones"] = []
+        d["polygon"] = [[0, 0], [168, 0], [168, 144], [84, 144 + bend], [0, 144]]
+        walls = []
+        for w in d["walls"]:
+            w.pop("length", None)
+            if w["id"] == "kitchen-w3":
+                walls += [{**w, "from": [168, 144], "to": [84, 144 + bend]}, {**w, "id": "kitchen-w5", "from": [84, 144 + bend], "to": [0, 144]}]
+            else:
+                walls.append(w)
+        d["walls"] = walls
+        d["openings"] = [o for o in d["openings"] if o["wall"] != "kitchen-w3"]
+    return change
+
+
+@pytest.mark.parametrize("bend", [0.0001, 0.5, 1.0, 3.0])
+def test_kit09_a_neighbour_across_a_straight_joint_is_in_the_dishwashers_own_run(house, bend):
+    fx = [lf("sink", "sink", "w3", 24, 36), dwf(60), lf("fr", "refrigerator", "w5", 0, 36, depth=30, height=70)]
+    lay(house, *fx)
+    edit_yaml(house / KITCHEN, split_wall(bend))
+    assert not [h for h in hits(run(house), "KIT-09") if "standing space" in h["detail"]]
+    fx = [lf("fr", "refrigerator", "w3", 48, 36, depth=30, height=70), lf("dw", "dishwasher", "w5", 0, 24, height=34.5, door=DW_DOOR),
+          lf("sink", "sink", "w5", 24, 36)]
+    lay(house, *fx)
+    edit_yaml(house / KITCHEN, split_wall(bend))
+    assert not [h for h in hits(run(house), "KIT-09") if "standing space" in h["detail"]]
+
+
+def test_kit09_the_dishwasher_in_a_corner_touching_an_empty_wall_has_its_run_beside_it(house):
+    fx = [lf("dw", "dishwasher", "w3", 0, 24, height=34.5, door=DW_DOOR), lf("fr", "refrigerator", "w3", 24, 36, depth=30, height=70),
+          lf("sink", "sink", "w3", 90, 30), lf("b1", "base-cabinet", "w3", 60, 30)]
+    assert not [h for h in hits(lay(house, *fx), "KIT-09") if "standing space" in h["detail"]]
+
+
+def test_kit10_a_30_by_34_corner_fridge_is_placed_on_its_true_face(house, tmp_path):
+    rules = rules_with(tmp_path, "KIT-10", max_sum_in=10)
+    for width, depth in ((30, 34), (36, 30), (33, 33)):
+        lay(house, lf("fr", "refrigerator", "w2", 144 - width, width, depth=depth, height=70), lf("sink", "sink", "w3", 60, 36),
+            lf("range", "range", "w3", 100, 30))
+        got = add_up(run(house, rules_dir=rules))
+        assert got["refrigerator_to_sink_in"] == pytest.approx(math.dist((168 - depth, 144 - width / 2), (90, 120)), abs=0.01), (width, depth)
+
+
+def test_geom01_a_stool_pulled_in_under_a_table_is_exempt_but_not_one_overlapping_a_coffee_table(house):
+    def overlap(kind):
+        table = {"id": "kitchen-tb", "kind": kind, "position": [120, 80], "width": 40, "depth": 28, "height": 16 if "coffee" in kind else 30}
+        seat = {"id": "kitchen-st", "kind": "stool", "position": [120, 66], "width": 16, "depth": 16, "height": 26}
+        return [h for h in hits(seats_in(house, [], [table, seat]), "GEOM-01") if "stool" in h["detail"]]
+    assert not overlap("dining-table") and not overlap("desk")
+    for kind in ("coffee-table", "side-table", "console-table"):
+        assert overlap(kind), kind
+
+
+@pytest.mark.parametrize("change", [{"behind_seat_in": {"no_traffic": 32, "busy": 44}}, {"behind_default": "busy"},
+                                    {"behind_seat_in": {"no_traffic": 32, "edge_past": 36}, "behind_default": "walk_past"},
+                                    {"seat_reach_in": -5},
+                                    {"behind_seat_in": {"no_traffic": 32, "edge_past": 36, "busy": 44}, "behind_default": "edge_past"}])
+def test_kit12_values_that_make_no_sense_are_a_rules_file_error_at_load(house, tmp_path, change):
+    with pytest.raises(cr.DataError, match="KIT-12"):
+        cr.load_rules(rules_with(tmp_path, "KIT-12", **change))
+
+
+def test_kit12_behind_a_union_has_the_lowest_confidence_of_every_box_seat_and_obstacle(house):
+    left, right = halves()
+    seats = [{**s, "prov": TAPED} for s in (stool("s0", 66), stool("s1", 88))]
+    board = {**sideboard(34), "prov": TAPED}
+    got = lambda boxes: [h for h in hits(seats_in(house, boxes, [*seats, board]), "KIT-12", "WARN") if "Behind" in h["detail"]]
+    (f,) = got([{**left, "prov": TAPED}, right])
+    assert f["values"]["confidence"] == "M"
+    (f,) = got([{**left, "prov": TAPED}, {**right, "prov": TAPED}])
+    assert f["values"]["confidence"] == "H"
+
+
 # ---- landing rules, round 3 of review (continued)
 
 def both_sides_house(house, door):
@@ -2779,6 +4104,143 @@ def test_kit15_a_drawer_microwave_with_enough_counter_beside_it_adds_no_shared_s
     fridge = lf("fr", "refrigerator", "w2", 14, 30, depth=30, height=70, door={"type": "french", "swing_depth": 20})
     res = micro_house(house, door, 20, 16, extra=[fridge])
     assert not [h for h in res["findings"] if h["severity"] == "WARN" and "kitchen-mw" in h["entities"]]      # (the fridge and the range still share a stretch)
+
+
+@pytest.mark.parametrize("bend", [0.5, 2.93, 3.0])                      # 2.93 in over 84 in is a 2 degree split
+def test_kit09_a_dishwasher_straddling_a_straight_joint_has_both_pieces_of_wall_as_its_own_run(house, bend):
+    fx = [lf("sink", "sink", "w3", 0, 30), dwf(72), lf("fr", "refrigerator", "w5", 24, 36, depth=30, height=70)]
+    lay(house, *fx)
+    edit_yaml(house / KITCHEN, split_wall(bend))
+    got = hits(run(house), "KIT-09")
+    assert not [h for h in got if "standing space" in h["detail"]], got
+    assert not [h for h in got if "round the corner" in h["detail"]], got
+
+
+# ---- review round 3
+
+@pytest.mark.parametrize("rotation, width, depth", [(90, 40, 20), (0, 20, 40)])
+def test_kit09_a_peninsula_touching_the_dishwashers_wall_is_still_at_a_right_angle(house, rotation, width, depth):
+    # dishwasher x 48-72 on the north wall; a peninsula x 80-100 whose end reaches the wall (y 104-144 either way round)
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96), free("pen", "peninsula", 90, 124, width, depth, rotation=rotation))
+    (f,) = hits(res, "KIT-09", "WARN")
+    assert f["values"]["standing_in"] == pytest.approx(8) and f["entities"] == ["kitchen-dw", "kitchen-pen"]
+    assert "peninsula" in f["detail"] and ", round the corner" not in f["detail"]
+
+
+def test_kit12_three_boxes_with_scan_noise_are_one_south_side_whatever_the_noise(house):
+    import random
+    rnd = random.Random(11)
+    for trial in range(40):
+        nb = rnd.choice((2, 3))
+        width, x, boxes = 120 / nb, 12.0, []
+        for k in range(nb):
+            rot = rnd.choice((0, 0.5, -0.5, 1.0, -1.0)) if k else 0
+            dy = rnd.uniform(-0.5, 0.5) if k else 0                  # a step of up to 1 in between boxes
+            x += rnd.uniform(-0.5, 1.0) if k else 0
+            boxes.append(free(f"i{k}", "island", x + width / 2, 80 + dy, width, 36, rotation=rot, overhang={"s": 15}))
+            x += width
+        seats = [stool(f"s{i}", 24 + 24 * i + rnd.uniform(-2, 2), 54 + rnd.uniform(-2, 2)) for i in range(5)]
+        got = hits(seats_in(house, boxes, seats), "KIT-12")
+        assert all(h["severity"] == "WARN" and h["values"]["side"] == "south" and h["values"]["seats"] == 5
+                   and h["values"]["edge_in"] >= 118 for h in got), (trial, [(b["position"], b["rotation"]) for b in boxes], got)
+
+
+def test_kit12_a_side_through_the_polygons_first_vertex_is_one_side_however_the_edges_start(house, monkeypatch):
+    seats = [stool(f"s{i}", x) for i, x in enumerate((22, 42, 62, 82, 102, 122))]        # six seats on 120 in: 20 in each
+    orig = cr.front_edges_of
+    first = hits(seats_in(house, two_box_island(0.5, 1.0), seats), "KIT-12")
+    assert len(first) == 1 and first[0]["values"]["seats"] == 6 and first[0]["values"]["edge_in"] == pytest.approx(120, abs=0.5)
+    for shift in range(1, 8):
+        monkeypatch.setattr(cr, "front_edges_of", lambda *a, k=shift: (lambda e: e[k % len(e):] + e[:k % len(e)])(orig(*a)))
+        got = hits(seats_in(house, two_box_island(0.5, 1.0), seats), "KIT-12")
+        assert [h["values"] for h in got] == [h["values"] for h in first], shift
+
+
+def test_kit11_a_unit_overlapping_an_end_item_by_scan_noise_is_still_between(house):
+    sink, rng = lf("sink", "sink", "w3", 20, 36), lf("range", "range", "w3", 110, 30, depth=26)      # the sink ends at 56
+    for off in (54.8, 55.5):                                                                          # 1.2 in and 0.5 in into the sink
+        assert hits(towers(house, sink, rng, tall("t", "w3", off, 24)), "KIT-11", "WARN"), off
+    assert not hits(towers(house, sink, rng, tall("t", "w3", 40, 24)), "KIT-11", "WARN")              # its centre is in the sink end
+
+
+@pytest.mark.parametrize("bend", [0.5, 4.0])
+@pytest.mark.parametrize("off", [60, 70])
+def test_kit11_a_split_wall_warns_like_the_one_wall_case_and_a_unit_on_the_kink_is_between(house, bend, off):
+    sink, rng = lf("sink", "sink", "w3", 10, 36), lf("range", "range", "w5", 26, 30, depth=26)
+    lay(house, sink, tall("t", "w3", off, 24), rng)
+    edit_yaml(house / KITCHEN, split_wall(bend))
+    assert hits(run(house), "KIT-11", "WARN"), (bend, off)
+
+
+def test_kit12_knee_space_is_judged_box_by_box_against_each_boxs_own_height(house):
+    seats = [stool("s0", 56), stool("s1", 72), stool("s2", 100)]                                       # fronting both boxes
+    box = lambda name, x, height, ov: free(name, "island", x, 80, 36, 36, height=height, overhang={"s": ov})
+    knee = lambda *boxes: [h for h in hits(seats_in(house, list(boxes), seats), "KIT-12", "WARN") if "knee" in h["detail"]]
+    (f,) = knee(box("l", 66, 36, 14), box("r", 102, 42, 13))          # 36 in high needs 15 in: 1 short; 42 in needs 12: fine
+    assert f["values"]["overhang_in"] == 14 and f["values"]["needs_in"] == 15 and f["values"]["surface_height_in"] == 36
+    (f,) = knee(box("l", 66, 36, 13), box("r", 102, 42, 11))          # both short: the larger shortfall (2 in against 1 in) speaks
+    assert f["values"]["overhang_in"] == 13 and f["values"]["needs_in"] == 15
+    (f,) = knee(box("l", 66, 36, 14.5), box("r", 102, 42, 9))         # the shallower overhang is the larger shortfall here
+    assert f["values"]["overhang_in"] == 9 and f["values"]["needs_in"] == 12
+    assert not knee(box("l", 66, 36, 15), box("r", 102, 42, 12))
+
+
+def test_kit10_a_multi_box_island_is_named_the_island_and_a_leg_along_corner_touching_boxes_cuts_nothing(house):
+    common = [lf("sink", "sink", "w3", 12, 36), lf("range", "range", "w3", 100, 30), lf("fridge", "refrigerator", "w2", 0, 36, depth=30, height=70)]
+    res = lay(house, *common, free("isl", "island", 138, 64, 36, 12), free("isl2", "island", 138, 76, 36, 12))
+    (f,) = [h for h in hits(res, "KIT-10", "WARN") if "through_in" in h["values"]]
+    assert "cuts 24 in through the island;" in f["detail"]
+    # the leg runs x = 138; two boxes meet only at the corner (138, 72), each with an edge on the leg's line
+    cut = lambda *boxes: [h for h in hits(lay(house, *common, *boxes), "KIT-10", "WARN") if "through_in" in h["values"]]
+    assert not cut(free("isl", "island", 128, 66, 20, 12), free("isl2", "island", 148, 78, 20, 12))
+    assert cut(free("isl", "island", 128, 66, 40, 12), free("isl2", "island", 148, 78, 40, 12))     # the same boxes across the leg
+
+
+def split_wall_in_three(bend):
+    """The north wall in three pieces (walls w3, w5 and w6): x 168-90, a 10 in middle piece 90-80, and x 80-0, each joint `bend` off line."""
+    def change(d):
+        d["zones"] = []
+        d["polygon"] = [[0, 0], [168, 0], [168, 144], [90, 144 + bend], [80, 144 + bend], [0, 144]]
+        walls = []
+        for w in d["walls"]:
+            w.pop("length", None)
+            if w["id"] == "kitchen-w3":
+                walls += [{**w, "from": [168, 144], "to": [90, 144 + bend]}, {**w, "id": "kitchen-w5", "from": [90, 144 + bend], "to": [80, 144 + bend]},
+                          {**w, "id": "kitchen-w6", "from": [80, 144 + bend], "to": [0, 144]}]
+            else:
+                walls.append(w)
+        d["walls"] = walls
+        d["openings"] = [o for o in d["openings"] if o["wall"] != "kitchen-w3"]
+    return change
+
+
+@pytest.mark.parametrize("bend", [0.5, 3.0])
+def test_kit09_a_neighbour_two_straight_joints_away_is_in_the_dishwashers_own_run(house, bend):
+    # the dishwasher ends at x 90, the first joint; the fridge starts at x 80, on the third piece: 10 in apart, a deeper unit in line
+    fx = [lf("sink", "sink", "w3", 0, 36), lf("dw", "dishwasher", "w3", 54, 24, height=34.5, door=DW_DOOR),
+          lf("fr", "refrigerator", "w6", 0, 36, depth=30, height=70)]
+    lay(house, *fx)
+    edit_yaml(house / KITCHEN, split_wall_in_three(bend))
+    assert not [h for h in hits(run(house), "KIT-09") if "standing space" in h["detail"]]
+
+
+@pytest.mark.parametrize("swing,warns", [(0.5, False), (1.0, False), (1.5, True)])
+def test_kit09_a_door_that_swings_no_further_than_the_scan_tolerance_has_no_strip_to_check(house, swing, warns):
+    door = {"type": "drop-down", "swing_depth": swing}
+    res = lay(house, lf("sink", "sink", "w3", 60, 36), dwf(96, door=door), free("pen", "peninsula", 90, 124, 20, 40, rotation=0))
+    assert bool([h for h in hits(res, "KIT-09", "WARN") if "standing space" in h["detail"]]) is warns
+
+
+def test_kit11_two_tall_units_half_an_inch_apart_are_one_bank_with_one_warn(house):
+    sink, rng = lf("sink", "sink", "w3", 10, 30), lf("range", "range", "w3", 120, 30, depth=26)
+    (f,) = hits(towers(house, sink, rng, tall("t", "w3", 60, 24), tall("u", "w3", 84.5, 24)), "KIT-11", "WARN")
+    assert f["entities"][0] == "kitchen-t" and "kitchen-u" in f["entities"]
+
+
+def test_kit11_a_range_scanned_66_in_high_between_the_sink_and_the_fridge_is_no_tall_unit(house):
+    res = towers(house, lf("sink", "sink", "w3", 10, 30), lf("range", "range", "w3", 60, 30, depth=30, height=66),
+                 lf("fridge", "refrigerator", "w3", 110, 36, depth=30, height=70))
+    assert not hits(res, "KIT-11")
 
 
 def chamfered_kitchen(house, ch):

@@ -357,11 +357,19 @@ def check_references(docs: list[Doc], ids: dict[str, Entity], report: Report) ->
                                f"'{target}' is an answer, not a measurement: record it in the room file "
                                "(the opening's `swing` block or the fixture's `door` block)")
                     continue
-                if entity_id not in ids:
+                field_name, _, side = field_name.partition(".")
+                if field_name == "overhang" and not side:
+                    report.add("ERROR", "VAL-TARGET", where,
+                               f"'{target}' is four lengths, not one measurement: name the side, "
+                               f"'{entity_id}.overhang.<n|e|s|w>'")
+                elif entity_id not in ids:
                     report.add("ERROR", "VAL-REF", where, f"target '{target}' names unknown id '{entity_id}'")
                 elif field_name and field_name not in fields.get(ids[entity_id].kind, set()):
                     report.add("ERROR", "VAL-REF", where,
                                f"target '{target}': a {ids[entity_id].kind} has no field '{field_name}'")
+                elif side and (ids[entity_id].kind != "fixture" or field_name != "overhang"):
+                    report.add("ERROR", "VAL-REF", where,
+                               f"target '{target}': only a fixture's overhang takes a side ('<fixture-id>.overhang.<n|e|s|w>')")
 
 
 def check_room_geometry(doc: Doc, tolerance: float, report: Report) -> dict[str, Any]:

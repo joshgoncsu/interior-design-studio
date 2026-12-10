@@ -21,8 +21,8 @@ def walls_of(points):
     return {f"w{i + 1}": {"from": list(points[i]), "to": list(points[(i + 1) % len(points)])} for i in range(len(points))}
 
 
-def build(fixtures, points=RECT, **over):
-    walls = walls_of(points)
+def build(fixtures, points=RECT, walls=None, **over):
+    walls = walls or walls_of(points)
     poly = Polygon(points)
     shapes = {f["id"]: footprint(f, walls, poly) for f in fixtures}
     return counters.Runs(fixtures, shapes, walls, poly, {**VALUES, **over}), walls, poly
@@ -1110,13 +1110,14 @@ def test_a_short_middle_piece_of_a_split_wall_does_not_end_the_run():
     assert runs.straight(fx[0], "left", 36).length == pytest.approx(109.58, abs=0.05)
 
 
-@pytest.mark.parametrize("chamfer,length", [(12, 198.12), (18, 197.69), (24, 200.18)])
-def test_a_chamfer_between_two_counters_is_a_corner_even_when_neither_piece_is_tagged_to_it(chamfer, length):
+@pytest.mark.parametrize("chamfer,length", [(2, 184), (4, 186), (6, 188), (8, 190), (12, 194), (18, 200), (24, 206)])
+def test_a_chamfer_between_two_counters_is_a_corner_measured_along_the_front_faces_to_where_the_outer_fronts_cross(chamfer, length):
+    """126 in along the first counter's front, then the second's from where the two front lines cross: 182 in + the chamfer."""
     pts = [(0, 0), (200 - chamfer, 0), (200, chamfer), (200, 150), (0, 150)]
     fx = [along(pts, 0, 20, 0, 30, 30, "t", "refrigerator", height=70), along(pts, 0, 50, 0, 200 - chamfer - 50, 24, "a"),
           along(pts, 2, 0, 0, 80, 24, "b")]
     left = build(fx, points=pts)[0].sides(fx[0])["left"]
-    assert left.length == pytest.approx(length, abs=0.05) and left.corner and left.pieces == ["a", "b"]
+    assert left.length == pytest.approx(length, abs=0.01) and left.corner and left.pieces == ["a", "b"]
 
 
 def _joint_room(bend):
@@ -1226,3 +1227,171 @@ def test_lengths_the_model_returns_are_plain_floats():
     runs, *_ = build(fx, points=pts)
     assert all(type(s.length) is float for s in runs.sides(fx[1]).values())
     assert all(type(x.s0) is float and type(x.s1) is float for r in runs.wall_runs.values() for x in r.stretches)
+
+
+def test_a_chamfer_too_long_for_the_counters_to_meet_is_not_a_corner():
+    pts = [(0, 0), (164, 0), (200, 36), (200, 150), (0, 150)]
+    fx = [along(pts, 0, 20, 0, 30, 30, "t", "refrigerator", height=70), along(pts, 0, 50, 0, 114, 24, "a"), along(pts, 2, 0, 0, 80, 24, "b")]
+    left = build(fx, points=pts)[0].sides(fx[0])["left"]
+    assert left.length == pytest.approx(114) and not left.corner
+
+
+def test_a_copy_of_a_corner_piece_is_as_deep_as_its_front_face_for_the_prep_area():
+    """A cabinet tagged to the east wall that stands in the corner: its copy in the north wall's band is cut by the chamfer,
+    but its front face stands 24 in from the north wall, so the prep area is 24 in deep."""
+    pts = [(0, 0), (196, 0), (200, 4), (200, 150), (0, 150)]
+    fx = [along(pts, 0, 90, 0, 20, 24, "c1"), along(pts, 0, 110, 0, 30, 24, "s", kind="sink"), along(pts, 0, 140, 0, 56, 24, "c0"),
+          along(pts, 2, 0, 0, 50, 24, "c2")]
+    runs, *_ = build(fx, points=pts)
+    st = runs.straight(fx[1], "left" if runs.sides(fx[1])["left"].length > runs.sides(fx[1])["right"].length else "right", 36)
+    assert st.min_depth == pytest.approx(24)
+
+
+# ---- review round 4: the touching host, level readings, items at a joint
+
+def test_an_untagged_undercounter_unit_against_a_wall_stays_on_the_wall_even_when_it_touches_an_island():
+    fx = [_at("isl", "island", 113, 75, 126, 30), _at("uf", "refrigerator", 188, 75, 24, 30, h=26)]
+    assert build(fx)[0].pieces["uf"].run.key == "wall:w2"
+
+
+def test_an_undercounter_unit_must_be_within_join_gap_of_an_island_to_join_it():
+    near = build([_at("isl", "island", 100, 75, 100, 30), _at("uf", "refrigerator", 162.5, 75, 24, 30, h=26)])[0]
+    far = build([_at("isl", "island", 100, 75, 100, 30), _at("uf", "refrigerator", 166, 75, 24, 30, h=26)])[0]
+    assert near.pieces["uf"].run is not None and far.pieces["uf"].run is None
+
+
+def test_a_range_lower_than_an_island_does_not_join_its_run_by_touching():
+    runs, *_ = build([_at("isl", "island", 100, 75, 100, 30), _at("rg", "range", 162, 75, 24, 30, h=34)])
+    assert runs.pieces["rg"].run is None
+
+
+def test_an_undercounter_unit_a_little_away_from_the_taller_counter_is_not_carried():
+    assert not build([piece("c0", "w1", 0, 40), piece("bf", "w1", 42.5, 24, "refrigerator", height=34)])[0].pieces["bf"].carried
+    assert build([piece("c0", "w1", 0, 40), piece("bf", "w1", 41, 24, "refrigerator", height=34)])[0].pieces["bf"].carried
+
+
+LEVEL = (36, 1, 2)         # a cooktop at 36 in: counter up to 1 in above and 2 in below
+
+
+def test_a_dishwasher_counts_when_either_neighbour_is_at_the_level():
+    fx = [piece("cl", "w1", 10, 30), piece("ct", "w1", 40, 30, "cooktop", height=2, mount_height=34), piece("ca", "w1", 70, 5, height=36),
+          piece("dw", "w1", 75, 20, "dishwasher", height=34), piece("cb", "w1", 95, 30, height=42)]
+    sides = build(fx)[0].sides(fx[1], level=LEVEL)
+    assert sorted(s.length for s in sides.values()) == [25, 30]
+
+
+def test_a_dishwasher_is_read_at_its_counter_neighbours_not_at_a_wine_cooler_beside_it():
+    fx = [piece("ct", "w1", 40, 30, "cooktop", height=2, mount_height=34), piece("wc", "w1", 70, 20, "wine-cooler", height=36),
+          piece("dw", "w1", 90, 20, "dishwasher", height=33), piece("cb", "w1", 110, 30, height=42)]
+    assert sorted(s.length for s in build(fx)[0].sides(fx[0], level=LEVEL).values()) == [0, 20]
+
+
+def test_a_dishwasher_with_no_counter_beside_it_is_read_at_its_own_height():
+    fx = [piece("ct", "w1", 40, 30, "cooktop", height=2, mount_height=34), piece("dw", "w1", 70, 20, "dishwasher", height=33)]
+    assert [s.length for s in build(fx)[0].sides(fx[0], level=LEVEL).values()] == [0, 0]
+    fx[1] = {**fx[1], "height": 36}
+    assert sorted(s.length for s in build(fx)[0].sides(fx[0], level=LEVEL).values()) == [0, 20]
+
+
+def test_a_sink_that_ends_half_an_inch_short_of_a_split_still_sees_the_next_piece():
+    pts = [(0, 0), (100, 0), (250, 0), (250, 200), (0, 200)]
+    fx = [along(pts, 0, 40, 0, 30, 24, "c0"), along(pts, 0, 69.5, 0, 30, 24, "s", kind="sink"), along(pts, 1, 0, 0, 60, 24, "c1")]
+    left = build(fx, points=pts)[0].sides(fx[1])["left"]
+    assert left.length == pytest.approx(60) and left.pieces == ["c1"]
+
+
+def _split_room(flip):
+    """A south wall split at x = 100 into two pieces, the second drawn from east to west when `flip`."""
+    pts = [(0, 0), (100, 0), (250, 0), (250, 200), (0, 200)]
+    walls = walls_of(pts)
+    if flip:
+        walls["w2"] = {"from": list(pts[2]), "to": list(pts[1])}
+    return pts, walls
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_an_item_at_a_split_reads_the_next_piece_whichever_way_it_is_drawn(flip):
+    pts, walls = _split_room(flip)
+    fx = [along(pts, 0, 40, 0, 30, 24, "c0"), along(pts, 0, 70, 0, 30, 24, "s", kind="sink"),
+          along(pts, 1, 0, 0, 20, 24, "c1"), along(pts, 1, 20, 0, 40, 18, "c2")]
+    runs, *_ = build(fx, points=pts, walls=walls)
+    left = runs.sides(fx[1])["left"]
+    assert left.length == pytest.approx(60) and left.pieces == ["c1", "c2"]
+    straight = runs.straight(fx[1], "left", 36)
+    assert straight.length == pytest.approx(60) and straight.min_depth == pytest.approx(18)       # c2 starts 20 in out
+
+
+def test_a_ring_of_nearly_straight_walls_with_no_counter_ends_the_search_at_the_first_wall_it_has_seen():
+    n = 36
+    pts = [(100 * math.cos(2 * math.pi * k / n), 100 * math.sin(2 * math.pi * k / n)) for k in range(n)]
+    fx = [along(pts, 0, 0, 0, 12, 12, "s", kind="sink")]
+    runs, *_ = build(fx, points=pts)
+    assert [s.length for s in runs.sides(fx[0]).values()] == [0.0, 0.0]
+
+
+@pytest.mark.parametrize("bend", [-3.0, -0.5, 0.5, 1.0, 3.0])
+@pytest.mark.parametrize("o", [-1.0, 0.0, 1.0])
+@pytest.mark.parametrize("kind,depth", [("sink", 24), ("refrigerator", 30)])
+@pytest.mark.parametrize("tag", ["centre", "other"])
+def test_an_appliance_next_to_a_split_reads_the_full_counter_beyond_it_at_every_small_bend(bend, o, kind, depth, tag):
+    """counter 0-36 | appliance 36-66 | counter 66-102, the wall split at 66 + o: the 36 in beyond the appliance reads 36 less the
+    foreshortening of a bend (a blocker that doesn't straddle the joint cuts nothing on the next piece)."""
+    x = 66 + o
+    pts = [(0, 0), (x, 0), (x + 150 * math.cos(math.radians(bend)), 150 * math.sin(math.radians(bend))), (x + 150, 200), (0, 200)]
+    fx = [along(pts, 0, 0, 0, 36, 24, "c"), along(pts, 0, 36, 0, 30, depth, "x", kind=kind, **({"height": 70} if kind == "refrigerator" else {})),
+          along(pts, 1, -o, 0, 36, 24, "d", tag=True if tag == "centre" else "w1")]
+    right = max(build(fx, points=pts)[0].sides(fx[1]).values(), key=lambda s: s.length)
+    assert right.length == pytest.approx(36 - 36 * (1 - math.cos(math.radians(bend))), abs=0.8), (right.length, right.pieces)
+
+
+def test_a_range_cuts_a_counter_over_it_whatever_height_is_recorded_for_it():
+    slab = piece("slab", "w1", 0, 40, "counter", height=2, mount_height=34)
+    low = piece("rg", "w1", 10, 20, "range", height=30)
+    assert [(round(x.s0), round(x.s1)) for x in build([slab, low])[0].wall_runs["w1"].stretches] == [(0, 10), (30, 40)]
+    oven = piece("ov", "w1", 10, 20, "wall-oven", height=30)           # an undercounter oven under the slab doesn't cut it
+    assert [(round(x.s0), round(x.s1)) for x in build([slab, oven])[0].wall_runs["w1"].stretches] == [(0, 40)]
+
+
+def test_a_chamfer_with_no_counter_on_the_far_wall_is_not_a_corner():
+    ch = 12
+    pts = [(0, 0), (200 - ch, 0), (200, ch), (200, 150), (0, 150)]
+    fx = [along(pts, 0, 20, 0, 30, 30, "t", "refrigerator", height=70), along(pts, 0, 50, 0, 200 - ch - 50, 24, "a")]
+    left = build(fx, points=pts)[0].sides(fx[0])["left"]
+    assert left.length == pytest.approx(138) and not left.corner and left.pieces == ["a"]
+
+
+def test_a_short_wall_between_walls_that_turn_back_on_each_other_is_not_skipped_by_the_chamfer_rule():
+    """A 90 degree and an 80 degree joint turn the outer walls by -10 degrees in all: the front lines don't cross ahead."""
+    pts = [(0, 0), (200, 0), (200, 40), (0, 40 - 200 * math.tan(math.radians(10)))]
+    fx = [along(pts, 0, 20, 0, 30, 30, "t", "refrigerator", height=70), along(pts, 0, 50, 0, 150, 24, "a"), along(pts, 2, 0, 0, 60, 24, "c")]
+    left = build(fx, points=pts)[0].sides(fx[0])["left"]
+    assert left.length > 100 and left.pieces == ["a", "c"]
+
+
+@pytest.mark.parametrize("bend", [0.0, 3.0, -3.0])
+def test_a_sink_that_straddles_a_split_cuts_the_next_piece_where_the_sink_is_projected_on_it(bend):
+    pts = _joint_room(bend)
+    fx = [along(pts, 0, 40, 0, 45, 24, "c0"), along(pts, 0, 85, 0, 30, 24, "s", kind="sink"), along(pts, 1, 0, 0, 60, 24, "c1")]
+    runs, walls, poly = build(fx, points=pts)
+    nxt = runs.wall_runs["w2"]
+    edge = counters._interval(runs.shapes["s"], nxt.origin, nxt.u, nxt.n)[1]          # the sink's far edge along the next piece
+    assert edge > 10 and [(round(x.s0, 6), round(x.s1, 6)) for x in nxt.stretches][0][0] == pytest.approx(edge, abs=1e-6)
+
+
+@pytest.mark.parametrize("bend", [0.0, 1.0, -1.0])
+@pytest.mark.parametrize("tag", ["w3", "w4", "w5"])
+def test_an_item_that_spans_a_short_wall_piece_reads_the_counter_beyond_it(bend, tag):
+    """A 12 in middle piece (bent) under a 30 in sink: the sink's edge is two joints past the piece it is tagged to."""
+    dy = 12 * math.tan(math.radians(bend))
+    pts = [(0, 0), (168, 0), (168, 144), (100, 144), (88, 144 + dy), (0, 144 + dy)]
+    fx = [along(pts, 2, 0, 0, 58, 24, "c0"), along(pts, 2, 58, 0, 30, 24, "s", kind="sink"), along(pts, 4, 8, 0, 50, 24, "c1")]
+    fx[1]["wall"] = tag
+    left = build(fx, points=pts)[0].sides(fx[1])["left"]
+    assert left.length == pytest.approx(50, abs=0.8) and left.pieces == ["c1"]
+
+
+def test_a_tall_cabinet_around_a_sink_on_the_next_piece_is_its_housing_not_the_blocker_that_ends_the_side():
+    pts = [(0, 0), (100, 0), (250, 0), (250, 200), (0, 200)]
+    fx = [along(pts, 0, 40, 0, 45, 24, "c0"), along(pts, 0, 85, 0, 30, 24, "s", kind="sink"), along(pts, 1, 0, 0, 40, 24, "p", "pantry", height=84)]
+    left = build(fx, points=pts)[0].sides(fx[1])["left"]
+    assert left.length == 0.0 and left.next_item is None

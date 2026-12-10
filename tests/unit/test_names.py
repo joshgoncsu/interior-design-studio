@@ -219,3 +219,73 @@ def test_a_fixture_is_not_plainly_named_when_a_loose_unit_of_its_kind_stands_on_
     a, b = n.names["f1"], n.names["f2"]
     assert a != b and {"left", "right"} <= {w for name in (a, b) for w in name.split()}, (a, b)
     assert "right" in a.split() and "left" in b.split(), (a, b)   # facing the wall, the loose one is on the left
+
+
+# --------------------------------------------------------------------------- wall-hung items told apart by what they hang over
+
+def over_room(**extra):
+    """Wall W3 (north, y = 200) holds a fridge (x 184-220) and three wall cabinets; the first hangs over the fridge."""
+    fixtures = [{"id": "fr", "kind": "refrigerator", "wall": "r-w3", "offset": 20, "width": 36, "depth": 30, "height": 70},
+                {**fix("wc1", "wall-cabinet", "r-w3", 20, 36, 12), "mount_height": 54},
+                {**fix("wc2", "wall-cabinet", "r-w3", 100, 36, 12), "mount_height": 54},
+                {**fix("wc3", "wall-cabinet", "r-w3", 150, 36, 12), "mount_height": 54}]
+    return room(fixtures=fixtures + extra.get("more", []), objects=extra.get("objects", []))
+
+
+def test_a_wall_cabinet_over_the_fridge_is_named_by_it_before_its_place_in_line():
+    got = names(over_room())
+    assert got["wc1"] == "the wall cabinet over the fridge"
+    # the others are counted against all three: facing the north wall, west is on the left, so wc3 (x 54-90) is 1st, wc2 2nd
+    assert got["wc2"].startswith("the 2nd wall cabinet from the left on wall W3")
+    assert got["wc3"].startswith("the 1st wall cabinet from the left on wall W3")
+    assert len(set(got.values())) == 4
+
+
+def test_the_over_name_comes_after_width_and_before_place_in_line():
+    # widths that differ by 3 in or more: width tells them apart, as before
+    r = over_room()
+    r["fixtures"][1]["width"], r["fixtures"][2]["width"], r["fixtures"][3]["width"] = 36, 30, 24
+    got = names(r)
+    assert got["wc1"].startswith("the 36-in wall cabinet on wall W3") and got["wc3"].startswith("the 24-in wall cabinet")
+
+
+def test_over_is_not_said_when_it_would_not_be_true_and_unique():
+    # a second fridge: "the fridge" no longer says which
+    got = names(over_room(more=[{"id": "fr2", "kind": "refrigerator", "wall": "r-w1", "offset": 20, "width": 36, "depth": 30,
+                                 "height": 70}]))
+    assert "over the fridge" not in got["wc1"]
+    # two cabinets hang over the same fridge: neither may be "the one over the fridge"
+    r = over_room()
+    r["fixtures"][2].update(offset=20, width=18)
+    r["fixtures"][1].update(offset=38, width=18)
+    got = names(r)
+    assert not any("over the fridge" in got[k] for k in ("wc1", "wc2", "wc3"))
+    assert len({got[k] for k in ("wc1", "wc2", "wc3")}) == 3
+    # less than half over the fridge is not over it
+    r = over_room()
+    r["fixtures"][1].update(offset=40, width=36)             # 16 of its 36 in over the fridge's 20-in reach: under half
+    assert "over the fridge" not in names(r)["wc1"]
+
+
+def test_a_hood_and_a_hung_microwave_are_named_by_what_they_hang_over_and_a_low_microwave_is_not():
+    rng = fix("rg", "range", "r-w3", 20, 30, 26)
+    cook = fix("ck", "cooktop", "r-w3", 100, 30, 22)
+    hoods = [fix("h1", "hood", "r-w3", 20, 30, 18), fix("h2", "hood", "r-w3", 160, 30, 18)]
+    got = names(room(fixtures=[rng, cook] + hoods))
+    assert got["h1"] == "the hood over the range" and got["h2"] != got["h1"]
+    mw = [{**fix("m1", "microwave", "r-w3", 100, 24, 16), "mount_height": 60}, {**fix("m2", "microwave", "r-w3", 180, 24, 16), "mount_height": 60}]
+    got = names(room(fixtures=[rng, cook] + mw))
+    assert got["m1"] == "the microwave over the cooktop" and "over" not in got["m2"]
+    low = [{**mw[0], "mount_height": 20}, mw[1]]                 # a microwave on the counter is not hung
+    got = names(room(fixtures=[rng, cook] + low))
+    assert "over" not in got["m1"] and "over" not in got["m2"]
+    # an item that hangs over nothing keeps its place in line
+    lone = names(room(fixtures=[rng, fix("w1", "wall-cabinet", "r-w3", 100, 30, 12), fix("w2", "wall-cabinet", "r-w3", 160, 30, 12)]))
+    assert all("over" not in lone[k] for k in ("w1", "w2"))
+
+
+def test_wall_name_is_the_namers_wall_with_and_without_its_hint():
+    r = room(fixtures=[fix("sk", "sink", "r-w3", 100, 36, 24)])
+    n = Namer(r, ROOMS)
+    assert n.wall_name("r-w3") == "wall W3 (the wall behind the sink)" and n.wall_name("r-w3", hint=False) == "wall W3"
+    assert Namer(r, ROOMS, hints=False).wall_name("r-w3") == "wall W3"

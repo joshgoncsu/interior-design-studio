@@ -6,7 +6,9 @@ import re
 
 import pytest
 
-from names import Namer
+from shapely.geometry import Polygon
+
+from names import Namer, kind_word
 
 W, H = 240, 200
 WALLS = [{"id": "r-w1", "from": [0, 0], "to": [W, 0]}, {"id": "r-w2", "from": [W, 0], "to": [W, H]},
@@ -213,6 +215,64 @@ def run(seeds) -> None:
         for hints in (True, False):                          # the same room listed the other way round: the same names
             assert Namer(room, ROOMS, hints=hints).names == Namer(cw, ROOMS, hints=hints).names, f"seed {seed}: clockwise names differ"
         check_room(mirrored(room), f"{seed} mirrored")
+
+
+HUNG_KINDS = ["wall-cabinet", "wall-cabinet", "hood", "microwave"]
+APPLIANCES = ["range", "cooktop", "refrigerator"]
+
+
+def random_hung_room(rng: random.Random) -> dict:
+    """A random room (as above) with appliances along its walls and wall-hung items hung over them or beside them."""
+    room = random_room(rng)
+    for k in range(rng.randint(1, 3)):
+        wall = rng.choice(WALLS)["id"]
+        room["fixtures"].append({"id": f"r-ap{k}", "kind": rng.choice(APPLIANCES), "wall": wall,
+                                 "offset": rng.randint(0, LENGTH[wall] - 40), "width": rng.choice([30, 36]), "depth": 26, "height": 36})
+    apps = [f for f in room["fixtures"] if f["kind"] in APPLIANCES]
+    for k in range(rng.randint(2, 6)):
+        a = rng.choice(apps)
+        room["fixtures"].append({"id": f"r-hg{k}", "kind": rng.choice(HUNG_KINDS), "wall": a["wall"],
+                                 "offset": max(0, a["offset"] + rng.randint(-14, 14)), "width": rng.choice([18, 24, 30, 36]),
+                                 "depth": 12, "height": 24, "mount_height": rng.choice([54, 60, 66])})
+    return room
+
+
+def over_checks(room: dict, n: Namer, where: str) -> int:
+    """A name that says `over the X` is true: the item hangs over exactly one fridge, range or cooktop (more than half its
+    footprint), that is the only one of its kind in the room, and no other unit of its kind on the wall hangs over it."""
+    from capture_checklist import footprint
+    poly = Polygon(room["polygon"])
+    walls = {w["id"]: w for w in room["walls"]}
+    shapes = {f["id"]: footprint(f, walls, poly) for f in room["fixtures"]}
+    said = 0
+    for f in room["fixtures"]:
+        loc = n.parts[f["id"]].loc
+        if not (loc and loc[0] == "over"):
+            continue
+        said += 1
+        mine = shapes[f["id"]]
+        hits = [o for o in room["fixtures"] if o["kind"] in APPLIANCES and o["id"] != f["id"]
+                and shapes[o["id"]].intersection(mine).area > 0.5 * mine.area]
+        assert len(hits) == 1 and loc[1] == kind_word(hits[0]["kind"]), (where, n.names[f["id"]], hits)
+        assert sum(1 for o in room["fixtures"] + room["objects"] if o["kind"] == hits[0]["kind"]) == 1, (where, n.names[f["id"]])
+        same = [o for o in room["fixtures"] if o["kind"] == f["kind"] and o["wall"] == f["wall"] and o["id"] != f["id"]]
+        assert same and not any(shapes[o["id"]].intersection(shapes[hits[0]["id"]]).area > 0.5 * shapes[o["id"]].area for o in same), (where, n.names[f["id"]])
+        assert n.names[f["id"]] == f"the {kind_word(f['kind'])} over the {loc[1]}", (where, n.names[f["id"]])
+    return said
+
+
+def test_wall_hung_items_over_appliances_get_unique_true_names():
+    said = 0
+    for seed in range(40000, 40300):
+        room = random_hung_room(random.Random(seed))
+        check_room(room, seed)
+        for hints in (True, False):
+            said += over_checks(room, Namer(room, ROOMS, hints=hints), f"seed {seed}, hints {hints}")
+        cw = clockwise(room)
+        check_room(cw, f"{seed} clockwise")
+        assert Namer(room, ROOMS).names == Namer(cw, ROOMS).names, f"seed {seed}: clockwise names differ"
+        check_room(mirrored(room), f"{seed} mirrored")
+    assert said > 20            # the rule is exercised, not just allowed
 
 
 def test_random_rooms_get_unique_honest_names_with_landmarks_on_the_items_own_wall():

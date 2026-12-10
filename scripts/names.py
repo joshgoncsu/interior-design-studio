@@ -9,7 +9,11 @@ Start: kind plus wall (``the base cabinet on wall W3 (the wall behind the sink)`
 When two things share a name, use what someone standing in the room can find, in this order:
   1. width, only when every pair differs by 3 in or more (smaller differences are within scan tolerance), in whole
      inches: ``the 36-in tall cabinet``
-  2. for things on one wall, their order along it, left to right as you face the wall: ``the left door on wall W1``,
+  2. a wall-hung item (wall cabinet, hood, hung microwave) that is one of several of its kind on its wall and hangs over
+     exactly one fridge, range or cooktop (more than half its footprint over it), when that appliance is the only one
+     of its kind in the room and no other unit of the kind on the wall hangs over it: ``the wall cabinet over the
+     fridge``; the others on the wall are told by their order (next);
+     for things on one wall, their order along it, left to right as you face the wall: ``the left door on wall W1``,
      ``the 2nd base cabinet from the left on wall W3``
   3. for loose things, a landmark with a name of its own, on the item's own wall when it has one (doors, windows and
      passages count): ``the chair nearest the door to the hall``, ``the stool at the island's west end``,
@@ -25,17 +29,20 @@ of the fireplace``: the count is the cluster's size, and the place is different 
 landmark on its wall, else its place along the wall, else ``on wall W4``). The cluster counts as one item when the
 others are told apart. Every rendered name in a room is different (cluster members share their cluster's name). Rooms
 are shown by name (``the door to the hall``). A wall hint that repeats the item (``the range ... (the wall behind the range)``)
-is left out. ``hints=False`` leaves the wall hints out, for short lines.
+is left out. ``hints=False`` leaves the wall hints out, for short lines. ``wall_name`` is the same wall as text
+(``wall W3 (the wall behind the sink)``), so a line that names a wall says it the way a line that names a thing does.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, replace
 
 from shapely.geometry import LineString, Point, Polygon
 
 from capture_checklist import compass, footprint, wall_hint, wall_label
+from counters import ALWAYS_HUNG
 from validate import num
 
 KIND_WORDS = {"base-cabinet": "base cabinet", "wall-cabinet": "wall cabinet", "refrigerator": "fridge",
@@ -44,6 +51,8 @@ KIND_WORDS = {"base-cabinet": "base cabinet", "wall-cabinet": "wall cabinet", "r
 SAME_WALL_IN = 6.0      # a loose item this close to a wall is standing against it
 SAME_SPOT_IN = 6.0      # a cluster's largest centre-to-centre distance
 WIDTH_APART_IN = 3.0    # widths closer than this are within scan tolerance
+HUNG_MIN_IN = 45.0      # a microwave mounted above this hangs on the wall (the landing rules' own upper height, KIT-07)
+OVER_KINDS = {"refrigerator", "range", "cooktop"}   # what a wall-hung item can be told apart by hanging over
 ORDINAL = {1: "1st", 2: "2nd", 3: "3rd"}
 COMPASS8 = ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"]
 NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
@@ -63,6 +72,26 @@ def plural(word: str) -> str:
 
 def ordinal(n: int) -> str:
     return ORDINAL.get(n, f"{n}th")
+
+
+HINT = re.compile(r" [(](?:next to |behind |the )[^()]*[)]")
+
+
+def once_per_line(*texts: str) -> tuple[str, ...]:
+    """A wall hint in brackets, such as (next to the wall behind the sink), is given once per line at most: texts that
+    make up one line (an item's title and its instructions, a finding) share what they have shown, in order."""
+    seen: set[str] = set()
+
+    def keep(m: re.Match) -> str:
+        if m.group(0) in seen:
+            return ""
+        seen.add(m.group(0))
+        return m.group(0)
+    return tuple(HINT.sub(keep, t) for t in texts)
+
+
+def once_each_hint(text: str) -> str:
+    return once_per_line(text)[0]
 
 
 @dataclass
@@ -136,6 +165,23 @@ class Namer:
     def wall_of(self, item_id: str) -> str | None:
         return self._wall.get(item_id)
 
+    def wall_name(self, wall_id: str, hint: bool = True) -> str:
+        """A wall as text: ``wall W3`` and, when hints are on, the landmark that tells which wall it is."""
+        text = f"wall {wall_label(wall_id)}"
+        if hint and self.hints:
+            text += wall_hint(wall_id, self.fixtures, self.openings, self.walls)
+        return text
+
+    def _hangs_over(self, item_id: str) -> list[str]:
+        """The fridges, ranges and cooktops a wall-hung item hangs over (more than half its footprint over each)."""
+        item, shape = self._item[item_id], self._shape.get(item_id)
+        mount = num(item.get("mount_height"))
+        hung = item["kind"] in ALWAYS_HUNG or (item["kind"] == "microwave" and mount is not None and mount > HUNG_MIN_IN)
+        if not hung or shape is None or shape.area <= 0:
+            return []
+        return [o for o, s in self._shape.items() if o != item_id and s is not None and self._rawkind[o] in OVER_KINDS
+                and s.intersection(shape).area > 0.5 * shape.area]
+
     def _right(self, wall_id: str) -> tuple[float, float]:
         """The right-hand direction of someone inside the room facing the wall: the room's inward normal at the wall's
         middle, turned. Whichever way the room's outline or the wall is listed, the answer is the same."""
@@ -194,6 +240,8 @@ class Namer:
             return f"{loc[2]} of {self._lm(loc[1])}"
         if what == "near":
             return f"nearest {self._lm(loc[1])}"
+        if what == "over":                  # ("over", "fridge")
+            return f"over the {loc[1]}"
         if what == "end":                   # ("end", id, side, "end" | "side")
             return f"at the {self._kind[loc[1]]}'s {loc[2]} {loc[3]}"
         if what == "nearer":
@@ -244,8 +292,11 @@ class Namer:
         self._item = {i: it for i, it, _ in things}
         self._open = {i for i, _, op in things if op}
         self._c = {i: self._compute_centre(it, op) for i, it, op in things}
+        self._shape = {i: (None if op else footprint(it, self.walls, self.poly)) for i, it, op in things}
         self._wall = {i: self._compute_wall(it, op) for i, it, op in things}
         self._rawkind = {i: it["kind"] for i, it, _ in things}
+        self._hang = {i: self._hangs_over(i) for i, _, op in things if not op}
+        self._over = {i: h[0] for i, h in self._hang.items() if len(h) == 1}   # hangs over exactly one
         self._base = {i: self._base_parts(it, op) for i, it, op in things}
         self._kind = dict(self._rawkind)
         self._kindcount: dict[tuple[str, str], int] = {}
@@ -382,9 +433,22 @@ class Namer:
             base = self._base[u] if keep_wall else replace(self._base[u], wall=wall_label(wall_id), hint="")
             if len(order) == 1:
                 out[u] = base
+            elif keep_wall and (over := self._over_name(u, universe)):
+                out[u] = over
             else:
                 out[u] = replace(base, adj=("left", "right")[k]) if len(order) == 2 else replace(base, order=(k + 1, "left"))
         return out
+
+    def _over_name(self, u: str, universe: list[str]) -> Parts | None:
+        """``the wall cabinet over the fridge``: for a wall-hung item among several of its kind on the wall, when it hangs
+        over one appliance, that appliance is the only one of its kind in the room, and no other unit of the kind on the
+        wall hangs over it. Said by the appliance's kind alone, so it is true wherever the appliance stands."""
+        target = self._over.get(u)
+        if target is None or u in self._open or len(self._kind_units(self._rawkind[target])) != 1:
+            return None
+        if sum(1 for v in universe if target in self._hang.get(v, ())) != 1:
+            return None
+        return Parts(self._base[u].kind, loc=("over", kind_word(self._rawkind[target])))
 
     def _first_pass(self, units: list[str], members_of: dict) -> dict[str, Parts] | None:
         """Names that need no landmark: width, then the order along the wall for things that have one."""

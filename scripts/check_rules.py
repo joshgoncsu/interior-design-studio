@@ -75,11 +75,11 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from names import Namer, kind_word, number_word, plural
+from names import Namer, kind_word, number_word, once_each_hint, plural
 import counters
 from facing import Edge, dot, facing_between, front_edges_of, poly_edges
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint,
-                               in_kitchen_scope, island_aisle_pairs, island_aisle_target, kitchen_scope, lowest, wall_hint, wall_label, windows_word)
+                               in_kitchen_scope, island_aisle_pairs, island_aisle_target, kitchen_fixtures, kitchen_scope, lowest, wall_hint, wall_label, windows_word)
 import yamlio
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
 
@@ -1033,18 +1033,6 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
 
 # --------------------------------------------------------------------------- CIRC-01
 
-def once_each_hint(text: str) -> str:
-    """A wall hint in brackets, such as (next to the wall behind the sink), is given once per finding at most."""
-    seen: set[str] = set()
-
-    def keep(m: re.Match) -> str:
-        if m.group(0) in seen:
-            return ""
-        seen.add(m.group(0))
-        return m.group(0)
-    return re.sub(r" [(](?:next to |behind |the )[^()]*[)]", keep, text)
-
-
 def half(v: float) -> str:
     """A width or threshold as shown to the owner: to the nearest half inch."""
     return fmt(round(v * 2) / 2)
@@ -1757,8 +1745,7 @@ def combine_landings(ctx: Ctx, evals: list[Landing]) -> list[Finding]:
 
 
 def kitchen_items(ctx: Ctx, kind: str | None = None) -> list[dict]:
-    return [f for f in ctx.fixtures if (kind is None or f["kind"] == kind) and ctx.shapes.get(f["id"]) is not None
-            and ctx.in_kitchen(f)]
+    return kitchen_fixtures(ctx.fixtures, ctx.shapes, ctx.kitchen, ctx.kitchen_zone_ids, kind)
 
 
 def check_landings(ctx: Ctx) -> list[Finding]:

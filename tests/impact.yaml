@@ -33,6 +33,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -50,6 +51,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -66,6 +68,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -85,6 +88,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -108,6 +112,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -131,6 +136,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -154,6 +160,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -177,6 +184,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -200,6 +208,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -223,6 +232,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -246,6 +256,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -269,6 +280,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -292,6 +304,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -315,6 +328,7 @@ map:
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -338,6 +352,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_names.py
@@ -350,15 +365,24 @@ map:
     - tests/unit/test_check_rules.py
   scripts/counters.py:
     - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
   scripts/facing.py:
     - tests/golden/test_gt03_gt05_rules.py
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_names.py
@@ -372,6 +396,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_import_roomtrace.py
@@ -387,6 +412,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_names.py
@@ -399,6 +425,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_names.py
@@ -421,6 +448,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_names.py
@@ -433,6 +461,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_names.py
@@ -451,6 +480,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_import_roomtrace.py
@@ -469,6 +499,7 @@ map:
     - tests/golden/test_gt15_scan_review.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_check_rules.py
     - tests/unit/test_counters.py
     - tests/unit/test_git_isolation.py
@@ -490,5 +521,8 @@ map:
     - tests/unit/test_import_roomtrace.py
   tests/unit/test_names_fuzz.py:
     - tests/unit/test_names.py
+  tests/unit/test_scan_mesh.py:
+    - tests/unit/test_capture_naming.py
   tests/unit/test_scan_review.py:
+    - tests/unit/test_capture_naming.py
     - tests/unit/test_scan_mesh.py

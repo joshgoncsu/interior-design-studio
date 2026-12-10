@@ -255,12 +255,11 @@ def test_same_kind_built_ins_on_one_wall_are_told_apart(house):
     assert len(names) == 2 and len(set(names)) == 2
     n1 = next(t.what for t in rv.tape if "kitchen-base-n1" in t.entities)
     n2 = next(t.what for t in rv.tape if "kitchen-base-n2" in t.entities)
-    # wall W3 starts at the corner with wall W2, so the east cabinet (offset 24) is first
-    assert "42-in one, 1st from the corner with wall W2" in n1
-    assert "42-in one, 2nd from the corner with wall W2" in n2
-    # a lone item keeps today's plain text
+    # facing wall W3, the east cabinet (offset 24) is on the right: the namer's names, as the checker says them
+    assert n1.startswith("The right base cabinet on wall W3") and n2.startswith("The left base cabinet on wall W3")
+    # a lone item is named the way the checker names it
     c = sr.context(house, "kitchen")
-    assert sr.where_is(c, next(f for f in c.fixtures if f["id"] == "kitchen-sink")) == "sink on wall W3 (the wall behind the sink)"
+    assert c.nm("kitchen-sink") == "the sink on wall W3"
 
 
 def test_wall_cabinets_over_the_fridge_or_range_are_named_by_what_they_hang_over(house):
@@ -268,13 +267,12 @@ def test_wall_cabinets_over_the_fridge_or_range_are_named_by_what_they_hang_over
         d["fixtures"].append({"id": "kitchen-wall-e1", "kind": "wall-cabinet", "wall": "kitchen-w2", "offset": 6,
                               "width": 36, "depth": 12, "height": 30, "mount_height": 54})
         d["fixtures"].append({"id": "kitchen-wall-e2", "kind": "wall-cabinet", "wall": "kitchen-w2", "offset": 100,
-                              "width": 30, "depth": 12, "height": 30, "mount_height": 54})
+                              "width": 36, "depth": 12, "height": 30, "mount_height": 54})
     edit_yaml(house / "rooms/kitchen.yaml", two)
     c = sr.context(house, "kitchen")
-    by_id = {f["id"]: f for f in c.fixtures}
-    assert sr.where_is(c, by_id["kitchen-wall-e1"]).endswith("the one over the fridge")
-    assert sr.where_is(c, by_id["kitchen-wall-e2"]).endswith("the 30-in one, 2nd from the corner with wall W1")
-    assert sr.where_is(c, by_id["kitchen-wall-e1"]) != sr.where_is(c, by_id["kitchen-wall-e2"])
+    assert c.nm("kitchen-wall-e1") == "the wall cabinet over the fridge"
+    assert c.nm("kitchen-wall-e2").startswith("the left wall cabinet on wall W2")     # the other is told by its place in line
+    assert len({c.nm(i) for i in ("kitchen-wall-e1", "kitchen-wall-e2")}) == 2
 
 
 def test_rescan_reasons_and_bump_out_questions_tell_twins_apart(house):
@@ -284,22 +282,23 @@ def test_rescan_reasons_and_bump_out_questions_tell_twins_apart(house):
     edit_yaml(house / "rooms/kitchen.yaml", odd)
     rv = sr.review(house, "kitchen")
     why = rv.rescans[0]["why"]
-    assert "1st from the corner with wall W2" in why and "2nd from the corner with wall W2" in why
+    assert "the right base cabinet on wall W3" in why and "the left base cabinet on wall W3" in why
+    assert len(set(why.split("(", 1)[1].split(")")[0].split("; "))) == 4          # four different names
     q = next(q for q in rv.questions if q["about"] == "kitchen-base-n2")
-    assert "42-in one, 2nd from the corner with wall W2" in q["question"]
+    assert "the left base cabinet on wall W3" in q["question"]
 
 
 def test_scan_03_uses_a_signed_distance(house):
     edit_yaml(house / "rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1"], 0, -1.5))   # back 1.5 in into w3
     rv = sr.review(house, "kitchen")
     flag = next(f for f in rv.flags if f.code == "SCAN-03")
-    assert "reaches 1.5 in into wall W3" in flag.detail and "stands" not in flag.detail and flag.ask == "tape"
+    assert "reaches 1.5 in into its wall" in flag.detail and "base cabinet on wall W3" in flag.detail and "stands" not in flag.detail and flag.ask == "tape"
     assert any("kitchen-base-n1" in t.entities for t in rv.tape)
     import shutil
     shutil.copytree(SAMPLE, house.parent / "house2")
     edit_yaml(house.parent / "house2/rooms/kitchen.yaml", lambda d: place(d, ["kitchen-base-n1"], 0, 2.5))
     flag = next(f for f in sr.review(house.parent / "house2", "kitchen").flags if f.code == "SCAN-03")
-    assert "stands 2.5 in off wall W3" in flag.detail
+    assert "stands 2.5 in off its wall" in flag.detail
 
 
 BAD_LESSONS = {
@@ -351,7 +350,7 @@ def test_an_item_that_gives_up_a_target_stops_asking_for_it(house):
     edit_yaml(house / "rooms/kitchen.yaml",
               lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-island").update(height=38.5))
     merged = cc.build(house, "kitchen", scan_review=True)
-    size = next(it for it in merged["items"] if it["what"] == "Island size")     # no longer "and height"
+    size = next(it for it in merged["items"] if it["what"] == "Size of the island")     # no longer "and height"
     assert "kitchen-island.height" not in size["targets"]
     assert "top of the countertop" not in size["where"] and "height" not in size["where"].lower()
     assert size["where"] == "Countertop length, then countertop width."

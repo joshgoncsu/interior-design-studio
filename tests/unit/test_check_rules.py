@@ -3096,6 +3096,16 @@ def test_kit12_tables_and_desks_are_surfaces_and_their_knee_space_is_not_checked
     assert hits(seats_in(house, [], [desk, *chairs]), "KIT-12", "WARN")
 
 
+def test_kit12_a_chair_at_a_table_outside_the_kitchen_zone_is_not_counted_at_a_nearby_island(house):
+    island = seat_island(width=60, overhang={"s": 15})                                  # three 20-in seats would be one too many
+    table = {"id": "kitchen-table", "kind": "table", "position": [84, 36], "width": 72, "depth": 28, "height": 30, "zone": "kitchen-eat"}
+    chairs = [stool(f"c{i}", x, 54, "chair") for i, x in enumerate((60, 84, 108))]      # 4 in from the table's edge, 8 in from the island's
+    assert not hits(seats_in(house, [island], [table, *chairs]), "KIT-12")
+    assert hits(seats_in(house, [island], chairs), "KIT-12", "WARN")                     # with no table at all they are at the island
+    in_kitchen = {**table, "zone": "kitchen-cook"}
+    assert hits(seats_in(house, [island], [in_kitchen, *chairs]), "KIT-12", "WARN")      # a table in the kitchen is checked, not the island
+
+
 def test_kit12_a_counter_fixture_is_a_surface_on_its_front_edge_only(house):
     counter = lf("bar", "counter", "w3", 20, 72, height=42, overhang={"s": 12})
     stools = [stool("s1", 70, 112), stool("s2", 100, 112)]                              # 8 in south of the front edge (y 120)

@@ -2000,18 +2000,20 @@ TABLE_TOP_IN = 30.0            # and a table or desk with none as table height
 BEHIND_LOOKAHEAD_IN = 120.0
 
 
-def seat_surfaces(ctx: Ctx) -> list[tuple[dict, Any, bool]]:
-    """(item, edge, is_fixture) for every free edge of every kitchen surface seats can use: islands, peninsulas and counters
-    (fixtures), tables and desks (objects)."""
+def seat_surfaces(ctx: Ctx) -> list[tuple[dict, Any, bool, bool]]:
+    """(item, edge, is_fixture, in the kitchen's scope) for every free edge of every surface in the room seats can use: islands,
+    peninsulas and counters (fixtures), tables and desks (objects), whatever zone they stand in, so a seat is assigned to the
+    surface it is really at before the scope is applied."""
     out = []
     for it in ctx.fixtures + ctx.objects:
         fixture = it in ctx.fixtures
         kind = it["kind"]
         if (fixture and kind not in SURFACE_FIXTURES) or (not fixture and not any(t in kind for t in TABLES)):
             continue
-        if ctx.shapes.get(it["id"]) is None or not ctx.in_kitchen(it):
+        if ctx.shapes.get(it["id"]) is None:
             continue
-        out += [(it, e, fixture) for e in front_edges(ctx, it)]
+        scoped = ctx.in_kitchen(it)
+        out += [(it, e, fixture, scoped) for e in front_edges(ctx, it)]
     return out
 
 
@@ -2072,7 +2074,8 @@ def behind_clear(ctx: Ctx, surface: dict, edge: Edge, seats: list[dict]) -> floa
 
 def check_seating(ctx: Ctx) -> list[Finding]:
     """KIT-12: seats (SEATING kinds, any zone) within seat_reach_in of a surface's edge are assigned to the nearest edge of the
-    nearest surface. Per seating edge: width per seat; knee space (the fixture's recorded `overhang` on that side, against
+    nearest surface among all the surfaces in the room (a chair at a dining table just outside the kitchen is not at a nearby
+    island); only a surface in the kitchen's scope is then checked. Per seating edge: width per seat; knee space (the fixture's recorded `overhang` on that side, against
     the depth for its top height; a fixture with none recorded is a SKIP; a table's legs leave its knee space open and aren't
     checked); and the clear distance behind the seats against the behind_default line of behind_seat_in."""
     rule = ctx.rule("KIT-12")
@@ -2084,12 +2087,12 @@ def check_seating(ctx: Ctx) -> list[Finding]:
             continue
         spot = Point(*o["position"])
         best = None
-        for k, (it, e, fixture) in enumerate(edges):
+        for k, (it, e, fixture, scoped) in enumerate(edges):
             d = LineString([e.a, e.b]).distance(spot)
             if d <= reach + LEN_EPS and (best is None or (d, it["id"], k) < best[0]):
-                best = ((d, it["id"], k), it, e, fixture)
-        if best is not None:
-            _, it, e, fixture = best
+                best = ((d, it["id"], k), it, e, fixture, scoped)
+        if best is not None and best[4]:         # the nearest surface in the room; only one in the kitchen is checked
+            _, it, e, fixture, _ = best
             key = (it["id"], best[0][2])
             groups.setdefault(key, (it, e, fixture, []))[3].append(o)
     out: list[Finding] = []

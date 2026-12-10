@@ -3393,7 +3393,7 @@ def test_kit05_an_undercounter_fridge_needs_counter_over_it_or_beside_either_sid
     low = {"height": 34, **FRIDGE_R}
     ok = lay(house, lf("uf", "refrigerator", "w2", 60, 24, **{**low, "height": 34}), lf("cr", "base-cabinet", "w2", 36, 24))
     assert not hits(ok, "KIT-05")                                  # the latch is on its left, but either side will do
-    bad = lay(house, lf("uf", "refrigerator", "w2", 60, 24, **{**low, "height": 34}), lf("cr", "base-cabinet", "w2", 46, 14))
+    bad = lay(house, lf("uf", "refrigerator", "w2", 60, 24, **{**low, "height": 34}), lf("cr", "base-cabinet", "w2", 46, 14, height=34))
     (f,) = hits(bad, "KIT-05", "WARN")
     assert "an undercounter fridge needs counter over it, 15 in on either side, or 15 in of counter" in f["detail"]
     over = lay(house, lf("uf", "refrigerator", "w2", 60, 24, **{**low, "height": 34}), lf("top", "counter", "w2", 40, 60, depth=24, height=2, mount_height=34))
@@ -3531,10 +3531,38 @@ def test_kit06_drops_a_counter_only_when_more_than_same_level_in_above_the_cooki
 
 
 @pytest.mark.parametrize("below,kept", [(1.9, True), (2.1, False)])
-def test_kit06_drops_a_counter_below_the_surface_only_beyond_same_level_in_plus_the_scan_tolerance(house, below, kept):
-    res = lay(house, lf("r", "range", "w3", 60, 30, height=36), lf("cl", "base-cabinet", "w3", 90, 20, height=36 - below),
-              lf("cr", "base-cabinet", "w3", 40, 20))
+def test_kit06_drops_a_counter_below_a_cooktop_only_beyond_same_level_in_plus_the_scan_tolerance(house, below, kept):
+    res = lay(house, lf("r", "cooktop", "w3", 60, 30, height=2, mount_height=34), lf("cl", "base-cabinet", "w3", 90, 20, height=36 - below),
+              lf("cr", "base-cabinet", "w3", 40, 20, height=36))
     assert bool(hits(res, "KIT-06", "WARN")) is (not kept)
+
+
+@pytest.mark.parametrize("below", [2.1, 5.0, 8.0])
+def test_kit06_reads_the_lower_bound_of_a_range_as_open(house, below):
+    """A range's box top is only an upper bound on its cooking surface, so counter below it still counts (a known limit)."""
+    res = lay(house, lf("r", "range", "w3", 60, 30, height=36), lf("cl", "base-cabinet", "w3", 90, 20, height=36 - below),
+              lf("cr", "base-cabinet", "w3", 40, 20, height=36))
+    assert not hits(res, "KIT-06", "WARN")
+
+
+def test_kit06_reads_a_dishwasher_or_wine_cooler_at_the_countertop_height_of_its_neighbours(house):
+    """A scan records the dishwasher's body (34 in), not the countertop over it, so it is level with the counter beside it."""
+    for kind in ("dishwasher", "wine-cooler"):
+        res = lay(house, lf("r", "cooktop", "w3", 70, 30, height=2, mount_height=34), lf("dw", kind, "w3", 100, 20, height=34),
+                  lf("cl", "base-cabinet", "w3", 120, 30, height=36), lf("cr", "base-cabinet", "w3", 40, 30, height=36))
+        assert not hits(res, "KIT-06", "WARN"), kind
+    res = lay(house, lf("r", "cooktop", "w3", 70, 30, height=2, mount_height=34), lf("dw", "dishwasher", "w3", 100, 20, height=34),
+              lf("cl", "base-cabinet", "w3", 120, 30, height=42), lf("cr", "base-cabinet", "w3", 40, 30, height=36))
+    (f,) = hits(res, "KIT-06", "WARN")                                    # neighbours at 42 in: the dishwasher is 42 too
+    assert "no counter at its height" in f["detail"]
+
+
+@pytest.mark.parametrize("height,note", [(37.5, True), (37.99, True), (38.5, False), (39.5, False)])
+def test_kit06_gives_the_tape_note_to_a_counter_dropped_for_a_height_within_the_scan_tolerance(house, height, note):
+    res = lay(house, lf("r", "range", "w3", 60, 30, height=36), lf("cl", "base-cabinet", "w3", 90, 20, height=height),
+              lf("cr", "base-cabinet", "w3", 40, 8, height=36))
+    (f,) = hits(res, "KIT-06", "WARN")
+    assert ("a tape check of both would settle it" in f["detail"]) is note
 
 
 @pytest.mark.parametrize("height", [20, 46])
@@ -4000,3 +4028,79 @@ def test_kit12_behind_a_union_has_the_lowest_confidence_of_every_box_seat_and_ob
     assert f["values"]["confidence"] == "M"
     (f,) = got([{**left, "prov": TAPED}, {**right, "prov": TAPED}])
     assert f["values"]["confidence"] == "H"
+
+
+# ---- landing rules, round 3 of review (continued)
+
+def both_sides_house(house, door):
+    """A sink, 18 in of counter, a fridge, 16 in of counter and a range: the fridge shares a short stretch on each side."""
+    return lay(house, lf("c0", "base-cabinet", "w2", 0, 24), lf("s", "sink", "w2", 24, 24), lf("cr", "base-cabinet", "w2", 48, 18),
+               lf("fr", "refrigerator", "w2", 66, 30, depth=30, height=70, **door), lf("c1", "base-cabinet", "w2", 96, 16),
+               lf("r", "range", "w2", 112, 12), lf("c2", "base-cabinet", "w2", 124, 20))
+
+
+def test_an_unrecorded_handle_side_that_falls_short_on_every_reading_is_a_warn_not_a_skip(house):
+    res = both_sides_house(house, FR_NONE)
+    assert not hits(res, "KIT-05", "SKIP")
+    ws = [h for h in hits(res, "KIT-05", "WARN") if "Whichever side the handle" in h["detail"]]
+    assert len(ws) == 1 and "falls short" in ws[0]["detail"] and "16 in" in ws[0]["detail"] and "18 in" in ws[0]["detail"]
+    assert "it is enough" not in ws[0]["detail"]
+
+
+def test_the_skip_clause_about_the_other_side_appears_only_when_that_reading_really_passes(house):
+    (s,) = hits(stretch_house(house, FR_NONE), "KIT-05", "SKIP")           # the other reading passes: the clause is said
+    assert "it is enough if the handle is on its" in s["detail"]
+
+
+def test_an_undercounter_fridge_beside_taller_counter_has_counter_over_it_as_a_carried_unit(house):
+    res = lay(house, lf("uf", "refrigerator", "w2", 60, 24, height=34, **FRIDGE_R), lf("cr", "base-cabinet", "w2", 46, 14, height=36))
+    assert not hits(res, "KIT-05", "WARN")
+
+
+def test_a_not_in_run_skip_does_not_claim_where_the_item_stands(house):
+    res = lay(house, free("ov", "wall-oven", 84, 100, 30, 24, height=30, mount_height=30))
+    (s,) = hits(res, "KIT-14", "SKIP")
+    assert "isn't in a run of counter the checker can read, so its landing area can't be judged" in s["detail"]
+    assert "stands away" not in s["detail"]
+
+
+def test_a_sink_is_not_level_filtered_only_a_cooking_surface_is(house):
+    """KIT-07 counts every landing piece within the height range; the KIT-06 level filter doesn't apply to a sink."""
+    res = lay(house, lf("sink", "sink", "w3", 60, 36, height=36), lf("cl", "base-cabinet", "w3", 96, 30, height=40.5),
+              lf("cr", "base-cabinet", "w3", 30, 30, height=40.5))
+    assert not hits(res, "KIT-07", "WARN")
+
+
+def test_a_side_with_some_counter_and_a_dropped_one_beyond_it_reports_the_counter_it_has(house):
+    res = lay(house, lf("r", "range", "w3", 60, 30), lf("cr", "base-cabinet", "w3", 52, 8), lf("hi", "base-cabinet", "w3", 32, 20, height=42))
+    (f,) = hits(res, "KIT-06", "WARN")
+    assert "8 in on its right" in f["detail"] and "isn't at the cooking surface's height" not in f["detail"]
+
+
+def test_kit15_a_drawer_microwave_with_counter_enough_on_one_side_does_not_make_the_other_side_a_shared_need(house):
+    door = {"door": {"type": "drawer", "swing_depth": 10}}
+    res = micro_house(house, door, 20, 16)
+    assert not [h for h in res["findings"] if h["rule"] in ("KIT-06", "KIT-15") and h["severity"] == "WARN"]
+
+
+def test_kit15_a_drawer_microwave_warn_reads_its_best_side_for_the_tape_note(house):
+    door = {"door": {"type": "drawer", "swing_depth": 10}}
+    (f,) = hits(micro_house(house, door, 14.6, 5), "KIT-15", "WARN")
+    assert "within 1 in of the 15 in line" in f["detail"]
+
+
+def test_kit15_a_drawer_microwave_with_enough_counter_beside_it_adds_no_shared_stretch_need_on_its_other_side(house):
+    door = {"door": {"type": "drawer", "swing_depth": 10}}
+    fridge = lf("fr", "refrigerator", "w2", 14, 30, depth=30, height=70, door={"type": "french", "swing_depth": 20})
+    res = micro_house(house, door, 20, 16, extra=[fridge])
+    assert not [h for h in res["findings"] if h["severity"] == "WARN" and "kitchen-mw" in h["entities"]]      # (the fridge and the range still share a stretch)
+
+
+@pytest.mark.parametrize("bend", [0.5, 3.0])
+def test_kit09_a_dishwasher_straddling_a_straight_joint_has_both_pieces_of_wall_as_its_own_run(house, bend):
+    fx = [lf("sink", "sink", "w3", 0, 30), dwf(72), lf("fr", "refrigerator", "w5", 24, 36, depth=30, height=70)]
+    lay(house, *fx)
+    edit_yaml(house / KITCHEN, split_wall(bend))
+    got = hits(run(house), "KIT-09")
+    assert not [h for h in got if "standing space" in h["detail"]], got
+    assert not [h for h in got if "round the corner" in h["detail"]], got

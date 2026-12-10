@@ -669,14 +669,27 @@ class Runs:
         found = [s.length for s in (self.sides(a) or {}).values() if s.next_item == b["id"]]
         return min(found) if found else None
 
+    def _in_square(self, shape: Polygon, run: Run, end: str, other: Run) -> bool:
+        """The shape stands in the corner square where `run`'s `end` meets `other`: inside both walls' counter bands at the
+        corner (it fills the corner itself, whichever wall it is tagged to)."""
+        da, db = self.depths.get(run.key, 0.0), self.depths.get(other.key, 0.0)
+        if da <= 0 or db <= 0:
+            return False
+        square = run.band(da).intersection(other.band(db))
+        spot = Point(run.point(0.0 if end == "low" else run.length))
+        return shape.distance(spot) <= self.gap + EPS and shape.intersection(square).area > MIN_CLIP_AREA
+
     def _joined(self, run: Run, end: str, other: Run, o_end: str) -> bool:
-        """Two runs join at a corner when the pieces nearest it (any floor-standing piece tagged to, or standing against, the
-        wall: landing or not, not the clones of the other wall's pieces) are within join_gap_in of each other in plan, as the
-        walk of the landing frontage requires of its end pieces."""
-        def nearest(r: Run, at: str):
+        """Two runs join at a corner when the pieces nearest it (any floor-standing piece of the wall: landing or not) are
+        within join_gap_in of each other in plan, as the walk of the landing frontage requires of its end pieces. A piece
+        tagged to the other wall that stands in the corner square isn't a piece of this wall's run seen from here (it is the
+        corner itself), so it doesn't count; one beyond the corner square does, whichever wall it is tagged to."""
+        def nearest(r: Run, at: str, o: Run, o_at: str):
             mine = [p for p in self.pieces.values() if p.run is r]
+            mine += [q for q in (*r.pieces, *r.blockers) if self.pieces.get(q.id) is not q
+                     and not self._in_square(q.shape, r, at, o)]
             return min(mine, key=lambda p: max((r.length - p.s1) if at == "high" else p.s0, 0.0), default=None)
-        pa, pb = nearest(run, end), nearest(other, o_end)
+        pa, pb = nearest(run, end, other, o_end), nearest(other, o_end, run, end)
         return pa is not None and pb is not None and pa.shape.distance(pb.shape) <= self.gap + EPS
 
     def route(self, a: dict, b: dict) -> Route | None:
@@ -727,12 +740,7 @@ class Runs:
         for first, second in zip(route.legs, route.legs[1:]):
             for end in ("low", "high"):
                 for j in self.corners.get((first.run.key, end), []):
-                    da, db = self.depths.get(first.run.key, 0.0), self.depths.get(second.run.key, 0.0)
-                    if j.run is not second.run or j.straight or da <= 0 or db <= 0:
-                        continue
-                    square = first.run.band(da).intersection(second.run.band(db))
-                    spot = Point(first.run.point(0.0 if end == "low" else first.run.length))
-                    if piece.shape.distance(spot) <= self.gap + EPS and piece.shape.intersection(square).area > MIN_CLIP_AREA:
+                    if j.run is second.run and not j.straight and self._in_square(piece.shape, first.run, end, second.run):
                         return "corner"
         for leg in route.legs:
             held = next((q for q in (*leg.run.pieces, *leg.run.blockers) if q.id == piece.id), None)

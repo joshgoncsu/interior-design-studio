@@ -2983,6 +2983,28 @@ def test_kit11_a_tall_unit_in_the_corner_square_is_a_recessed_corner_unit_and_fi
     assert f["entities"][0] == "kitchen-t"
 
 
+def tagged_tall(name, tag, x, y):
+    """A 24 x 24 x 84 in unit against the north wall (back to it) placed by position, with another wall as its tag (as a scan has)."""
+    return free(name, "tall-cabinet", x, y, 24, 24, height=84, rotation=0, wall=f"kitchen-{tag}")
+
+
+def test_kit11_a_unit_in_the_corner_square_is_a_corner_unit_whichever_wall_it_is_tagged_to(house):
+    sink, rng = lf("sink", "sink", "w3", 80, 36), lf("range", "range", "w2", 60, 30, depth=26)
+    ret = lf("ret", "base-cabinet", "w2", 100, 36)                                    # x 144-168, y 100-136
+    for tag in ("w3", "w2"):
+        res = towers(house, sink, rng, ret, tagged_tall("t", tag, 156, 132))              # x 144-168, y 120-144: the corner square
+        assert not hits(res, "KIT-11"), tag
+
+
+def test_kit11_a_unit_flush_with_the_return_runs_front_line_but_outside_the_corner_square_is_between(house):
+    sink, rng = lf("sink", "sink", "w3", 80, 36), lf("range", "range", "w2", 60, 30, depth=26)
+    ret = lf("ret", "base-cabinet", "w2", 100, 44)                                    # x 144-168, y 100-144: the corner square is full
+    for tag in ("w3", "w2"):
+        res = towers(house, sink, rng, ret, tagged_tall("t", tag, 132, 132))              # x 120-144: touching the return run's front line
+        (f,) = hits(res, "KIT-11", "WARN")
+        assert f["entities"][0] == "kitchen-t" and "stands between the" in f["detail"], tag
+
+
 def test_kit11_runs_join_round_a_corner_only_where_the_pieces_at_the_corner_meet(house):
     sink, rng = lf("sink", "sink", "w3", 80, 36), lf("range", "range", "w2", 60, 30, depth=26)
     nothing_in_the_corner = [sink, tall("t", "w3", 40), rng]

@@ -13,6 +13,7 @@ import shutil
 import pytest
 import yaml
 
+import roomfacts
 import check_rules as cr
 from conftest import ENGINE_ROOT, SAMPLE, TAPE, edit_yaml, measured
 
@@ -1184,7 +1185,7 @@ def test_door01_planned_fixture_in_the_doorway_is_an_error(house):
 
 @pytest.mark.parametrize("range_door", [40.5, 20])
 def test_kit13_a_body_touch_does_not_hide_door_against_door(house, monkeypatch, range_door):
-    monkeypatch.setattr(cr, "FRONT_SRC", cr.FRONT_SRC | {"scan"})      # let this scanned test appliance say which way it faces
+    monkeypatch.setattr(roomfacts, "FRONT_SRC", cr.FRONT_SRC | {"scan"})      # let this scanned test appliance say which way it faces
     def build(d):
         fx(d, "kitchen-range").update(door={"type": "drop-down", "swing_depth": range_door})
         d["fixtures"].append({"id": "kitchen-dw-isl", "kind": "dishwasher", "position": [90, 60], "rotation": 90, "width": 24,

@@ -162,6 +162,50 @@ def test_every_overhang_skip_has_exactly_one_capture_item(kitchen):
     assert want and sorted(got) == sorted(want)
 
 
+def test_a_recorded_door_type_that_gives_no_handle_side_is_asked_about_the_handle_side(kitchen):
+    for door in ("none", "french"):
+        edit_yaml(kitchen / ROOM, lambda d: microwave(d, door={"type": door}))
+        (it,) = [i for i in items(kitchen) if i["targets"] == ["kitchen-mw.door"]]
+        assert "which side is the handle on" in it["where"] and door in it["where"] and it["rules"] == ["KIT-15"]
+        assert skips(kitchen, "KIT-15")
+        set_item(kitchen, "kitchen-mw", door={"type": "side-hinged-left"})
+        assert "kitchen-mw.door" not in asked(kitchen) and not skips(kitchen, "KIT-15")
+        edit_yaml(kitchen / ROOM, lambda d: d["fixtures"].__setitem__(slice(None), [f for f in d["fixtures"] if not f["id"].startswith(("kitchen-mw", "kitchen-base-s1"))]))
+
+
+@pytest.mark.parametrize("door", [{"type": "none", "swing_depth": 0}, {"type": "drop-down", "swing_depth": 20}])
+def test_a_fridge_door_that_gives_no_handle_side_and_makes_kit_05_skip_is_asked(kitchen, door):
+    set_item(kitchen, "kitchen-fridge", door=door)
+    assert skips(kitchen, "KIT-05")
+    (it,) = [i for i in items(kitchen) if i["targets"] == ["kitchen-fridge.door"]]
+    assert "which side is the handle on" in it["where"] and it["rules"] == ["KIT-05"] and it["entities"] == ["kitchen-fridge"]
+    set_item(kitchen, "kitchen-fridge", door={"type": "side-hinged-left", "swing_depth": 34})
+    assert not skips(kitchen, "KIT-05") and "kitchen-fridge.door" not in asked(kitchen)
+
+
+def test_the_knee_item_is_asked_when_only_another_box_of_the_surface_is_in_the_focus(kitchen):
+    def island_b(d):
+        d["fixtures"].append({"id": "kitchen-island-b", "kind": "island", "zone": "kitchen-eat", "position": [72, 36], "rotation": 0,
+                              "width": 60, "depth": 12, "height": 36})
+        for o in d["objects"]:
+            o["position"][1] = 20
+    edit_yaml(kitchen / ROOM, island_b)
+    assert any("kitchen-island-b" in f["entities"] for f in skips(kitchen, "KIT-12"))
+    assert "kitchen-island-b.overhang.s" in asked(kitchen)
+
+
+def test_every_part_1b_skip_has_a_capture_item(kitchen):
+    edit_yaml(kitchen / ROOM, lambda d: microwave(d, door={"type": "french"}))
+    set_item(kitchen, "kitchen-fridge", door={"type": "none", "swing_depth": 0})
+    edit_yaml(kitchen / ROOM, tall_between)
+    got = items(kitchen)
+    for rule in ("KIT-05", "KIT-11", "KIT-12", "KIT-15"):
+        found = skips(kitchen, rule)
+        assert found, rule
+        for f in found:
+            assert any(i["rules"] and rule in i["rules"] and set(i["entities"]) & set(f["entities"]) for i in got), (rule, f["detail"])
+
+
 # --------------------------------------------------------------------------- KIT-11: a tall unit with no height
 
 def tall_between(d, **kw):

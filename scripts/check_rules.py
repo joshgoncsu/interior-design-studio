@@ -78,9 +78,9 @@ from shapely.ops import unary_union
 
 from names import Namer, kind_word, number_word, once_each_hint, plural
 import counters
-from roomfacts import (COUNTER_TOP_IN, DEFAULTS, LATCH_SIDE, LEN_EPS, NO_SIDE, SEAT_SURFACE_KINDS, SEATING, SIDE_KEY, RoomFacts,
+from roomfacts import (COUNTER_TOP_IN, DEFAULTS, EITHER_SIDE, FRONT_SRC, LATCH_SIDE, LEN_EPS, NO_SIDE, SEAT_SURFACE_KINDS, SEATING, SIDE_KEY, RoomFacts,
                        Surface, coords_of, knee_boxes, kitchen_items, microwave_status, overhang_have, overhang_instruction,
-                       read_microwave, runs_of, seat_groups, seat_surfaces, seat_word_of, seating_sides, touching_groups,
+                       appliance_front, best_across, fridge_status, read_fridge, read_microwave, runs_of, seat_groups, seat_surfaces, seat_word_of, seating_sides, touching_groups,
                        tower_hits, union_shape, z_range)
 from facing import Edge, dot, facing_between, front_edges_of, poly_edges
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint,
@@ -106,7 +106,6 @@ APPLIANCE_DOORS = APPLIANCE_DOOR_KINDS
 # Planned items are proposals (and, later, scenario edits, which use `proposal`); everything else, including
 # assumed and missing, describes the house as built. See Ctx.conflict_severity for how that decides severity.
 PLANNED_SRC = {"proposal"}
-FRONT_SRC = {"owner", "proposal"}      # who may say which way a freestanding appliance faces
 AS_BUILT_SRC = {"scan", "tape", "photo", "doc", "owner", "derived"}
 
 
@@ -278,9 +277,6 @@ class Ctx(RoomFacts):
     # -- names the owner can find (the capture checklist's wall labels and hints)
     def wall_ref(self, wall_id: str) -> str:
         return f"wall {wall_label(wall_id)}{wall_hint(wall_id, self.fixtures, self.openings, self.walls)}"
-
-    def src_of(self, item: dict) -> str | None:
-        return (item.get("prov") or self.room["prov"]).get("src")
 
     def planned(self, item: dict) -> bool:
         """True for a planned item (PLANNED_SRC): its own prov, its room's, or any field of it, at any depth,
@@ -712,23 +708,6 @@ def check_doorway_width(ctx: Ctx) -> list[Finding]:
 
 
 # --------------------------------------------------------------------------- KIT-13
-
-def appliance_front(ctx: Ctx, item: dict) -> Edge | None:
-    """The edge an appliance's door opens from: its front along a wall, else (freestanding) the edge facing
-    where `rotation` points it (at rotation 0 the front faces plan south, -y; rotation is counterclockwise).
-    None when it stands free and no rotation is recorded by the owner or a proposal (not by a scan)."""
-    edges = poly_edges(ctx.shapes[item["id"]])
-    if item.get("wall") in ctx.walls:
-        return front_edges(ctx, item)[0]
-    rot = item.get("rotation")
-    if not isinstance(rot, (int, float)) or isinstance(rot, bool):
-        return None
-    if ctx.src_of(item) not in FRONT_SRC:        # a scanner folds rotations into (-90, 90], so it can't tell front from back
-        return None
-    r = math.radians(rot)
-    face = (math.sin(r), -math.cos(r))
-    return max(edges, key=lambda e: dot(e.n, face))
-
 
 def door_region(ctx: Ctx, item: dict, edge: Edge) -> Polygon | None:
     """The floor an appliance door covers when open, from its `door` block, or None when it has no door."""
@@ -1249,7 +1228,6 @@ def check_windows(ctx: Ctx) -> list[Finding]:
 
 LANDING_RULE = {"sink": "KIT-07", "range": "KIT-06", "cooktop": "KIT-06", "refrigerator": "KIT-05",
                 "wall-oven": "KIT-14", "microwave": "KIT-15"}
-EITHER_SIDE = ("french", "drawer")        # a fridge with one of these doors can be reached from either side
 
 
 @dataclass
@@ -1443,16 +1421,6 @@ def landing_two_sided(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict, wha
     return ev
 
 
-def best_across(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict, minimum: float):
-    """(an across surface with at least `minimum` of frontage or None, the longest frontage found, front known)."""
-    edge = appliance_front(ctx, item)
-    if edge is None:
-        return None, 0.0, False
-    found = runs.across(item, edge, ctx.value(rule["id"], "across_max_distance_in"))
-    longest = max((a.length for a in found), default=0.0)
-    return next((a for a in found if a.length >= minimum - LEN_EPS), None), longest, True
-
-
 def undecided(ctx: Ctx, rule: dict, item: dict, sides: dict, line: float, door: str | None) -> Finding:
     good = [s for s in sides.values() if s.length >= line - LEN_EPS]
     return landing_skip(rule, item, f"Which side of {ctx.nice(item)} the handle is on {door_phrase(door, sides)}, and only "
@@ -1465,18 +1433,6 @@ def no_front(ctx: Ctx, rule: dict, item: dict, sides: dict, need: dict) -> Landi
         f"from it can't be judged and its landing area can't be settled.", "rotation")])
 
 
-def fridge_status(mode: str, latch: str | None, lengths: dict, line: float, elsewhere: bool) -> tuple[str, dict]:
-    """(status, need per side) of a fridge whose latch side is known (mode latch), or either side will do."""
-    zeros = {n: 0.0 for n in lengths}
-    good = [n for n, v in lengths.items() if v >= line - LEN_EPS]
-    if elsewhere:
-        return "pass", zeros
-    if mode == "latch":
-        return ("pass" if latch in good else "warn"), {**zeros, latch: line}
-    need = {n: (0.0 if any(v >= line - LEN_EPS for m, v in lengths.items() if m != n) else line) for n in lengths}
-    return ("pass" if good else "warn"), need
-
-
 def landing_fridge(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict) -> Landing:
     """KIT-05: 15 in on the latch side (either side for a french or drawer door, or an undercounter fridge), or 15 in
     across within 48 in, or counter over an undercounter fridge."""
@@ -1485,25 +1441,9 @@ def landing_fridge(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict) -> Lan
     sides = runs.sides(item)
     if sides is None:
         return not_in_run(ctx, rule, item)
-    door = (item.get("door") or {}).get("type")
-    under = runs.under(item)
-    across, longest, front_known = best_across(ctx, runs, item, rule, across_in)
-    elsewhere = under.length >= line - LEN_EPS or across is not None
-    top = z_range(item)[1]
-    low = top is not None and top <= ctx.value("KIT-07", "landing_height_max_in")      # an undercounter fridge: no latch rule
-    latch = LATCH_SIDE.get(door)
-    mode = "either" if low else "latch" if latch in sides else "either" if door in EITHER_SIDE else "unknown"
-    lengths = {s.name: s.length for s in sides.values()}
-    good = [n for n, v in lengths.items() if v >= line - LEN_EPS]
-    if mode == "unknown":
-        picks = [fridge_status("latch", n, lengths, line, elsewhere) for n in lengths]
-        statuses = {st for st, _ in picks}
-        status = "pass" if statuses == {"pass"} else "warn" if statuses == {"warn"} else "mixed"
-        need = {n: 0.0 for n in lengths}
-        assume = [nd for _, nd in picks]
-    else:
-        status, need = fridge_status(mode, latch, lengths, line, elsewhere)
-        assume = [need]
+    rd = read_fridge(ctx, runs, item, rule)
+    door, latch, mode, status, need, assume = rd.door, rd.latch, rd.mode, rd.status, rd.need, rd.assume
+    across, longest, front_known, low = rd.across, rd.longest, rd.front_known, rd.low
     if status == "mixed":
         return Landing(item, rule, "skip", sides, need, [undecided(ctx, rule, item, sides, line, door)])
     if status == "warn" and not front_known:

@@ -267,6 +267,15 @@ def test_over_is_not_said_when_it_would_not_be_true_and_unique():
     assert "over the fridge" not in names(r)["wc1"]
 
 
+def test_over_is_not_said_when_a_cabinet_on_another_wall_hangs_over_the_same_corner_fridge():
+    def wc(i, wall, off):
+        return {**fix(i, "wall-cabinet", wall, off, 24, 12), "mount_height": 54}
+    fr = {"id": "fr", "kind": "refrigerator", "wall": "r-w3", "offset": 0, "width": 36, "depth": 30, "height": 70}
+    got = names(room(fixtures=[fr, wc("a1", "r-w3", 12), wc("a2", "r-w3", 100), wc("b1", "r-w2", 172), wc("b2", "r-w2", 60)]))
+    assert not any("over the fridge" in got[k] for k in ("a1", "a2", "b1", "b2"))
+    assert len({got[k] for k in ("a1", "a2", "b1", "b2")}) == 4
+
+
 def test_a_hood_and_a_hung_microwave_are_named_by_what_they_hang_over_and_a_low_microwave_is_not():
     rng = fix("rg", "range", "r-w3", 20, 30, 26)
     cook = fix("ck", "cooktop", "r-w3", 100, 30, 22)

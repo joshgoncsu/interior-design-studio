@@ -462,13 +462,20 @@ def appliance_doors(room, fixtures, namer, shapes, scope) -> list[Item]:
     return items
 
 
+def door_question(who: str, door: str | None) -> str:
+    """Ask for an appliance's door when the verdict depends on which side the handle is on."""
+    if door:
+        return f"{who}: which side is the handle on (left or right as you face it)? The recorded {door} door doesn't say."
+    return f"{who}: door type (drop-down, side-hinged on the left or right as you face it, french or drawer)."
+
+
 def kitchen_gaps(room, fixtures, namer, facts, done: set[str] = frozenset()) -> list[Item]:
     """Data the part 1b rules SKIP on, asked of the same fixtures by the same code the checker uses (roomfacts.py): a
     microwave's door type (an answer, KIT-15, only when the verdict depends on it) and mounting height (a tape reading,
     KIT-15), a seating side's knee space (a tape reading of the overhang, KIT-12) and a tall unit's height (a tape reading,
     KIT-11). Only fixtures in the focus and in kitchen scope; tape readings and answers are never mixed in one item."""
-    from roomfacts import (kitchen_items, knee_gaps, overhang_instruction, read_microwave, runs_of, seat_word_of,
-                           tower_hits)
+    from roomfacts import (kitchen_items, knee_gaps, overhang_instruction, read_fridge, read_microwave, runs_of,
+                           seat_word_of, tower_hits)
     focus = {f["id"] for f in fixtures}
     items: list[Item] = []
     runs = runs_of(facts)
@@ -481,16 +488,27 @@ def kitchen_gaps(room, fixtures, namer, facts, done: set[str] = frozenset()) -> 
             target = f"{mw['id']}.mount_height"
             items.append(Item(targets=[target], what=f"Mounting height of {name}", where="Floor to the bottom of the microwave.",
                               rules=["KIT-15"], conf=None, priority=1, minutes=1, tightness=1002, entities=[mw["id"]]))
-        elif rd.undecided and not rd.door:
+        elif rd.undecided:
             who = cap(name.removeprefix("the "))
-            items.append(Item(targets=[f"{mw['id']}.door"], what=f"Door of {name}",
-                              where=(f"{who}: door type (drop-down, side-hinged on the left or right as you face it, french or "
-                                     "drawer)."),
+            items.append(Item(targets=[f"{mw['id']}.door"], what=f"Door of {name}", where=door_question(who, rd.door),
                               rules=["KIT-15"], conf=None, priority=1, minutes=0.5, tightness=1003, entities=[mw["id"]]))
+    kit05 = facts.rule("KIT-05")
+    for fr in kitchen_items(facts, "refrigerator") if kit05 else []:
+        door = fr.get("door") if isinstance(fr.get("door"), dict) else {}
+        if fr["id"] not in focus or not door.get("type") or (door["type"] != "none" and num(door.get("swing_depth")) is None):
+            continue                      # no type recorded, or a missing reach: appliance_doors already asks for the door
+        rd = read_fridge(facts, runs, fr, kit05)
+        if rd is not None and rd.undecided:
+            who = cap(namer.name(fr["id"]).removeprefix("the "))
+            items.append(Item(targets=[f"{fr['id']}.door"], what=f"Door of {namer.name(fr['id'])}", where=door_question(who, rd.door),
+                              rules=["KIT-05"], conf=None, priority=1, minutes=0.5, tightness=1003, entities=[fr["id"]]))
     for gap in knee_gaps(facts):
-        box = gap.boxes[0]
-        if box["id"] not in focus:
-            continue
+        # the box whose overhang settles it, in the focus when one is; else the first of them, when any box of the surface is
+        box = next((b for b in gap.boxes if b["id"] in focus), None)
+        if box is None:
+            if not any(b["id"] in focus for b in gap.surface.items):
+                continue
+            box = gap.boxes[0]
         target = f"{box['id']}.overhang.{gap.key}"
         items.append(Item(targets=[target], what=f"Knee space on the {gap.side} side of {namer.name(box['id'])}",
                           where=cap(overhang_instruction(gap.side, seat_word_of(gap.seats))) + ".",

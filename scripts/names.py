@@ -441,12 +441,12 @@ class Namer:
 
     def _over_name(self, u: str, universe: list[str]) -> Parts | None:
         """``the wall cabinet over the fridge``: for a wall-hung item among several of its kind on the wall, when it hangs
-        over one appliance, that appliance is the only one of its kind in the room, and no other unit of the kind on the
-        wall hangs over it. Said by the appliance's kind alone, so it is true wherever the appliance stands."""
+        over one appliance, that appliance is the only one of its kind in the room, and no other unit of the kind in the room
+        hangs over it. Said by the appliance's kind alone, so it is true wherever the appliance stands."""
         target = self._over.get(u)
         if target is None or u in self._open or len(self._kind_units(self._rawkind[target])) != 1:
             return None
-        if sum(1 for v in universe if target in self._hang.get(v, ())) != 1:
+        if sum(1 for v in self._kind_units(self._rawkind[u]) if target in self._hang.get(v, ())) != 1:
             return None
         return Parts(self._base[u].kind, loc=("over", kind_word(self._rawkind[target])))
 

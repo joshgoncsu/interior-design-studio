@@ -19,7 +19,7 @@ from shapely.ops import unary_union
 
 import counters
 from capture_checklist import compass, footprint, in_kitchen_scope, kitchen_fixtures, kitchen_scope
-from facing import Edge, dot, front_edges_of
+from facing import Edge, dot, front_edges_of, poly_edges
 from validate import num
 
 # Defaults for studio values that normally come from the rules files (a rules folder without them still works).
@@ -53,6 +53,8 @@ LATCH_SIDE = {"side-hinged-left": "right", "side-hinged-right": "left"}    # as 
 NO_SIDE = ("drawer", "drop-down")         # a microwave with one of these has no handle side: counter above, below or beside it on either side counts
 SIDE_KEY = {"north": "n", "east": "e", "south": "s", "west": "w"}
 SURFACE_FIXTURES = ("island", "peninsula", "counter")
+FRONT_SRC = {"owner", "proposal"}      # who may say which way a freestanding appliance faces
+EITHER_SIDE = ("french", "drawer")        # a fridge with one of these doors can be reached from either side
 COUNTER_TOP_IN = 36.0          # a fixture surface with no recorded height counts as counter height (as in the counter model)
 
 
@@ -75,6 +77,9 @@ class RoomFacts:
             it["id"]: footprint(it, self.walls, self.poly) for it in self.fixtures + self.objects}
         self.items = {it["id"]: it for it in self.fixtures + self.objects}
         self.kitchen, self.kitchen_zone_ids = kitchen_scope(room, self.poly)
+
+    def src_of(self, item: dict) -> str | None:
+        return (item.get("prov") or self.room["prov"]).get("src")
 
     def rule(self, rule_id: str) -> dict | None:
         return self.rules.get(rule_id)
@@ -499,3 +504,92 @@ def read_microwave(ctx: RoomFacts, runs: counters.Runs, item: dict) -> Microwave
                              [nd for _, nd in picks], status == "warn" and bool(good))
     status, need = microwave_status(handle, under_ok, lengths, line, mode)
     return MicrowaveRead(sides, None, under, door, handle, lengths, good, mode, status, need, [need])
+
+
+# --------------------------------------------------------------------------- KIT-05: a refrigerator's landing area
+
+def appliance_front(ctx: RoomFacts, item: dict) -> Edge | None:
+    """The edge an appliance's door opens from: its front along a wall, else (freestanding) the edge facing
+    where `rotation` points it (at rotation 0 the front faces plan south, -y; rotation is counterclockwise).
+    None when it stands free and no rotation is recorded by the owner or a proposal (not by a scan)."""
+    edges = poly_edges(ctx.shapes[item["id"]])
+    if item.get("wall") in ctx.walls:
+        return front_edges_of(ctx.shapes[item["id"]], item, ctx.walls, ctx.poly)[0]
+    rot = item.get("rotation")
+    if not isinstance(rot, (int, float)) or isinstance(rot, bool):
+        return None
+    if ctx.src_of(item) not in FRONT_SRC:        # a scanner folds rotations into (-90, 90], so it can't tell front from back
+        return None
+    r = math.radians(rot)
+    face = (math.sin(r), -math.cos(r))
+    return max(edges, key=lambda e: dot(e.n, face))
+
+
+def best_across(ctx: RoomFacts, runs: counters.Runs, item: dict, rule: dict, minimum: float):
+    """(an across surface with at least `minimum` of frontage or None, the longest frontage found, front known)."""
+    edge = appliance_front(ctx, item)
+    if edge is None:
+        return None, 0.0, False
+    found = runs.across(item, edge, ctx.value(rule["id"], "across_max_distance_in"))
+    longest = max((a.length for a in found), default=0.0)
+    return next((a for a in found if a.length >= minimum - LEN_EPS), None), longest, True
+
+
+def fridge_status(mode: str, latch: str | None, lengths: dict, line: float, elsewhere: bool) -> tuple[str, dict]:
+    """(status, need per side) of a fridge whose latch side is known (mode latch), or either side will do."""
+    zeros = {n: 0.0 for n in lengths}
+    good = [n for n, v in lengths.items() if v >= line - LEN_EPS]
+    if elsewhere:
+        return "pass", zeros
+    if mode == "latch":
+        return ("pass" if latch in good else "warn"), {**zeros, latch: line}
+    need = {n: (0.0 if any(v >= line - LEN_EPS for m, v in lengths.items() if m != n) else line) for n in lengths}
+    return ("pass" if good else "warn"), need
+
+
+@dataclass
+class FridgeRead:
+    """KIT-05's reading of a refrigerator. `status` is pass, warn or mixed (the verdict depends on which side the handle is
+    on, and the recorded door type doesn't say: the checker SKIPs)."""
+    door: str | None
+    latch: str | None
+    mode: str
+    status: str
+    need: dict
+    assume: list
+    across: Any
+    longest: float
+    front_known: bool
+    low: bool
+
+    @property
+    def undecided(self) -> bool:
+        return self.status == "mixed"
+
+
+def read_fridge(ctx: RoomFacts, runs: counters.Runs, item: dict, rule: dict) -> FridgeRead | None:
+    """None when the fridge isn't in a run (no sides to measure)."""
+    rid = rule["id"]
+    line, across_in = ctx.value(rid, "landing_latch_side_in"), ctx.value(rid, "landing_across_in")
+    sides = runs.sides(item)
+    if sides is None:
+        return None
+    door = (item.get("door") or {}).get("type")
+    under = runs.under(item)
+    across, longest, front_known = best_across(ctx, runs, item, rule, across_in)
+    elsewhere = under.length >= line - LEN_EPS or across is not None
+    top = z_range(item)[1]
+    low = top is not None and top <= ctx.value("KIT-07", "landing_height_max_in")      # an undercounter fridge: no latch rule
+    latch = LATCH_SIDE.get(door)
+    mode = "either" if low else "latch" if latch in sides else "either" if door in EITHER_SIDE else "unknown"
+    lengths = {s.name: s.length for s in sides.values()}
+    if mode == "unknown":
+        picks = [fridge_status("latch", n, lengths, line, elsewhere) for n in lengths]
+        statuses = {st for st, _ in picks}
+        status = "pass" if statuses == {"pass"} else "warn" if statuses == {"warn"} else "mixed"
+        need = {n: 0.0 for n in lengths}
+        assume = [nd for _, nd in picks]
+    else:
+        status, need = fridge_status(mode, latch, lengths, line, elsewhere)
+        assume = [need]
+    return FridgeRead(door, latch, mode, status, need, assume, across, longest, front_known, low)

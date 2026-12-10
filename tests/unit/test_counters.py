@@ -1210,3 +1210,48 @@ def test_a_joint_within_the_straight_joint_angle_has_no_corner_square_so_a_unit_
     assert runs._in_square(runs.pieces["u"].shape, runs.wall_runs["w1"], "low", runs.wall_runs["w4"], whole=True)   # a sliver in the wedge
     assert runs.corners[("wall:w1", "low")][0].straight
     assert runs.position(route, runs.pieces["u"]) == "between"
+
+
+# ---- wall_of: where an item stands, by the way its width runs
+
+def test_wall_of_an_item_touching_an_empty_side_wall_is_on_the_wall_it_runs_along():
+    fx = [piece("dw", "w1", 176, 24, "dishwasher", height=34.5)]                      # x 176-200: touches the east wall at its end
+    runs, *_ = build(fx)
+    assert runs.wall_of(fx[0]) == "w1"
+    scan = {"id": "s", "kind": "dishwasher", "position": [188, 12], "rotation": 0, "width": 24, "depth": 24, "height": 34.5, "wall": "w2"}
+    runs, *_ = build([scan])
+    assert runs.wall_of(scan) == "w1"                                                  # a 24 x 24 box: its width axis decides, not the tag
+
+
+@pytest.mark.parametrize("width,depth", [(30, 34), (36, 30), (33, 33), (30, 40)])
+def test_wall_of_a_corner_fridge_is_on_the_wall_its_width_runs_along_not_the_one_it_runs_along_longest(width, depth):
+    fr = piece("fr", "w2", 0, width, "refrigerator", depth=depth, height=70)         # in the south-east corner, against the east wall
+    runs, *_ = build([fr])
+    assert runs.wall_of(fr) == "w2"
+    scan = {"id": "s", "kind": "refrigerator", "position": [200 - depth / 2, width / 2], "rotation": 90, "width": width, "depth": depth,
+            "height": 70, "wall": "w1"}                                                # placed by position: rotation 90 puts the width along the east wall
+    runs, *_ = build([scan])
+    assert runs.wall_of(scan) == "w2"
+    turned = {**scan, "rotation": 270}
+    runs, *_ = build([turned])
+    assert runs.wall_of(turned) == "w2"                                                # rotation is read mod 180
+
+
+def test_wall_of_falls_back_to_the_longest_run_when_the_width_axis_runs_along_none_of_the_walls():
+    skew = {"id": "s", "kind": "refrigerator", "position": [184, 30], "rotation": 45, "width": 30, "depth": 30, "height": 70}
+    runs, *_ = build([skew])
+    assert runs.wall_of(skew) == "w2"
+    loose = {"id": "m", "kind": "refrigerator", "position": [100, 75], "rotation": 0, "width": 30, "depth": 30, "height": 70}
+    runs, *_ = build([loose])
+    assert runs.wall_of(loose) is None
+    bare = {"id": "b", "kind": "refrigerator", "position": [184, 30], "width": 30, "depth": 30, "height": 70}        # no rotation recorded: 0
+    assert build([bare])[0].wall_of(bare) == "w2"
+
+
+def test_position_says_between_for_a_unit_inside_the_corner_square_far_from_the_corner_point():
+    # a sliver of the corner square at its far end (20 in from the corner) is not a recessed corner unit
+    tall = lambda pid, off, w: piece(pid, "w1", off, w, "tall-cabinet", depth=24, height=84)
+    runs, route, _ = corner_route(tall("far", 176, 4))
+    assert runs.position(route, runs.pieces["far"]) == "between"
+    runs, route, _ = corner_route(tall("near", 196, 4))
+    assert runs.position(route, runs.pieces["near"]) == "corner"

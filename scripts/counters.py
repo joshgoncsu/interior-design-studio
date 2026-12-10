@@ -643,14 +643,39 @@ class Runs:
         self._placed[iid] = out
         return out
 
+    def _axis(self, item: dict) -> tuple[float, float] | None:
+        """The direction an item's width runs along, as the footprint is built: its rotation when it is placed by position, its
+        wall's direction when by wall and offset; None when neither is known."""
+        if "position" in item:
+            rot = item.get("rotation", 0)
+            if isinstance(rot, (int, float)) and not isinstance(rot, bool):
+                r = math.radians(rot)
+                return (math.cos(r), math.sin(r))
+            return None
+        run = self.wall_runs.get(item.get("wall"))
+        return run.u if run is not None and run.length > EPS and "offset" in item else None
+
     def wall_of(self, item: dict) -> str | None:
-        """The wall an item stands against, by where it stands (the wall within attach_in that it runs along longest, as the
-        counter bands decide), never by its tag. None when it stands against none."""
+        """The wall an item stands against, by where it stands, never by its tag: of the walls within attach_in, the one its
+        width axis runs along (from its rotation, or its wall placement); when that axis is unknown or runs along none of
+        them, the one it runs along longest, as the counter bands decide. None when it stands against none."""
         shape = self.shapes.get(item["id"])
         if shape is None:
             return None
-        probe = Piece(item["id"], item, shape, item["kind"], num(item.get("mount_height")) or 0.0, None)
-        return self._near_wall(probe, self.v["attach_in"])
+        thr = self.v["attach_in"]
+        axis = self._axis(item)
+        sin_max = math.sin(math.radians(self.v["straight_joint_deg"]))
+        grown = shape.buffer(thr)
+        found = []
+        for wid, w in self.walls.items():
+            line = LineString([w["from"], w["to"]])
+            d = line.distance(shape)
+            if d > thr + EPS or line.length < EPS:
+                continue
+            u = self.wall_runs[wid].u
+            parallel = axis is not None and abs(axis[0] * u[1] - axis[1] * u[0]) <= sin_max + EPS
+            found.append((not parallel, -round(line.intersection(grown).length, 3), d, wid))
+        return min(found)[3] if found else None
 
     def in_run(self, item: dict) -> bool:
         return self._place(item) is not None

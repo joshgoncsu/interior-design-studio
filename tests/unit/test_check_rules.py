@@ -4049,9 +4049,12 @@ def both_sides_house(house, door):
 def test_an_unrecorded_handle_side_that_falls_short_on_every_reading_is_a_warn_not_a_skip(house):
     res = both_sides_house(house, FR_NONE)
     assert not hits(res, "KIT-05", "SKIP")
-    ws = [h for h in hits(res, "KIT-05", "WARN") if "Whichever side the handle" in h["detail"]]
+    ws = [h for h in res["findings"] if "Whichever side the handle" in h["detail"]]
     assert len(ws) == 1 and "falls short" in ws[0]["detail"] and "16 in" in ws[0]["detail"] and "18 in" in ws[0]["detail"]
     assert "it is enough" not in ws[0]["detail"]
+    assert "If the fridge on wall W2" in ws[0]["detail"] and "handle is on its left side" in ws[0]["detail"] and "handle is on its right side" in ws[0]["detail"]
+    assert len(ws[0]["values"]["shortfalls"]) == 2 and {x["shared_in"] for x in ws[0]["values"]["shortfalls"]} == {16.0, 18.0}
+    assert ws[0]["rule"] == "KIT-07"            # the rule of the larger need (the sink's 18 in side plus 12)
 
 
 def test_the_skip_clause_about_the_other_side_appears_only_when_that_reading_really_passes(house):
@@ -4103,7 +4106,7 @@ def test_kit15_a_drawer_microwave_with_enough_counter_beside_it_adds_no_shared_s
     assert not [h for h in res["findings"] if h["severity"] == "WARN" and "kitchen-mw" in h["entities"]]      # (the fridge and the range still share a stretch)
 
 
-@pytest.mark.parametrize("bend", [0.5, 3.0])
+@pytest.mark.parametrize("bend", [0.5, 2.93, 3.0])                      # 2.93 in over 84 in is a 2 degree split
 def test_kit09_a_dishwasher_straddling_a_straight_joint_has_both_pieces_of_wall_as_its_own_run(house, bend):
     fx = [lf("sink", "sink", "w3", 0, 30), dwf(72), lf("fr", "refrigerator", "w5", 24, 36, depth=30, height=70)]
     lay(house, *fx)
@@ -4238,3 +4241,64 @@ def test_kit11_a_range_scanned_66_in_high_between_the_sink_and_the_fridge_is_no_
     res = towers(house, lf("sink", "sink", "w3", 10, 30), lf("range", "range", "w3", 60, 30, depth=30, height=66),
                  lf("fridge", "refrigerator", "w3", 110, 36, depth=30, height=70))
     assert not hits(res, "KIT-11")
+
+
+def chamfered_kitchen(house, ch):
+    """The north-south sample kitchen with a chamfered corner `ch` in at (168, 0): a sink with counter either side."""
+    def change(d):
+        d["polygon"] = [[0, 0], [168 - ch, 0], [168, ch], [168, 144], [0, 144]]
+        d["walls"] = [{"id": "kitchen-w1", "from": [0, 0], "to": [168 - ch, 0]}, {"id": "kitchen-w5", "from": [168 - ch, 0], "to": [168, ch]},
+                      {"id": "kitchen-w2", "from": [168, ch], "to": [168, 144]}, {"id": "kitchen-w3", "from": [168, 144], "to": [0, 144]},
+                      {"id": "kitchen-w4", "from": [0, 144], "to": [0, 0]}]
+        d["openings"] = [{"id": "kitchen-w4-door1", "kind": "passage", "wall": "kitchen-w4", "offset": 36, "width": 36, "height": 80, "to": "dining"}]
+        d["zones"] = []
+        d["objects"] = []
+        d["fixtures"] = [
+            free("c1", "base-cabinet", 100, 12, 20, 24, rotation=0, wall="kitchen-w1"), free("s", "sink", 125, 12, 30, 24, rotation=0, wall="kitchen-w1"),
+            free("c0", "base-cabinet", (140 + 168 - ch) / 2, 12, 28 - ch, 24, rotation=0, wall="kitchen-w1"),
+            free("c2", "base-cabinet", 156, (ch + 50) / 2, 50 - ch, 24, rotation=90, wall="kitchen-w2")]
+    edit_yaml(house / KITCHEN, change)
+    return run(house)
+
+
+@pytest.mark.parametrize("ch", [0, 4, 6])
+def test_a_small_chamfer_between_two_counters_gives_no_false_sink_warn(house, ch):
+    res = chamfered_kitchen(house, ch)
+    assert not hits(res, "KIT-07", "WARN")
+    assert all("24 in deep at its shallowest" in h["detail"] for h in hits(res, "KIT-08", "WARN"))
+
+
+# ---- landing rules, round 4 of review
+
+@pytest.mark.parametrize("height,note", [(33.5, True), (33.01, True), (32.5, False), (30.0, False)])
+def test_kit06_tape_note_for_a_counter_dropped_below_a_cooktop_by_less_than_the_scan_tolerance(house, height, note):
+    """A cooktop at 36 in keeps counter down to 36 - 1 - 1 = 34 in; one a hair under that is within the scan tolerance of it."""
+    res = lay(house, lf("ct", "cooktop", "w3", 60, 30, height=2, mount_height=34), lf("cl", "base-cabinet", "w3", 90, 20, height=height),
+              lf("cr", "base-cabinet", "w3", 40, 8, height=36))
+    (f,) = hits(res, "KIT-06", "WARN")
+    assert ("a tape check of both would settle it" in f["detail"]) is note
+
+
+def test_kit06_names_the_first_dropped_counter_that_is_not_a_dishwasher_or_wine_cooler(house):
+    res = lay(house, lf("ct", "cooktop", "w3", 60, 30, height=2, mount_height=34), lf("dw", "dishwasher", "w3", 90, 20, height=34),
+              lf("cl", "base-cabinet", "w3", 110, 20, height=37.5), lf("cr", "base-cabinet", "w3", 40, 8, height=36))
+    (f,) = hits(res, "KIT-06", "WARN")
+    assert "the 37.5 in high counter there" in f["detail"] and "a tape check of both would settle it" in f["detail"]
+
+
+def test_kit06_tape_note_looks_at_the_confidence_of_the_dropped_counter_too(house):
+    def case(dropped_prov):
+        extra = {"prov": dropped_prov} if dropped_prov else {}
+        return lay(house, lf("ct", "cooktop", "w3", 60, 30, height=2, mount_height=34, prov=TAPED), lf("cr", "base-cabinet", "w3", 40, 8, height=36, prov=TAPED),
+                   lf("cl", "base-cabinet", "w3", 90, 20, height=37.5, **extra))
+    (f,) = hits(case(None), "KIT-06", "WARN")                 # the dropped counter is only scanned: the note
+    assert "a tape check of both would settle it" in f["detail"]
+    (f,) = hits(case(TAPED), "KIT-06", "WARN")                # everything taped: none
+    assert "a tape check" not in f["detail"]
+
+
+def test_kit06_names_the_dropped_counter_nearest_the_cooking_surface(house):
+    res = lay(house, lf("ct", "cooktop", "w3", 60, 30, height=2, mount_height=34), lf("cl", "base-cabinet", "w3", 90, 20, height=37.5),
+              lf("cm", "base-cabinet", "w3", 110, 20, height=42), lf("cr", "base-cabinet", "w3", 40, 8, height=36))
+    (f,) = hits(res, "KIT-06", "WARN")
+    assert "the 37.5 in high counter there" in f["detail"]

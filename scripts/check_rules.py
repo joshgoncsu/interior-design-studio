@@ -1389,15 +1389,17 @@ def failed(m: tuple) -> bool:
 
 
 def landing_warn(ctx: Ctx, rule: dict, item: dict, detail: str, ids: list[str], values: dict,
-                 measures: list[tuple], every: bool = False, conf: str | None = None, tape: str | None = None) -> Finding:
+                 measures: list[tuple], every: bool = False, conf: str | None = None, tape: str | None = None,
+                 conf_ids: list[str] | None = None) -> Finding:
     """A WARN (a landing area, and KIT-09 to KIT-12 which share it). The confidence is the lowest of the item and the pieces
     used (or `conf`, when the measured value has a confidence of its own). The tape note goes only to a measure that fails
     its line and is within the tolerance of it, nothing taped; a measure is (value, line), failing below the line,
     (value, line, True) for an upper limit, failing above it, or (value, line, "fired") when the caller has already found it
     failing (a tall unit's height, which is at or above its line). With `every` (a rule that needs two measures) the note goes
     only when every failing measure is that close. `tape` is a note of the caller's own (a counter left out for a height
-    within the scan tolerance of the cutoff), added when nothing is taped."""
+    within the scan tolerance of the cutoff), added when nothing is taped and the confidence, with that of `conf_ids`, isn't H."""
     conf = conf or lowest(ctx.conf(item), *(ctx.conf(ctx.items[i]) for i in ids if i in ctx.items))
+    tape_conf = lowest(conf, *(ctx.conf(ctx.items[i]) for i in conf_ids or [] if i in ctx.items))
     notes = []
     failing = [(m[0], m[1]) for m in measures if failed(m)]
     for value, line in failing:
@@ -1409,7 +1411,7 @@ def landing_warn(ctx: Ctx, rule: dict, item: dict, detail: str, ids: list[str], 
     if best:
         detail += " " + best[1][0]
         values["near_line_in"] = best[1][1]["near_line_in"]
-    if tape and conf != "H":
+    if tape and tape_conf != "H":
         detail += " " + tape
     entities = [item["id"], *sorted(i for i in set(ids) if i != item["id"])]     # the same whichever way a wall is drawn
     return Finding("WARN", rule["id"], detail, entities, rounded(values), rule["source"])
@@ -1491,12 +1493,15 @@ def landing_two_sided(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict, wha
         dropped, close = {}, []
         if level_of(ctx, item, rule) is not None:        # a side with counter only at another height says so
             for name, plain in runs.sides(item).items():
-                gone = [i for i in plain.pieces if i not in sides[name].pieces]
-                if sides[name].length < 0.005 and gone and runs.pieces[gone[0]].top is not None:
-                    dropped[name] = runs.pieces[gone[0]].top
-                    over = dropped[name] - surface_top(item) - ctx.value("KIT-06", "same_level_in")
-                    if over < ctx.tol - LEN_EPS:
-                        close.append(dropped[name])
+                gone = [i for i in plain.pieces if i not in sides[name].pieces and runs.pieces[i].kind not in counters.BODY_ONLY
+                        and runs.pieces[i].top is not None]
+                if sides[name].length < 0.005 and gone:        # the first piece left out that has a countertop of its own
+                    top = runs.pieces[gone[0]].top
+                    dropped[name] = top
+                    surf, same = surface_top(item), ctx.value("KIT-06", "same_level_in")
+                    past = top - surf - same if top > surf else (surf - same - ctx.tol) - top      # how far beyond the cutoff
+                    if past < ctx.tol - LEN_EPS:
+                        close.append((top, gone[0]))
 
         def ph(side: counters.Side, lead: bool) -> str:
             if side.name in dropped:
@@ -1508,8 +1513,8 @@ def landing_two_sided(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict, wha
         measures = [(long.length, big), (short.length, small)]
         ev.findings.append(landing_warn(ctx, rule, item, detail, used_pieces(short, long),
                                         {**side_values(sides), "needs_one_side_in": one, "needs_other_side_in": other},
-                                        measures, every=True,
-                                        tape=(f"The {fmt(min(close))} high counter is within {fmt(ctx.tol)} of the cooking surface's "
+                                        measures, every=True, conf_ids=[i for _, i in close],
+                                        tape=(f"The {fmt(min(close)[0])} high counter is within {fmt(ctx.tol)} of the cooking surface's "
                                               f"height cutoff and the heights aren't taped, so a tape check of both would settle it."
                                               if close else None)))
     if rule["id"] == "KIT-06":
@@ -1758,15 +1763,23 @@ def combine_landings(ctx: Ctx, evals: list[Landing]) -> list[Finding]:
     if clear is None:                                    # every reading falls short: a WARN, whichever way the door opens
         if common:
             return [readings[0][k][0] for k in common]
-        found = {k: v for r in readings for k, v in r.items()}
-        firsts = [min(r.items(), key=lambda kv: kv[1][0].detail)[1][0] for r in readings]
-        firsts = list({f.detail: f for f in firsts}.values())
-        base = firsts[0]
-        words = " ".join(f.detail for f in firsts)
-        who = ", ".join(ctx.nice(e.item) for e in unsure)
-        ids = list(dict.fromkeys(i for f in firsts for i in f.entities))
+        shortfalls, who = [], ", ".join(ctx.nice(e.item) for e in unsure)
+        for pick, r in zip(picks, readings):
+            hands = []
+            for e, i in zip(unsure, pick):
+                side = [n for n, v in e.assume[i].items() if v > 0]
+                hands.append(f"{ctx.nice(e.item)}'s handle is on its {side_word(e.sides[side[0]])}" if len(side) == 1
+                             else f"{ctx.nice(e.item)}'s handle is on the side that needs the counter")
+            for finding, pair, length, names in r.values():
+                shortfalls.append((" and ".join(hands), finding))
+        shortfalls = list({(h, f.detail): (h, f) for h, f in shortfalls}.values())
+        base = max((f for _, f in shortfalls), key=lambda f: (f.values.get("larger_need_in", 0.0), f.detail))
+        words = " ".join(f"If {h}: {f.detail}" for h, f in shortfalls)
+        ids = list(dict.fromkeys(i for _, f in shortfalls for i in f.entities))
+        listed = [{"handle": h, "shared_in": round(f.values["shared_in"], 2), "needs_in": round(f.values["needs_in"], 2)}
+                  for h, f in shortfalls]
         return [Finding("WARN", base.rule, f"Whichever side the handle of {who} is on (its door type doesn't say), a shared "
-                        f"landing area falls short. {words}", ids, base.values, base.source)] if found else []
+                        f"landing area falls short. {words}", ids, {**base.values, "shortfalls": listed}, base.source)]
     out = []
     seen = set()
     for r in readings:

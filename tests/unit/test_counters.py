@@ -1437,3 +1437,23 @@ def test_a_route_from_an_item_straddling_a_straight_joint_starts_inside_the_run_
     assert runs.position(route, runs.pieces["c2"]) == "between"
     assert runs.sides(fx[1])["left"].next_item == "b"
     assert runs.route(fx[3], fx[1]).length == pytest.approx(28)                      # the same from the other end
+
+
+# ---- review round 3
+
+@pytest.mark.parametrize("rotation,wall", [(0, "w1"), (1.0, "w1"), (-1.0, "w1"), (5.0, "w1"), (9.9, "w1"), (10.1, "w2")])
+def test_wall_of_a_rotated_scan_is_on_the_wall_its_width_runs_along_to_within_the_straight_joint_angle(rotation, wall):
+    # a 30 wide, 34 deep fridge in the south-east corner with its width along the south wall: the east wall is the longer of the
+    # two it touches, so only reading the width axis (to within straight_joint_deg, not exactly) puts it on the south wall
+    scan = {"id": "s", "kind": "refrigerator", "position": [200 - 15, 17], "rotation": rotation, "width": 30, "depth": 34, "height": 70}
+    runs, *_ = build([scan])
+    assert runs.wall_of(scan) == wall
+    assert runs.wall_along(scan) == (wall if wall == "w1" else None)
+
+
+def test_wall_along_is_none_for_an_item_square_to_its_wall_and_for_one_with_no_wall():
+    across = {"id": "p", "kind": "peninsula", "position": [100, 12], "rotation": 90, "width": 40, "depth": 20, "height": 36}
+    loose = {"id": "m", "kind": "refrigerator", "position": [100, 75], "rotation": 0, "width": 30, "depth": 30, "height": 70}
+    runs, *_ = build([across, loose])
+    assert runs.wall_of(across) == "w1" and runs.wall_along(across) is None
+    assert runs.wall_of(loose) is None and runs.wall_along(loose) is None

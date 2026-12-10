@@ -689,9 +689,18 @@ class Runs:
         """The wall an item stands against, by where it stands, never by its tag: of the walls within attach_in, the one its
         width axis runs along (from its rotation, or its wall placement); when that axis is unknown or runs along none of
         them, the one it runs along longest, as the counter bands decide. None when it stands against none."""
+        return self._wall_pick(item)[0]
+
+    def wall_along(self, item: dict) -> str | None:
+        """The wall within attach_in that the item's width axis runs along (within straight_joint_deg), else None: an item
+        beside the wall, not across it (a peninsula turned square to the wall has none)."""
+        wid, parallel = self._wall_pick(item)
+        return wid if parallel else None
+
+    def _wall_pick(self, item: dict) -> tuple[str | None, bool]:
         shape = self.shapes.get(item["id"])
         if shape is None:
-            return None
+            return None, False
         thr = self.v["attach_in"]
         axis = self._axis(item)
         sin_max = math.sin(math.radians(self.v["straight_joint_deg"]))
@@ -705,7 +714,10 @@ class Runs:
             u = self.wall_runs[wid].u
             parallel = axis is not None and abs(axis[0] * u[1] - axis[1] * u[0]) <= sin_max + EPS
             found.append((not parallel, -round(line.intersection(grown).length, 3), d, wid))
-        return min(found)[3] if found else None
+        if not found:
+            return None, False
+        best = min(found)
+        return best[3], not best[0]
 
     def in_run(self, item: dict) -> bool:
         return self._place(item) is not None
@@ -731,7 +743,9 @@ class Runs:
     def distance(self, a: dict, b: dict) -> float | None:
         """The distance between the nearest edges of two items measured along the frontage: along the run when both stand
         in one run, along the front faces through corners when the stretch of counter from `a` runs on to `b` (so `b` is a
-        blocker, such as a sink, that ends that stretch). None when neither holds (then the plan distance is the measure)."""
+        blocker, such as a sink, that ends that stretch). None when neither holds (then the plan distance is the measure).
+        Asymmetric across a joint: the stretch is walked from `a`, so a caller passes the item whose side it follows first (KIT-09
+        passes the dishwasher), and `distance(b, a)` may be None where `distance(a, b)` is not."""
         pa, pb = self.placed(a), self.placed(b)
         if pa is None or pb is None:
             return None
@@ -768,7 +782,7 @@ class Runs:
 
     def route(self, a: dict, b: dict) -> Route | None:
         """The shortest walk from item `a` to item `b` along wall runs joined at corners (never an outside corner, never a
-        wall twice, and only where the pieces at the corner meet: see `_joined`). Both items must stand in wall runs."""
+        wall twice, and at a corner only where the pieces meet: see `_joined`; a straight joint is always passed). Both items must stand in wall runs."""
         pa, pb = self.placed(a), self.placed(b)
         if pa is None or pb is None or pa.run.kind != "wall" or pb.run.kind != "wall":
             return None
@@ -788,7 +802,7 @@ class Runs:
                 if leave == enter:
                     continue
                 for j in self.corners.get((run.key, leave), []):
-                    if j.run.key in seen or not self._joined(run, leave, j.run, j.end):
+                    if j.run.key in seen or (not j.straight and not self._joined(run, leave, j.run, j.end)):
                         continue
                     if enter is None:
                         lo, hi = (min(pa.s1, run.length), run.length) if leave == "high" else (0.0, max(pa.s0, 0.0))
@@ -815,8 +829,10 @@ class Runs:
 
     def position(self, route: Route, piece: Piece) -> str | None:
         """"corner" when the piece stands in the corner square of a corner the route turns (inside both walls' counter bands:
-        a recessed corner unit), whichever wall it is tagged to; "between" when it stands strictly between the route's two
-        ends along a leg (a unit flush with the return run's front line but outside the corner square is between); else None."""
+        a recessed corner unit), whichever wall it is tagged to; "between" when its centre lies strictly between the route's two
+        ends along a leg (a unit flush with the return run's front line but outside the corner square is between; one that
+        overlaps an end item by a scan's noise, or bends a few degrees at a joint, still is: the caller rules out a centre
+        that lies inside an end item); else None."""
         for first, second in zip(route.legs, route.legs[1:]):
             for end in ("low", "high"):
                 for j in self.corners.get((first.run.key, end), []):
@@ -824,7 +840,7 @@ class Runs:
                         return "corner"
         for leg in route.legs:
             held = next((q for q in (*leg.run.pieces, *leg.run.blockers) if q.id == piece.id), None)
-            if held is not None and held.s0 >= leg.lo - self.gap - EPS and held.s1 <= leg.hi + self.gap + EPS:
+            if held is not None and leg.lo + EPS < (held.s0 + held.s1) / 2 < leg.hi - EPS:
                 return "between"
         return None
 

@@ -13,9 +13,11 @@ PIECES. Every fixture with a footprint is a piece. A piece is
   * otherwise a BLOCKER: anything else standing on the floor (range, cooktop, sink, refrigerator, freezer, wall-oven,
     tall-cabinet, pantry, a counter that is too shallow or too tall, ...). A blocker cuts its interval out of the
     landing pieces it overlaps, except a piece that sits over it (the piece's bottom is at or above the blocker's top
-    less height_slack_in: a counter slab over an undercounter oven) and an UNDERCOUNTER unit: a blocker (not a sink or
-    cooktop) whose top is more than undercounter_drop_in below the tops of the landing pieces beside it, when it sits
-    between two of them or is set into one. Such a unit carries the run through, like a dishwasher.
+    less height_slack_in: a counter slab over an undercounter oven; never over a sink or cooktop, which cut whatever
+    height is recorded) and an UNDERCOUNTER unit: a blocker (not a sink, cooktop or range) whose top is more than
+    undercounter_drop_in below the top of a landing piece that it is set into or that touches it on either side (whatever
+    is on its other side), or below one on each side; a chain of such units between counters is carried whole. Such a
+    unit carries the run through, like a dishwasher, but a sink, cooktop or range standing over it still cuts it.
 
 PLACEMENT. A fixture is placed by `wall` + `offset`, or by `position` + `rotation` with `wall` only as a tag (scan
 imports do the latter, often a degree or so off the wall), so `offset` is never read. A piece is projected onto its
@@ -28,7 +30,8 @@ the corner counts in both runs (clipped to the band, and only when it is at leas
 a blocker on the return wall that reaches the band (or stands within join_gap_in of the run's front line) shortens the
 run in front of it. So a corner piece counts the same whichever wall it is tagged to. Untagged non-landing pieces go to
 the wall they stand within attach_in of, or to the island or peninsula they sit in (at least nested_fraction of the
-footprint inside it, set_in_fraction for a sink or cooktop).
+footprint inside it, set_in_fraction for a sink, cooktop or range); an undercounter unit that touches an island's end or side
+(within join_gap_in) joins its run.
 
 RUNS. A wall run is the landing intervals in the band, merged when the gap between neighbours is at most join_gap_in (the
 gap is part of the frontage), minus the blockers' intervals. A freestanding run is an island, a peninsula or a landing
@@ -39,9 +42,9 @@ footprint; its two ends are named by compass. A peninsula's run does not join th
 
 CORNERS. Two walls meet when an endpoint of one is within corner_in of an endpoint of the other. An inside joint chains
 round: a stretch on wall A that reaches it continues onto wall B when A's last landing piece and B's first are within
-join_gap_in of each other (or overlap), each stretch reaches the other's front line (stopping short of it by at most
-join_gap_in still reaches it), and B's wall holds at least one landing piece of its own (a wall with no counter makes no
-corner). Frontage is measured along the front faces, clipped where they cross: at interior angle theta the front line of B
+join_gap_in of each other (or overlap; that also means both reach the other's front line). A wall that holds nothing but a copy of the piece A's stretch ends with, and where the walk goes
+no further, makes no corner (a wall with no counter of its own); a short wall between two counters (a split wall, a chamfer)
+does. Frontage is measured along the front faces, clipped where they cross: at interior angle theta the front line of B
 (depth d_b) crosses A's front line (depth d_a) at (d_b + d_a cos theta) / sin theta along A from the corner, and
 symmetrically along B; the clip is capped at (d_a + d_b) tan((180 - theta) / 2) beyond 90 degrees, so a depth step at a
 nearly straight joint clips a few inches, never the far crossing of two nearly parallel lines. The clip tends to 0 as theta
@@ -49,6 +52,10 @@ tends to 180. A joint within straight_joint_deg of 180 is clipped the same way b
 (Side.corner) or for straight() (KIT-08); an outward bend (theta over 180) within straight_joint_deg continues the run with
 no clip, a sharper one never chains (a cliff at the limit). Gaps at a joint count as frontage, as in a straight run. A chain
 may pass several corners (a U) but never revisits a wall.
+
+A SPLIT WALL. An item that straddles, or ends within join_gap_in of, the end of its wall piece, on a joint within
+straight_joint_deg of a straight line, looks for counter on the next wall piece from its own edge projected onto it (an item
+bent a degree off the next piece reads its edge to within its depth x sin(bend)).
 
 Known limits: a peninsula's run does not join the wall run it touches; a piece turned more than a few degrees from its wall
 is read by its centre and sides only; a stretch that faces an item is measured by its whole straight length, not by the
@@ -58,7 +65,8 @@ API (one place for the logic). `Runs(fixtures, shapes, walls, poly, values)` is 
   sides(item, level=None)   {"left": Side, "right": Side} as you face the wall (the convention of names.py), in reading
                             order, or, for an item in a freestanding run, {"west end": Side, "east end": Side}; None when
                             the item stands in no run. `level=(top, above, below)` counts only landing pieces whose known
-                            top is at most `above` over `top` and at most `below` under it.
+                            top is at most `above` over `top` and at most `below` under it (`below` may be infinite); a
+                            dishwasher or wine cooler takes the level of the landing piece beside it.
   under(item)               Under: landing frontage directly over (an item at or below counter height) or under (a hung
                             item) its own span, after the run has been cut by blockers
   across(item, edge, max_distance)  list of Across: landing surfaces whose front faces `edge` within max_distance
@@ -87,6 +95,8 @@ LANDING_KINDS = {"base-cabinet", "counter", "dishwasher", "wine-cooler", "island
 FREE_KINDS = {"island", "peninsula"}
 ALWAYS_HUNG = {"wall-cabinet", "hood"}
 SET_IN = {"sink", "cooktop"}            # set into a counter: they cut it, whatever their height
+BODY_ONLY = {"dishwasher", "wine-cooler"}   # scans record the body, not the countertop over it
+CUTS = SET_IN | {"range"}               # what cuts even a carried unit (a range never carries)
 # Pure numeric tolerances that stay in code (not policy):
 EPS = 1e-6                              # float noise when comparing inches
 PARALLEL_COS = 0.7                      # across(): a front edge within about 45 degrees of a run's axis runs along it
@@ -232,7 +242,7 @@ def _interval(shape: Polygon, origin, u, n=None):
     front = 0.0
     if n is not None:
         front = _dot(rel, n) + lb * abs(_dot(across, n)) / 2
-    return c_s - half, c_s + half, lb, front
+    return float(c_s - half), float(c_s + half), float(lb), float(front)
 
 
 def _subtract(segs: list[tuple[float, float]], cuts: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -346,8 +356,16 @@ class Runs:
 
     def _inside(self, inner: Piece, host: Piece) -> bool:
         a = inner.shape.area
-        frac = self.v["set_in_fraction"] if inner.kind in SET_IN else self.frac
+        frac = self.v["set_in_fraction"] if inner.kind in CUTS else self.frac
         return a > 0 and inner.shape.intersection(host.shape).area >= frac * a - EPS
+
+    def _touching_host(self, p: Piece, thr: float) -> Run | None:
+        """The freestanding run an undercounter unit touches (within join_gap_in of a landing piece that stands more than
+        undercounter_drop_in above it), when the unit is not against a wall: it joins that run, set against its end or side."""
+        if p.kind in CUTS or p.top is None or p.item.get("wall") in self.walls or self._near_wall(p, thr) is not None:
+            return None
+        return next((r for r in self.free_runs for m in r.members if m.top is not None and m.top - p.top > self.drop + EPS
+                     and p.shape.distance(m.shape) <= self.gap + EPS), None)
 
     def _assign(self) -> None:
         v = self.v
@@ -372,6 +390,7 @@ class Runs:
             if p.run is not None:
                 continue
             host = next((r for r in self.free_runs for m in r.members if m is not p and self._inside(p, m)), None)
+            host = host or self._touching_host(p, thr)
             if host is not None:
                 p.s0, p.s1, p.depth, _ = _interval(p.shape, host.origin, host.u)
                 p.run, p.blocking = host, True
@@ -470,7 +489,7 @@ class Runs:
                 ss = [_dot((x - run.origin[0], y - run.origin[1]), run.u) for x, y in pts]
                 nn = [_dot((x - run.origin[0], y - run.origin[1]), run.n) for x, y in pts]
                 clone = Piece(q.id, q.item, q.shape, q.kind, q.z0, q.top, q.landing, q.blocking, q.ok, False,
-                              max(nn) - min(nn), max(nn), run, min(ss), max(ss))
+                              float(max(nn) - min(nn)), float(max(nn)), run, float(min(ss)), float(max(ss)))
                 if q.landing:
                     if clone.depth > self.gap + EPS and clone.depth >= v["landing_min_depth_in"] - EPS:
                         run.pieces.append(clone)
@@ -495,14 +514,17 @@ class Runs:
     # -- stretches
     def _carves(self, b: Piece, p: Piece) -> bool:
         """A blocker cuts a landing piece unless it is carried or the piece sits over it."""
-        if b.carried or b.top is None:
-            return not b.carried
+        if b.carried:
+            return False
+        if b.kind in SET_IN or b.top is None:
+            return True                 # a sink or cooktop is set into the counter, whatever height is recorded
         return not (p.z0 > self.slack and p.z0 >= b.top - self.slack)
 
-    def _undercounter(self, b: Piece, pool: list[tuple[Piece, float | None]], run: Run) -> bool:
-        """An undercounter unit sits between two landing pieces, or is set into one, or stands at the end of a wall with a
-        piece on its other side, whose tops are more than undercounter_drop_in above its own top. A range never is one
-        (its scanned height is its top, backguard and all)."""
+    def _undercounter(self, b: Piece, pool: list[tuple[Piece, float | None]]) -> bool:
+        """An undercounter unit is set into a landing piece, or has one beside it (touching, on either side; a piece that
+        only overlaps part of it doesn't count alone) whose top is more than undercounter_drop_in above its own top,
+        whatever stands on its other side (a range, a fridge, a wall end, nothing). A chain of such units between counters
+        is carried whole, each against the next. A range never is one (its scanned height is its top, backguard and all)."""
         if b.kind in SET_IN or b.kind == "range" or b.top is None:
             return False
         gap = self.gap + EPS
@@ -511,19 +533,27 @@ class Runs:
             return True
         low = any(p.s0 < b.s0 + EPS and p.s1 >= b.s0 - gap for p, _ in higher)
         high = any(p.s1 > b.s1 - EPS and p.s0 <= b.s1 + gap for p, _ in higher)
-        wall_end = run.kind == "wall"
-        at_low, at_high = wall_end and b.s0 <= gap, wall_end and b.s1 >= run.length - gap
-        return (low and high) or (low and at_high) or (high and at_low)
+        beside = any(abs(p.s1 - b.s0) <= gap or abs(p.s0 - b.s1) <= gap for p, _ in higher)
+        return (low and high) or beside
+
+    def _level_ok(self, p: Piece, run: Run) -> bool:
+        """At the level asked for. A dishwasher or wine cooler is read at the countertop height of the landing pieces beside
+        it (a scan records its body, not the countertop over it), as a carried unit is."""
+        if p.kind not in BODY_ONLY or self.level is None:
+            return p.ok
+        near = [q for q in run.pieces if q is not p and q.kind not in BODY_ONLY
+                and max(q.s0 - p.s1, p.s0 - q.s1, 0.0) <= self.gap + EPS]
+        return any(q.ok for q in near) if near else p.ok
 
     def _stretches(self, run: Run) -> None:
-        pieces = [p for p in run.pieces if p.ok]
+        pieces = [p for p in run.pieces if self._level_ok(p, run)]
         pool: list[tuple[Piece, float | None]] = [(p, p.top) for p in pieces]
         bridges: list[Piece] = []
         changed = True
         while changed:
             changed = False
             for b in run.blockers:
-                if not b.carried and self._undercounter(b, pool, run):
+                if not b.carried and self._undercounter(b, pool):
                     b.carried = True
                     bridges.append(b)
                     tops = [t for p, t in pool if t is not None and p.s1 >= b.s0 - self.gap and p.s0 <= b.s1 + self.gap]
@@ -534,7 +564,7 @@ class Runs:
             cuts = [(b.s0, b.s1) for b in run.blockers if self._carves(b, p)]
             segs += [(a, c, p) for a, c in _subtract([(p.s0, p.s1)], cuts) if c - a > EPS]
         for b in bridges:                                   # a sink or cooktop over a carried unit still cuts it
-            cuts = [(x.s0, x.s1) for x in run.blockers if x is not b and not x.carried and x.kind in SET_IN]
+            cuts = [(x.s0, x.s1) for x in run.blockers if x is not b and not x.carried and x.kind in CUTS]
             segs += [(a, c, b) for a, c in _subtract([(b.s0, b.s1)], cuts) if c - a > EPS]
         segs.sort(key=lambda t: (t[0], t[1]))
         out: list[Stretch] = []
@@ -658,7 +688,6 @@ class Runs:
         depth = self._end_depth(run, st, s_end)
         if run.kind == "wall":
             end = "high" if going == "high" else "low"
-            t_lo = (run.length - s_end) if going == "high" else s_end
             t_from = (run.length - from_s) if going == "high" else from_s
             for j in self.corners.get((run.key, end), []):
                 other = j.run
@@ -666,31 +695,31 @@ class Runs:
                     continue
                 y = other.stretches[0] if j.end == "low" else other.stretches[-1]
                 y_edge = y.s0 if j.end == "low" else y.s1
-                t_y = y.s0 if j.end == "low" else other.length - y.s1
                 if j.theta >= 180.0 - 1e-3:                           # a joint that bends outward within straight_joint_deg
                     t_b = t_a = 0.0
-                    if t_lo > self.gap + EPS or t_y > self.gap + EPS:
-                        continue
                 else:
                     d_b = self._end_depth(other, y, y_edge)
                     t_b, t_a = max(0.0, (d_b + depth * j.cos) / j.sin), max(0.0, (depth + d_b * j.cos) / j.sin)
                     if j.theta > 90.0:                                # lines that are nearly parallel cross far away: cap at
                         half = math.tan(math.radians((180.0 - j.theta) / 2))       # the equal-depth clip of both depths
                         t_b, t_a = min(t_b, (d_b + depth) * half), min(t_a, (d_b + depth) * half)
-                    if t_lo > t_b + self.gap + EPS or t_y > t_a + self.gap + EPS:
-                        continue
                 room = (y.s1 - max(t_a, y.s0)) if j.end == "low" else (min(other.length - t_a, y.s1) - y.s0)
-                if room <= EPS or not any(self.pieces.get(q.id) is q for q in y.pieces):
-                    continue            # only the corner piece itself, or a wall with no counter of its own
-                if self._end_piece(st, s_end).shape.distance(self._end_piece(y, y_edge).shape) > self.gap + EPS:
+                if room <= EPS:
+                    continue            # only the corner piece itself
+                end_piece = self._end_piece(st, s_end)
+                if end_piece.shape.distance(self._end_piece(y, y_edge).shape) > self.gap + EPS:
                     continue
-                length = max(0.0, t_from - t_b)
+                head = max(0.0, t_from - t_b)
                 if j.end == "low":
                     start = min(max(t_a, y.s0), y.s1)
                     sub = self._walk(other, y, "high", start, visited | {other.key}, follow)
                 else:
                     start = min(max(other.length - t_a, y.s0), y.s1)
                     sub = self._walk(other, y, "low", start, visited | {other.key}, follow)
+                if all(q.id == end_piece.id and self.pieces.get(q.id) is not q for q in y.pieces) and len(sub[4]) <= 1:
+                    continue            # the next wall holds only a copy of the piece this stretch ends with and the walk goes
+                                        # no further: no corner (a wall with no counter of its own)
+                length = head
                 return length + sub[0], pieces + sub[1], (not j.straight) or sub[2], sub[3], span + sub[4]
         return length, pieces, False, self._next(run, s_end, depth, set()), span
 
@@ -730,13 +759,43 @@ class Runs:
         lead = name == "left" if run.kind == "wall" else going == "low"
         ref, housing = self._housing(item, run, iv, going)
         st = self._stretch_at(run, ref, going)
+        visited = frozenset({run.key})
         if st is None:
-            return Side(name, 0.0, [], False, self._next(run, ref, depth, {item["id"], *housing}), (), lead), None, ref
+            over = self._over_the_end(item, run, ref, going)
+            if over is None:
+                return Side(name, 0.0, [], False, self._next(run, ref, depth, {item["id"], *housing}), (), lead), None, ref, going
+            visited |= {over[0].key}
+            run, ref, going = over[0], over[1], over[2]
+            housing = housing | over[3]
+            st = self._stretch_at(run, ref, going)
+            if st is None:
+                return Side(name, 0.0, [], False, self._next(run, ref, depth, {item["id"], *housing}), (), lead), None, ref, going
         from_s = max(ref, st.s0) if going == "high" else min(ref, st.s1)
-        length, pieces, corner, nxt, span = self._walk(run, st, going, from_s, frozenset({run.key}), follow)
+        length, pieces, corner, nxt, span = self._walk(run, st, going, from_s, visited, follow)
         if nxt == item["id"]:
             nxt = None
-        return Side(name, length, [i for i in dict.fromkeys(pieces) if i != item["id"]], corner, nxt, span, lead), st, from_s
+        return Side(name, length, [i for i in dict.fromkeys(pieces) if i != item["id"]], corner, nxt, span, lead), st, from_s, going
+
+    def _over_the_end(self, item: dict, run: Run, ref: float, going: str):
+        """An item that straddles, or ends at (within join_gap_in of), the end of its wall piece, on a joint that is a
+        straight line within straight_joint_deg: its edge on the next wall piece, (run, ref, going, housing ids), or None."""
+        if run.kind != "wall":
+            return None
+        end = "high" if going == "high" else "low"
+        past = (ref - run.length) if going == "high" else -ref
+        if past < -self.gap - EPS:
+            return None
+        shape = self.shapes.get(item["id"])
+        for j in self.corners.get((run.key, end), []):
+            other = j.run
+            if not j.straight or other.length < EPS or shape is None:
+                continue
+            s0, s1, _, _ = _interval(shape, other.origin, other.u, other.n)
+            go = "high" if j.end == "low" else "low"
+            iv = (s0, s1)
+            ref2, housing = self._housing(item, other, iv, go)
+            return other, ref2, go, housing
+        return None
 
     def sides(self, item: dict, level: tuple[float, float, float] | None = None) -> dict[str, Side] | None:
         if level is not None:
@@ -769,7 +828,7 @@ class Runs:
         going = next((g for g in ("high", "low") if self._name(run, g) == side), None)
         if going is None:
             return Straight(0.0, 0.0, [])
-        s, st, from_s = self._side(item, run, iv, depth, going, follow="straight")
+        s, st, from_s, going = self._side(item, run, iv, depth, going, follow="straight")
         if st is None or s.length <= EPS:
             return Straight(0.0, 0.0, [])
         far = from_s + first_in if going == "high" else from_s - first_in

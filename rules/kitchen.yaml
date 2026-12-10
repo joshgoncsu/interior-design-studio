@@ -93,10 +93,13 @@ rules:
     same_level_in_source: studio
     notes: >
       At least 12 in on one side of the cooking surface (a range or a cooktop) and at least 15 in on the other, of
-      counter at the cooking surface's own height (within same_level_in of its top; a bar-height counter beside a
-      range is not landing area); a cooking surface in an island or peninsula also needs island_behind_in of
+      counter at the cooking surface's own height (not more than same_level_in above its top, and not more than
+      same_level_in plus the scan tolerance below a cooktop's; a bar-height counter beside a range is not landing area); a cooking surface in an island or peninsula also needs island_behind_in of
       countertop behind it when the island top is within same_level_in of its top. A range's oven is covered here,
-      not by KIT-14.
+      not by KIT-14. Known limits: a range's recorded top is only an upper bound on its cooking surface (backguard, scan
+      noise), so counter below it by any amount still counts; a dishwasher or wine cooler is read at the countertop
+      height of the counter beside it (a scan records its body, not the countertop); a counter left out for being
+      within the scan tolerance of the cutoff gets a tape note.
 
   - id: KIT-07
     name: Sink landing area
@@ -119,11 +122,11 @@ rules:
     attach_in_source: studio
     corner_in: 1                # two wall ends this close are one corner
     corner_in_source: studio
-    set_in_fraction: 0.5        # a sink or cooktop is set into a counter when at least this share of it overlaps the counter
+    set_in_fraction: 0.5        # a sink, cooktop or range is set into a counter or island when at least this share of it overlaps the counter
     set_in_fraction_source: studio
     straight_joint_deg: 10      # walls (or freestanding pieces) within this of a straight line are one straight run, with no corner clip
     straight_joint_deg_source: studio
-    undercounter_drop_in: 1     # an undercounter unit is lower than the counter beside it by more than this; it carries the run
+    undercounter_drop_in: 1     # an undercounter unit is lower than the counter beside it by more than this; the run carries through it
     undercounter_drop_in_source: studio
     source: NKBA Kitchen Planning Guidelines (older free guide); the 24 in side is confirmed by the 5th edition errata
     notes: >
@@ -135,8 +138,8 @@ rules:
       pieces aren't in the runs and every other floor-standing piece ends a run. Frontage runs round an inside
       corner, clipped where the front lines of the two runs cross (the clip tends to zero as the corner opens
       out); a joint within straight_joint_deg of straight is not a corner for the "round the corner" wording and KIT-08;
-      an outward bend of up to straight_joint_deg continues the run with no clip, a larger one ends it (a cliff).
-      An undercounter unit between or set into higher counters carries the run. No sink in the kitchen is one SKIP that
+      an outward bend of up to straight_joint_deg continues the run with no clip, a larger one ends it (a cliff). A chamfer with no counter of its own is skipped: frontage runs along the counters' front faces and turns where the outer walls' front lines cross, and counters that don't meet across it make no corner. Known limits: a chamfer under about 16 in that holds a counter of its own, and two chamfers in a row.
+      An undercounter unit (a blocker that isn't a sink, cooktop or range) that is set into a higher counter, or touches one on either side, carries the run, whatever is on its other side (a range, a fridge, a wall end); a chain of such units that touches a counter at one end or both is carried whole, and one touching the end or side of an island joins the island's run. A sink, cooktop or range always cuts the run, even over a carried unit. No sink in the kitchen is one SKIP that
       also covers KIT-08, the dishwasher's distance to the sink (KIT-09) and the work triangle (KIT-10). Known limit: a sink whose counter is a different height from the counter on its other side
       is not told apart (both count as landing area when each is within the height range).
 
@@ -160,7 +163,7 @@ rules:
       Within 36 in of the sink edge, with at least 21 in of standing space to perpendicular cabinets. The distance is
       from the dishwasher's nearest edge to the nearest edge of the nearest sink, along the frontage when both stand on one
       run or one chain of runs round inside corners (scripts/counters.py), else the plan distance between the two
-      footprints. Standing space: on each side of a dishwasher on a wall, the clear stretch from its side edge to a floor-standing fixture at a right angle to it: the front of the return run at an inside corner, or a freestanding fixture or peninsula whose face is perpendicular to the dishwasher's front (its footprint reaches into the strip beside the open door: from the dishwasher's front line, plus the scan tolerance, out to the door's swing_depth, 24 in when that isn't recorded). A neighbour in the dishwasher's own run, beside it along the wall, is not at a right angle however much deeper than the dishwasher it is (a deep refrigerator next to it); which run a fixture is in is decided by where it stands (the wall it is within attach_in of and runs along longest, as the counter bands decide), never by its wall tag. Of several on one side the nearest counts. A fixture across from the dishwasher isn't at a right angle either (that is a work aisle, KIT-01). A dishwasher inside an island is checked for distance only. No sink in the
+      footprints. Standing space: on each side of a dishwasher on a wall, the clear stretch from its side edge to a floor-standing fixture at a right angle to it: the front of the return run at an inside corner, or a freestanding fixture or peninsula whose face is perpendicular to the dishwasher's front (its footprint reaches into the strip beside the open door: from the dishwasher's front line, plus the scan tolerance, out to the door's swing_depth, 24 in when that isn't recorded). A neighbour in the dishwasher's own run, beside it along the wall, is not at a right angle however much deeper than the dishwasher it is (a deep refrigerator next to it); which run a fixture is in is decided by where it stands, never by its wall tag: the wall it is within attach_in of whose direction its width runs along (from its rotation, or its wall placement), else the one it runs along longest. The dishwasher's own run is its run, and a run joined to it at a straight joint, however many (a wall split in two or three, a bend within straight_joint_deg), is the same run; a fixture is in it when it is placed in one of those runs and stands against its wall, or its width runs along one of their walls. An island or peninsula is never in the dishwasher's run, even touching its wall or turned either way: it is at a right angle to it. "Round the corner" is said only of a fixture standing against a wall. Of several on one side the nearest counts. A fixture across from the dishwasher isn't at a right angle either (that is a work aisle, KIT-01). A dishwasher inside an island is checked for distance only. No sink in the
       kitchen is the KIT-07 SKIP's business and leaves the distance unchecked, not the standing space.
 
   - id: KIT-10
@@ -174,8 +177,8 @@ rules:
     notes: >
       Legs run between the sink, the cooktop or range and the refrigerator, as straight lines between the middle of each one's
       front edge (a sink or cooktop set into an island or peninsula: its centre projected onto the nearest long edge of the
-      island). The front of a wall item is the edge facing away from the wall it stands against (by where it stands, not its
-      tag). With several of a kind, the combination with the smallest total is used. One WARN per broken limit (a short or
+      island). The front of a wall item is the edge facing away from the wall it stands against (the wall within attach_in that its width
+      runs along, by where it stands and not by its tag: a 30 in wide, 34 in deep fridge in a corner faces along its true side). With several of a kind, the combination with the smallest total is used. One WARN per broken limit (a short or
       long leg, a leg through an island, the total). An island or peninsula scanned as several touching boxes is one, and only
       the part of a leg through its interior counts (a leg along an edge cuts 0 in). A missing refrigerator or cooking surface, or a freestanding one with no
       recorded direction, is a SKIP. The traffic guideline (no major route through the triangle) isn't checked.
@@ -195,7 +198,7 @@ rules:
       run's front line, or one that reaches beyond the corner square by more than join_gap_in, is between the centers. Checked on one wall run or runs joined at inside corners (the shortest route between the two
       centers); an island and a wall have nothing between them. A refrigerator counts as a tall unit when it stands between
       two other centers and its top is at least tall_min_in or isn't recorded. A unit mostly inside another tall unit (a wall oven
-      in its tall cabinet) is part of that tower: one WARN per tower. A tall-cabinet, pantry or freezer with no recorded height
+      in its tall cabinet) is part of that tower, and units that abut within join_gap_in are one bank: one WARN per tower or bank. A tall-cabinet, pantry or freezer with no recorded height
       is a SKIP.
 
   - id: KIT-12
@@ -213,12 +216,14 @@ rules:
       24 in of width per seat, with the knee space above. Clearance behind a seated diner: 32 in where no one
       walks behind, 36 in where people edge past, 44 in where they walk past. Surfaces are islands, peninsulas and counters
       (fixtures) and dining, kitchen, breakfast, bar and work tables and desks (objects; not side, end, coffee, console or night
-      tables), touching boxes being one surface (an island scanned as several boxes is one, with no edge at a joint). Seats are
-      the chairs, stools, bar stools and benches whose centre is within seat_reach_in of an edge: each goes to the nearest edge
-      of the nearest surface among all the surfaces in the room, in any zone, and only then is a surface outside the kitchen
+      tables), touching boxes being one surface (an island scanned as several boxes is one). A seating side is its free edges, with
+      consecutive ones that run the same way (within straight_joint_deg) and meet within join_gap_in merged into one side
+      with its total length (scan noise, a box an inch out of line), and no edge shorter than min_facing_overlap_in is a side. Seats are
+      the chairs, stools, bar stools and benches whose centre is within seat_reach_in of an edge: each goes to the nearest side
+      of the nearest surface among all the surfaces in the room (at an island's corner, to the side it is most in front of), in any zone, and only then is a surface outside the kitchen
       left out (a chair at a dining table just outside the kitchen is not counted at a nearby island). Per seating edge: the
       edge's length against its seats times width_per_seat_in; the knee space (the `overhang` on that side of the box or boxes
-      on the edge, the smallest when several, against the depth for the entry of knee_depth_by_surface_height_in nearest the
+      on the side that have a seat in front of them, the smallest when several, against the depth for the entry of knee_depth_by_surface_height_in nearest the
       top height; an overhang that isn't recorded is a SKIP that says to tape it; a table's legs leave its knee space open, so
       tables aren't checked for it); and the clear distance from the edge to the nearest wall, floor-standing fixture or object
       that isn't a seat, across the stretch the seats use, naming what limits it. Known limit: a bench counts as one seat

@@ -1149,8 +1149,11 @@ def test_duplicate_kinds_all_get_unique_names_in_both_tools(house):
         {"id": "kitchen-dw4", "kind": "dishwasher", "wall": "kitchen-w1", "offset": 148, "width": 18, "depth": 24, "height": 34}))
     rooms = cr.load_model(house)[1]
     names = all_names(rooms["kitchen"], rooms)
-    asks = {i["targets"][0]: i["where"] for i in cc.build(house, "kitchen")["items"] if i["targets"][0].endswith(".door")}
-    assert asks["kitchen-dw3.door"].startswith((lambda n: n[0].upper() + n[1:])(names["kitchen-dw3"].removeprefix("the ")))
+    items = {i["targets"][0]: i for i in cc.build(house, "kitchen")["items"] if i["targets"][0].endswith(".door")}
+    asks = {t: i["where"] for t, i in items.items()}
+    # the title carries the name (and its wall hint); the instructions say it again without repeating the hint
+    assert items["kitchen-dw3.door"]["what"] == f"Door of {names['kitchen-dw3']}"
+    assert asks["kitchen-dw3.door"].startswith((lambda n: n[0].upper() + n[1:])(re.sub(r" \(.*\)$", "", names["kitchen-dw3"].removeprefix("the "))))
     assert asks["kitchen-dw3.door"].split(":")[0] != asks["kitchen-dw4.door"].split(":")[0]
 
 

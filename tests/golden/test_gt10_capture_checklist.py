@@ -31,7 +31,7 @@ def test_gt10_blocking_values_lead_and_missing_beats_uncertain(house):
     ranks = [CONF_ORDER[it["conf"]] for it in items]
     assert ranks == sorted(ranks)
     # the island aisles (KIT-01) come before walls and windows at the same confidence
-    kinds = [("aisle" if "KIT-01" in it["rules"] and "Island" in it["what"] and "size" not in it["what"]
+    kinds = [("aisle" if "KIT-01" in it["rules"] and "side to" in it["what"]
               else "other") for it in items]
     assert kinds.index("aisle") < next(i for i, it in enumerate(items) if it["what"].startswith("Wall"))
 

@@ -3,6 +3,8 @@
 import json
 import re
 
+import yaml
+
 import pytest
 
 from conftest import SAMPLE, edit_yaml, measured
@@ -24,10 +26,10 @@ def test_targets_fit_the_measurement_schema():
 def test_island_aisles_measure_to_the_facing_fixture(house):
     (house / "measurements/tape-sample-1.yaml").unlink()   # nothing taped yet
     items = items_by_what(house)
-    east = items["Island east side to range"]
+    east = items["The island's east side to the range on wall W2"]
     assert east["current"] == {"kitchen:island-east-aisle": 40.0}  # the sample's deliberate 40 in aisle
-    assert "oven door face" in east["where"]
-    north = items["Island north side to sink"]
+    assert "oven door face of the range on wall W2" in east["where"]
+    north = items["The island's north side to the sink on wall W3"]
     assert north["current"]["kitchen:island-north-aisle"] == pytest.approx(42.0)
 
 
@@ -41,7 +43,7 @@ def test_taped_targets_are_not_asked_again():
 
 def test_doorway_widths_are_listed_for_the_zone(house):
     (house / "measurements/tape-sample-1.yaml").unlink()
-    passage = next(it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Open passage on wall W4"))
+    passage = next(it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Width of the passage to the dining room on wall W4"))
     assert passage["targets"] == ["kitchen-w4-door1.width"]
     assert passage["rules"] == ["KIT-04"]
     assert "next to the wall behind the sink" in passage["what"]  # a landmark on the neighbouring wall
@@ -62,13 +64,13 @@ def test_h_confidence_value_drops_out(house):
         for k in ("width", "depth", "height"):
             isl[k] = measured(isl[k])
     edit_yaml(house / "rooms/kitchen.yaml", tape_the_island)
-    assert not {"Island size and height", "Island size", "Island height"} & set(items_by_what(house))
+    assert not {"Size and height of the island", "Size of the island", "Height of the island"} & set(items_by_what(house))
 
 
 def test_zone_focus_limits_the_list(house):
     # focus on the seating strip: no counters there, so no aisle or island items
     items = items_by_what(house, zone_id="kitchen-eat")
-    assert not any("Island" in w for w in items)
+    assert not any("island" in w for w in items)
 
 
 def test_unknown_zone_is_an_error():
@@ -90,7 +92,7 @@ def test_doorway_note_is_shown_briefly(house):
     (house / "measurements/tape-sample-1.yaml").unlink()
     edit_yaml(house / "rooms/kitchen.yaml",
               lambda d: d["openings"][1].update(notes="Leads to the garage (owner, 2026-01-11). Self-closer is broken."))
-    passage = next(it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Open passage"))
+    passage = next(it for it in cc.build(house, "kitchen")["items"] if it["what"].startswith("Width of the passage"))
     assert passage["what"].endswith(": leads to the garage")
 
 
@@ -106,7 +108,7 @@ def test_aisle_confidence_follows_position_and_depth(house):
             if f["id"] in ("kitchen-island", "kitchen-range"):
                 f["width"] = measured(f["width"])
     edit_yaml(house / "rooms/kitchen.yaml", tape_widths_only)
-    east = items_by_what(house)["Island east side to range"]
+    east = items_by_what(house)["The island's east side to the range on wall W2"]
     assert east["conf"] == "M"      # widths are taped, but where the island sits still comes from the scan
 
 
@@ -123,7 +125,7 @@ def test_partly_taped_item_only_asks_for_the_rest(house):
     edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].extend([
         {"id": "c8", "target": "kitchen-island.width", "value": 60.25},
         {"id": "c9", "target": "kitchen-island.depth", "value": 36}]))
-    isl = items_by_what(house)["Island height"]          # the title follows what is left to measure
+    isl = items_by_what(house)["Height of the island"]          # the title follows what is left to measure
     assert isl["targets"] == ["kitchen-island.height"]
     assert isl["where"] == "Floor to the top of the countertop."
 
@@ -247,3 +249,121 @@ def test_many_missing_data_items_keep_the_cap_of_ten(house):
     assert len(items) == 10
     ranks = [(i["conf"] is not None) for i in items]
     assert ranks == sorted(ranks)
+
+
+# --------------------------------------------------------------------------- kitchen scope gates the kitchen items (SPEC §8.2)
+
+GATED = (".door", ".width", ".height", ".depth")      # appliance doors, doorway widths, island size
+
+
+def _study(house, keep_kitchen_zone=False):
+    """The kitchen's content in a room that is no kitchen (id and name say so; no zone is a kitchen zone)."""
+    import shutil
+    src = house / "rooms/kitchen.yaml"
+
+    def make(d):
+        d["id"], d["name"] = "study", "Study"
+        if not keep_kitchen_zone:
+            for z in d["zones"]:
+                z["kind"] = "living"
+        for f in d["fixtures"]:
+            f.pop("door", None)
+        d["fixtures"] = [f for f in d["fixtures"] if f["kind"] != "sink"]
+        d["openings"][1]["width"] = 30   # a doorway whose width isn't taped
+    shutil.copy(src, house / "rooms/study.yaml")
+    edit_yaml(house / "rooms/study.yaml", make)
+    (house / "measurements/tape-sample-1.yaml").unlink()
+
+
+def _kinds(items):
+    out = set()
+    for i in items:
+        if "KIT-04" in i["rules"]:
+            out.add("doorway")
+        if i["rules"] == ["KIT-13"]:
+            out.add("appliance door")
+        if "KIT-07" in i["rules"] and i["conf"] is None:
+            out.add("sink")
+        if i["what"].startswith(("Size", "Height of the island", "Size and")) and "island" in i["what"]:
+            out.add("island size")
+    return out
+
+
+def test_a_room_that_is_no_kitchen_gets_none_of_the_kitchen_items(house):
+    _study(house)
+    got = _kinds(cc.build(house, "study")["items"])
+    assert got == set()
+    assert any(i["what"].startswith("Wall") for i in cc.build(house, "study")["items"])    # the room's own items stay
+    # the same content in a kitchen asks all of them
+    edit_yaml(house / "rooms/study.yaml", lambda d: d.update(name="Study kitchen"))
+    assert {"doorway", "appliance door", "sink", "island size"} <= _kinds(cc.build(house, "study")["items"])
+
+
+def test_a_room_named_or_zoned_a_kitchen_is_in_scope_and_door_swings_are_not_gated(house):
+    _study(house)
+    assert any(i["rules"] == ["DOOR-01"] for i in cc.build(house, "study")["items"]) is False    # the door keeps its swing here
+    edit_yaml(house / "rooms/study.yaml", lambda d: next(o for o in d["openings"] if o["kind"] == "door").pop("swing"))
+    assert any(i["rules"] == ["DOOR-01"] for i in cc.build(house, "study")["items"])
+
+
+def test_items_outside_the_kitchen_zone_are_not_asked_about(house):
+    (house / "measurements/tape-sample-1.yaml").unlink()
+    def laundry(d):
+        # the dishwasher and the island stand in a laundry zone of the same room; the passage is out of the kitchen zone too
+        d["zones"][0]["polygon"] = [[40, 0], [168, 0], [168, 100], [40, 100]]
+        d["zones"].append({"id": "kitchen-laundry", "name": "Laundry", "kind": "laundry",
+                           "polygon": [[0, 100], [168, 100], [168, 144], [0, 144]], "prov": d["zones"][0]["prov"]})
+        for gone in ("kitchen-dishwasher", "kitchen-fridge"):
+            next(f for f in d["fixtures"] if f["id"] == gone).pop("door")
+        next(f for f in d["fixtures"] if f["id"] == "kitchen-dishwasher")["zone"] = "kitchen-laundry"
+        next(f for f in d["fixtures"] if f["id"] == "kitchen-island")["zone"] = "kitchen-laundry"
+    edit_yaml(house / "rooms/kitchen.yaml", laundry)
+    items = cc.build(house, "kitchen", zone_id=None)["items"]
+    targets = {t for i in items for t in i["targets"]}
+    assert "kitchen-dishwasher.door" not in targets                      # a laundry appliance is not a kitchen appliance
+    assert not any(t.startswith("kitchen-island.") for t in targets)     # nor is an island standing in the laundry zone
+    assert "kitchen-w4-door1.width" not in targets                       # the passage is further than 6 in from the kitchen zone
+    assert "kitchen-fridge.door" in targets                              # the fridge is in the kitchen zone: still asked
+
+
+def _sink_zone(d):
+    """The sink stands in a laundry zone of the same room, not in the kitchen zone."""
+    d["zones"].append({"id": "kitchen-laundry", "name": "Laundry", "kind": "laundry",
+                       "polygon": [[60, 100], [108, 100], [108, 144], [60, 144]], "prov": d["zones"][0]["prov"]})
+    next(f for f in d["fixtures"] if f["id"] == "kitchen-sink")["zone"] = "kitchen-laundry"
+
+
+def test_a_sink_outside_the_kitchen_zone_does_not_stop_the_sink_item_and_the_checker_skips_the_same_way(house):
+    import check_rules as cr
+    def skips():
+        return [f for f in cr.run(house, ["kitchen"])[0]["findings"] if f["severity"] == "SKIP" and f["rule"] == "KIT-07"]
+    def asks():
+        return [i for i in cc.build(house, "kitchen")["items"] if i["targets"] == ["kitchen:sink-center-offset"]]
+    assert not asks() and not skips()                                    # the sample's sink is in the kitchen
+    edit_yaml(house / "rooms/kitchen.yaml", _sink_zone)
+    assert len(asks()) == 1 and len(skips()) == 1                        # both say: no sink in the kitchen
+    assert asks()[0]["rules"] == skips()[0]["values"]["rules"]
+
+
+def test_a_sink_with_no_footprint_is_no_sink_for_both_tools(house):
+    # the checker's KIT-07 counts sinks that have a footprint in kitchen scope; the checklist asks the same shared function
+    room = yaml.safe_load((house / "rooms/kitchen.yaml").read_text())
+    from shapely.geometry import Polygon
+    kitchen, ids = cc.kitchen_scope(room, Polygon(room["polygon"]))
+    sink = next(f for f in room["fixtures"] if f["kind"] == "sink")
+    assert cc.kitchen_fixtures([sink], {sink["id"]: None}, kitchen, ids, "sink") == []
+    assert cc.missing_sink(room, [sink], {sink["id"]: None}, (kitchen, ids))
+
+
+def test_no_kitchen_scope_no_sink_item(house):
+    _study(house)
+    assert not any(i["targets"] == ["study:sink-center-offset"] for i in cc.build(house, "study")["items"])
+
+
+def test_the_checkers_kitchen_items_are_the_checklists(house):
+    import check_rules as cr
+    rooms = cr.load_model(house)[1]
+    ctx = cr.Ctx(rooms["kitchen"], rooms, {}, {}, {}, 1.0)
+    got = {f["id"] for f in cr.kitchen_items(ctx)}
+    mine = {f["id"] for f in cc.kitchen_fixtures(ctx.fixtures, ctx.shapes, ctx.kitchen, ctx.kitchen_zone_ids)}
+    assert got == mine and "kitchen-island" in got

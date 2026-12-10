@@ -21,6 +21,11 @@ under measurements/ (SPEC §7.1: never re-ask).
 Each item names the measurement target(s) its answer fills, in the form
 measurements/<id>.yaml expects (`<entity-id>.<field>` or `<room-id>:<label>`).
 
+Every thing an item names (a fixture, an opening, a wall) is named by the room's one namer (names.py), the same
+names the rules checker and the viewer use, and a wall hint is shown once per line (title and instructions together).
+The kitchen items (island aisles and size, a missing sink, doorways, appliance doors) are asked only where the
+checker runs kitchen rules: `kitchen_scope`.
+
 Usage:
   python scripts/capture_checklist.py MODEL_DIR --room ROOM_ID [--zone ZONE_ID] [--max 10] [--scan-review]
                                       [--mesh GLB|EVIDENCE_ID] [--format md|json|yaml]
@@ -84,6 +89,8 @@ class Item:
     # Title words per target, so `what` follows the targets that are left ("Island size and height" -> "Island size").
     what_parts: dict[str, str] = field(default_factory=dict)
     what_lead: str = ""
+    what_tail: str = ""       # after the words ("Size and height" + " of the island")
+    label: str = ""           # a short name for the reading (the viewer's label for an island aisle)
     # How much context the item carries when several items ask the same reading (see dedupe_readings): the one with
     # the most keeps it. 0 = plain; the scan review sets 1 for a model check item and 2 for a mesh run item.
     ctx: int = 0
@@ -99,12 +106,17 @@ class Item:
         """Rebuild `what` and `where` from what is left (no-op for items without what_parts or parts)."""
         words = [w for t, w in self.what_parts.items() if t in self.targets]
         if words:
-            self.what = self.what_lead + " and ".join(dict.fromkeys(words))
-        if not self.parts:
-            return
-        text = ", then ".join(self.part_text(t) for t in self.parts)
-        text = self.lead + text if self.lead else text[:1].upper() + text[1:]
-        self.where = text + (self.tail_multi if len(self.parts) > 1 and self.tail_multi else self.tail)
+            self.what = cap(self.what_lead + " and ".join(dict.fromkeys(words)) + self.what_tail)
+        if self.parts:
+            text = ", then ".join(self.part_text(t) for t in self.parts)
+            text = self.lead + text if self.lead else text[:1].upper() + text[1:]
+            self.where = text + (self.tail_multi if len(self.parts) > 1 and self.tail_multi else self.tail)
+        self.tidy()
+
+    def tidy(self) -> None:
+        """A wall hint is shown once per line: the title and the instructions are one line."""
+        from names import once_per_line
+        self.what, self.where = once_per_line(self.what, self.where)
 
     def part_text(self, target: str) -> str:
         """One target's part of the instructions, with its note: inside the closing bracket when the part ends in one."""
@@ -123,7 +135,8 @@ class Item:
         self.render()
 
 
-ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead", "ctx", "notes")   # not part of the output
+ITEM_PRIVATE = ("priority", "tightness", "parts", "lead", "tail", "tail_multi", "what_parts", "what_lead", "what_tail", "label",
+                "ctx", "notes")   # not part of the output
 
 
 # --------------------------------------------------------------------------- model helpers
@@ -215,16 +228,23 @@ def footprint(fx: dict, walls: dict[str, dict], room_poly: Polygon) -> Polygon |
     return Polygon([p0, p1, (p1[0] + nx * d, p1[1] + ny * d), (p0[0] + nx * d, p0[1] + ny * d)])
 
 
-def describe(fx: dict, walls: dict[str, dict], openings: list[dict]) -> str:
-    kind = fx["kind"]
-    if kind in FACE:
-        return FACE[kind]
-    name = PLAIN.get(kind, kind.replace("-", " "))
-    wall = fx.get("wall")
-    if not wall:
-        return f"the {name} edge"
-    has_window = any(o["wall"] == wall and o["kind"] == "window" for o in openings)
-    return f"the {name} edge along wall {wall_label(wall)}" + (f" (the wall with the {windows_word(wall, openings)})" if has_window else "")
+def cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def of_name(name: str, part: str) -> str:
+    """``the island`` + ``north side`` -> ``the island's north side``; a longer name (``the island nearer wall W2``) reads
+    ``the north side of the island nearer wall W2``."""
+    return f"{name}'s {part}" if len(name.split()) <= 3 else f"the {part} of {name}"
+
+
+FACE_OF = {"refrigerator": "door face (not the handle)", "range": "oven door face", "dishwasher": "door face",
+           "wall-oven": "oven door face"}   # what a tape reading to an appliance's front is taken to (the checker's FACE, by name)
+
+
+def front_of(fx: dict, name: str) -> str:
+    """What a tape reading to this fixture's front is taken to, named through the namer."""
+    return f"the {FACE_OF[fx['kind']]} of {name}" if fx["kind"] in FACE_OF else f"the front edge of {name}"
 
 
 # --------------------------------------------------------------------------- items
@@ -232,8 +252,8 @@ def describe(fx: dict, walls: dict[str, dict], openings: list[dict]) -> str:
 def kitchen_scope(room: dict, room_poly: Polygon) -> tuple[Polygon | None, set[str]]:
     """Where the kitchen rules apply in a room: the union of its kitchen zones, else the whole room when the room is a
     kitchen by id or name, else nowhere (None). The capture checklist and the checker both ask this one function, so the
-    checklist never asks for an island-aisle reading in a room where the checker runs no kitchen rule (the island-size,
-    sink, doorway and appliance-door items are not gated yet)."""
+    checklist never asks for an island-aisle, island-size, sink, doorway or appliance-door item in a room (or a part of a
+    room) where the checker runs no kitchen rule."""
     zones = [z for z in room.get("zones", []) if z.get("kind") == "kitchen"]
     if zones:
         return unary_union([Polygon(z["polygon"]) for z in zones]), {z["id"] for z in zones}
@@ -253,6 +273,31 @@ def in_kitchen_scope(item: dict, shape, kitchen: Polygon | None, zone_ids: set[s
 def island_aisle_target(room_id: str, island_id: str, side: str) -> str:
     """The one name of an island aisle reading (`<room>:<island>-<side>-aisle`), used by the capture item and the checker."""
     return f"{room_id}:{island_id.removeprefix(room_id + '-')}-{side}-aisle"
+
+
+def kitchen_fixtures(fixtures: list[dict], shapes: dict, kitchen: Polygon | None, zone_ids: set[str],
+                     kind: str | None = None) -> list[dict]:
+    """The fixtures (of one kind, when given) that have a footprint and are in kitchen scope: the ones the checker's
+    kitchen rules look at. The checker's `kitchen_items` is this function."""
+    return [f for f in fixtures if (kind is None or f["kind"] == kind) and shapes.get(f["id"]) is not None
+            and in_kitchen_scope(f, shapes.get(f["id"]), kitchen, zone_ids)]
+
+
+def opening_mid(o: dict, walls: dict[str, dict]) -> Point | None:
+    """The middle of an opening along its wall."""
+    wall = walls.get(o.get("wall"))
+    if wall is None:
+        return None
+    (ax, ay), (bx, by) = wall["from"], wall["to"]
+    length = math.hypot(bx - ax, by - ay)
+    t = ((num(o.get("offset")) or 0) + (num(o.get("width")) or 0) / 2) / length
+    return Point(ax + (bx - ax) * t, ay + (by - ay) * t)
+
+
+def opening_in_kitchen(o: dict, walls: dict[str, dict], kitchen: Polygon | None) -> bool:
+    """A doorway the checker's KIT-04 looks at: its middle within 6 in of kitchen scope."""
+    mid = opening_mid(o, walls)
+    return kitchen is not None and mid is not None and kitchen.buffer(6).covers(mid)
 
 
 FACING_DEFAULTS = {"facing_cutoff_deg": 10.0, "min_facing_overlap_in": 6.0, "lookahead_in": 72.0}
@@ -293,7 +338,9 @@ def island_aisle_pairs(island: dict, fixtures: list[dict], shapes: dict, walls: 
     return list(best.values())
 
 
-def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly, values=None) -> list[Item]:
+def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly, values=None, namer=None) -> list[Item]:
+    from names import Namer
+    namer = namer or Namer(room)
     items: list[Item] = []
     kitchen, kitchen_zones = kitchen_scope(room, room_poly)       # no kitchen here, no kitchen aisles (the checker agrees)
     fixtures = [f for f in fixtures if in_kitchen_scope(f, shapes.get(f["id"]), kitchen, kitchen_zones)]
@@ -308,18 +355,23 @@ def island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly,
                             for item in (isl, f) for k in ("position", "offset", "width", "depth")
                             if k in item or k in ("width", "depth")))
             target = island_aisle_target(room["id"], isl["id"], side)
+            island, other = namer.name(isl["id"]), namer.name(f["id"])
             items.append(Item(
                 targets=[target],
-                what=f"Island {side} side to {PLAIN.get(f['kind'], f['kind'])}",
-                where=f"From the island's {side} countertop edge straight across to {describe(f, walls, openings)}.",
+                what=cap(f"{of_name(island, f'{side} side')} to {other}"),
+                where=f"From {of_name(island, f'{side} countertop edge')} straight across to {front_of(f, other)}.",
                 rules=["KIT-01", "KIT-02", "KIT-03"] + (["KIT-13"] if f["kind"] in FACE else []),
                 conf=conf, priority=1, minutes=1, current={target: round(gap, 1)}, tightness=gap,
-                entities=[isl["id"], f["id"]]))
+                entities=[isl["id"], f["id"]], label=cap(f"{side} side to {other}")))
+            items[-1].tidy()
     return items
 
 
-def missing_sink(room, fixtures) -> list[Item]:
-    if any(f["kind"] == "sink" for f in fixtures):
+def missing_sink(room, fixtures, shapes, scope) -> list[Item]:
+    """No sink in kitchen scope: the checker's one KIT-07 SKIP (it counts the sinks that have a footprint and stand in
+    kitchen scope, so this asks the same question of the same fixtures). Nothing in a room with no kitchen scope."""
+    kitchen, zone_ids = scope
+    if kitchen is None or kitchen_fixtures(fixtures, shapes, kitchen, zone_ids, "sink"):
         return []
     target = f"{room['id']}:sink-center-offset"
     return [Item(targets=[target], what="Sink location (the scan didn't find a sink)",
@@ -328,31 +380,26 @@ def missing_sink(room, fixtures) -> list[Item]:
                  entities=[room["id"]])]
 
 
-def doorways(room, zone_poly, openings, walls, fixtures) -> list[Item]:
+def doorways(room, zone_poly, openings, walls, namer, scope) -> list[Item]:
+    """Doorways and open passages in kitchen scope (KIT-04) whose clear width isn't taped."""
+    kitchen, _ = scope
     items = []
     for o in openings:
-        if o["kind"] not in ("door", "passage"):
+        if o["kind"] not in ("door", "passage") or o["wall"] not in walls:
             continue
-        wall = walls.get(o["wall"])
-        if wall is None:
-            continue
-        (ax, ay), (bx, by) = wall["from"], wall["to"]
-        L = math.hypot(bx - ax, by - ay)
-        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
-        mid = Point(ax + (bx - ax) * t, ay + (by - ay) * t)
-        if zone_poly.buffer(6).covers(mid) is False:
+        mid = opening_mid(o, walls)
+        if not opening_in_kitchen(o, walls, kitchen) or zone_poly.buffer(6).covers(mid) is False:
             continue
         conf = conf_of(o.get("width"), o.get("prov"), room["prov"])
         if conf == "H":
             continue
         target = f"{o['id']}.width"
-        kind = "Open passage" if o["kind"] == "passage" else "Doorway"
         first = re.sub(r"\s*\([^)]*\)", "", o.get("notes", "")).split(".")[0].strip()
         lead = f": {first[0].lower()}{first[1:]}" if first else ""
-        items.append(Item(targets=[target],
-                          what=f"{kind} on wall {wall_label(o['wall'])}{wall_hint(o['wall'], fixtures, openings, walls)}{lead}",
+        items.append(Item(targets=[target], what=f"Width of {namer.name(o['id'])}{lead}",
                           where="Clear width inside the frame, jamb to jamb.", rules=["KIT-04"], conf=conf,
                           priority=2, minutes=1, current={target: num(o["width"])}, entities=[o["id"]]))
+        items[-1].tidy()
     return items
 
 
@@ -378,10 +425,7 @@ def door_swings(room, zone_poly, openings, walls, fixtures, namer) -> list[Item]
         swing = o.get("swing") or {}
         if o["kind"] != "door" or (swing.get("into") and swing.get("hinge")) or o["wall"] not in walls:
             continue
-        (ax, ay), (bx, by) = walls[o["wall"]]["from"], walls[o["wall"]]["to"]
-        L = math.hypot(bx - ax, by - ay)
-        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
-        if not zone_poly.buffer(6).covers(Point(ax + (bx - ax) * t, ay + (by - ay) * t)):
+        if not zone_poly.buffer(6).covers(opening_mid(o, walls)):
             continue
         name = namer.name(o["id"])
         target = f"{o['id']}.swing"
@@ -390,13 +434,15 @@ def door_swings(room, zone_poly, openings, walls, fixtures, namer) -> list[Item]
             where=(f"Which way does {name} open (into this room or away), and which side is the hinge as you face it "
                    f"from the {room['name'].lower()}?"),
             rules=["DOOR-01"], conf=None, priority=1, minutes=0.5, tightness=1000, entities=[o["id"]]))
+        items[-1].tidy()
     return items
 
 
-def appliance_doors(room, fixtures, namer) -> list[Item]:
-    """Appliances whose door isn't recorded (a KIT-13 SKIP): the door type and how far it reaches when fully open."""
+def appliance_doors(room, fixtures, namer, shapes, scope) -> list[Item]:
+    """Appliances in kitchen scope whose door isn't recorded (a KIT-13 SKIP): the door type and how far it reaches when
+    fully open. The checker asks KIT-13 only of appliances with a footprint in kitchen scope, so this does too."""
     items = []
-    for f in fixtures:
+    for f in kitchen_fixtures(fixtures, shapes, *scope):
         door = f.get("door") if isinstance(f.get("door"), dict) else {}
         if f["kind"] not in APPLIANCE_DOOR_KINDS or door.get("type") == "none":
             continue
@@ -411,6 +457,7 @@ def appliance_doors(room, fixtures, namer) -> list[Item]:
             where=(f"{who}: door type (drop-down, side-hinged on the left or right as you face it, french or drawer) "
                    "and how far it reaches into the room when fully open."),
             rules=["KIT-13"], conf=None, priority=1, minutes=1, tightness=1001, entities=[f["id"]]))
+        items[-1].tidy()
     return items
 
 
@@ -426,21 +473,21 @@ def ceiling(room, zone_name) -> list[Item]:
                  current={target: num(value)} if value is not None else {}, entities=[room["id"]])]
 
 
-def island_size(room, fixtures, done: set[str] = frozenset()) -> list[Item]:
+def island_size(room, fixtures, namer, shapes, scope, done: set[str] = frozenset()) -> list[Item]:
     items = []
     steps = {"width": "countertop length", "depth": "countertop width", "height": "floor to the top of the countertop"}
-    for isl in (f for f in fixtures if f["kind"] in ("island", "peninsula")):
+    for isl in kitchen_fixtures([f for f in fixtures if f["kind"] in ("island", "peninsula")], shapes, *scope):
         need = {k: conf_of(isl.get(k), isl.get("prov"), room["prov"]) for k in steps}
         need = {k: c for k, c in need.items() if c != "H" and f"{isl['id']}.{k}" not in done}
         if not need:
             continue
         targets = [f"{isl['id']}.{k}" for k in need]
-        it = Item(targets=targets, what="Island size and height", where="",
+        it = Item(targets=targets, what="", where="",
                   rules=["KIT-01", "KIT-12"], conf=lowest(*need.values()), priority=4, minutes=2,
                   current={t: num(isl.get(k)) for t, k in zip(targets, need)}, entities=[isl["id"]],
                   parts={t: steps[k] for t, k in zip(targets, need)},
                   what_parts={t: "height" if k == "height" else "size" for t, k in zip(targets, need)},
-                  what_lead="Peninsula " if isl["kind"] == "peninsula" else "Island ")
+                  what_lead="", what_tail=f" of {namer.name(isl['id'])}")
         it.render()
         items.append(it)
     return items
@@ -451,7 +498,7 @@ FOCUS_WALL_MIN_IN = 12.0   # how much of a wall must lie in the focus zone's buf
 TALL_IN = 60.0   # a fixture or object this tall against a wall blocks a tape run along it
 
 
-def zone_walls(room, zone_poly, walls, fixtures, openings, shapes) -> list[Item]:
+def zone_walls(room, zone_poly, walls, fixtures, openings, shapes, namer) -> list[Item]:
     """The two longest kitchen walls, preferring ones a tape can run along without a tall item in the way."""
     tall = []
     for item in fixtures + room.get("objects", []):
@@ -475,25 +522,21 @@ def zone_walls(room, zone_poly, walls, fixtures, openings, shapes) -> list[Item]
         target = f"{w['id']}.length"
         where = "Corner to corner along the wall, above the baseboard or along the backsplash."
         if blocked:
-            name = PLAIN.get(blocker["kind"], blocker.get("label") or blocker["kind"]).replace("-", " ")
-            where = (f"Corner to corner. The {name} is in the way lower down, so run the tape just below the "
-                     "ceiling or use a laser measure.")
-        items.append(Item(targets=[target],
-                          what=f"Wall {wall_label(w['id'])}{wall_hint(w['id'], fixtures, openings, walls)} length",
+            where = (f"Corner to corner. {cap(namer.name(blocker['id']))} is in the way lower down, so run the tape just "
+                     "below the ceiling or use a laser measure.")
+        items.append(Item(targets=[target], what=f"{cap(namer.wall_name(w['id']))} length",
                           where=where, rules=["geometry", "GT-02"], conf=conf, priority=5, minutes=2,
                           current={target: round(-neg_len, 1)}, entities=[w["id"]]))
+        items[-1].tidy()
     return items
 
 
-def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> list[Item]:
+def windows(room, zone_poly, openings, walls, namer, done: set[str] = frozenset()) -> list[Item]:
     items = []
     for o in openings:
         if o["kind"] != "window" or o["wall"] not in walls:
             continue
-        (ax, ay), (bx, by) = walls[o["wall"]]["from"], walls[o["wall"]]["to"]
-        L = math.hypot(bx - ax, by - ay)
-        t = ((num(o["offset"]) or 0) + (num(o["width"]) or 0) / 2) / L
-        if not zone_poly.buffer(6).covers(Point(ax + (bx - ax) * t, ay + (by - ay) * t)):
+        if not zone_poly.buffer(6).covers(opening_mid(o, walls)):
             continue
         steps = {"width": "width inside the trim", "sill": "floor to the bottom of the window"}
         need = {k: conf_of(o.get(k), o.get("prov"), room["prov"]) for k in steps}
@@ -501,7 +544,7 @@ def windows(room, zone_poly, openings, walls, done: set[str] = frozenset()) -> l
         if not need:
             continue
         targets = [f"{o['id']}.{k}" for k in need]
-        it = Item(targets=targets, what=f"Window on wall {wall_label(o['wall'])}", where="", rules=["WIN-01"],
+        it = Item(targets=targets, what=cap(namer.name(o["id"])), where="", rules=["WIN-01"],
                   conf=lowest(*need.values()), priority=6, minutes=1.5,
                   current={t: num(o.get(k)) for t, k in zip(targets, need)}, entities=[o["id"]],
                   parts={t: steps[k] for t, k in zip(targets, need)})
@@ -616,16 +659,17 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
         return s is not None and zone_poly.buffer(1).covers(s.centroid)
 
     fixtures = [f for f in all_fx if in_zone(f)]
-    items = (island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly)
-             + missing_sink(room, all_fx)
-             + doorways(room, zone_poly, openings, walls, all_fx)
+    scope = kitchen_scope(room, room_poly)
+    items = (island_aisles(room, zone_poly, fixtures, shapes, walls, openings, room_poly, namer=namer)
+             + missing_sink(room, all_fx, shapes, scope)
+             + doorways(room, zone_poly, openings, walls, namer, scope)
              + ceiling(room, zone_name)
              + door_swings(room, zone_poly, openings, walls, all_fx, namer)
-             + appliance_doors(room, fixtures, namer)
-             + island_size(room, fixtures, done)
+             + appliance_doors(room, fixtures, namer, shapes, scope)
+             + island_size(room, fixtures, namer, shapes, scope, done)
              + zone_walls(room, zone_poly, walls, all_fx, openings,
-                          {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}})
-             + windows(room, zone_poly, openings, walls, done))
+                          {**shapes, **{o["id"]: footprint(o, walls, room_poly) for o in room.get("objects", [])}}, namer)
+             + windows(room, zone_poly, openings, walls, namer, done))
     if scan_review or mesh:
         from scan_review import review   # imported here: scan_review builds on this module
         in_zone_ids = {f["id"] for f in fixtures} | {room_id}
@@ -646,6 +690,8 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
     items.sort(key=Item.key)
     kept = dedupe_readings(items, aliases)
     items = kept[:max_items]
+    for it in items:
+        it.tidy()
     return {
         "room": room_id,
         "zone": sorted(zone_ids) or None,

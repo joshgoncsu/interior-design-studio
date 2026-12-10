@@ -548,8 +548,8 @@ def corner_route(*extra, fillers=True):
 def test_a_route_round_one_corner_walks_the_end_of_one_run_and_the_start_of_the_next():
     runs, route, _ = corner_route()
     first, second = route.legs
-    assert (first.run.key, first.lo, first.hi, first.lo_corner, first.hi_corner) == ("wall:w1", pytest.approx(130), pytest.approx(200), False, True)
-    assert (second.run.key, second.lo, second.hi, second.lo_corner, second.hi_corner) == ("wall:w2", 0, pytest.approx(60), True, False)
+    assert (first.run.key, first.lo, first.hi) == ("wall:w1", pytest.approx(130), pytest.approx(200))
+    assert (second.run.key, second.lo, second.hi) == ("wall:w2", 0, pytest.approx(60))
     assert route.length == pytest.approx(130)
 
 
@@ -573,12 +573,19 @@ def test_position_says_between_corner_or_neither_along_a_route():
              tall("beside", "w1", 130, 10), tall("w3", "w3", 20)]
     runs, route, _ = corner_route(*extra)
     got = {pid: runs.position(route, runs.pieces[pid]) for pid in ("in1", "in2", "past", "before", "beside", "w3", "ca", "cb")}
-    # ca and cb fill the corner square: recessed corner units; `beside` touches the sink, which is within the join gap of it
+    # ca (40 in along the south wall) and cb (60 in along the east wall) fill the corner square but reach beyond it: between;
+    # `beside` touches the sink, which is within the join gap of it
     assert got == {"in1": "between", "in2": "between", "past": None, "before": None, "beside": "between", "w3": None,
-                   "ca": "corner", "cb": "corner"}
+                   "ca": "between", "cb": "between"}
     # the sink and the range themselves are not between themselves
     assert runs.position(route, runs.pieces["a"]) is None and runs.position(route, runs.pieces["b"]) is None
     assert runs.position(route, runs.pieces["w3"]) is None
+    # a unit that is the corner square and no more is a recessed corner unit, give or take join_gap_in either way
+    for off, width in ((176, 24), (175.5, 24.5), (176.5, 23.5)):
+        runs, route, _ = corner_route(tall("sq", "w1", off, width))
+        assert runs.position(route, runs.pieces["sq"]) == "corner", off
+    runs, route, _ = corner_route(tall("sq", "w1", 172, 28))               # 4 in past the square: between
+    assert runs.position(route, runs.pieces["sq"]) == "between"
 
 
 def test_a_route_on_one_run_is_the_gap_between_the_two_items_either_way_round():
@@ -587,7 +594,7 @@ def test_a_route_on_one_run_is_the_gap_between_the_two_items_either_way_round():
     for x, y in ((0, 2), (2, 0)):
         route = runs.route(fx[x], fx[y])
         (leg,) = route.legs
-        assert (leg.lo, leg.hi, leg.lo_corner, leg.hi_corner) == (pytest.approx(50), pytest.approx(100), False, False)
+        assert (leg.lo, leg.hi) == (pytest.approx(50), pytest.approx(100))
         assert runs.position(route, runs.pieces["m"]) == "between"
     touching = [piece("a", "w1", 20, 30, "sink"), piece("b", "w1", 50, 30, "range", height=36)]
     runs, _, _ = build(touching)
@@ -1189,3 +1196,17 @@ def test_a_unit_a_hair_ahead_of_the_slab_over_it_is_still_carried_as_set_into_it
     fx = [piece("slab", "w1", 20.5, 39.5, "counter", height=2, mount_height=34), piece("ov", "w1", 20, 30, "wall-oven", height=26)]
     runs, *_ = build(fx)
     assert runs.pieces["ov"].carried and runs.under(fx[1]).length == pytest.approx(30)
+
+
+@pytest.mark.parametrize("theta", [170, 175])
+def test_a_joint_within_the_straight_joint_angle_has_no_corner_square_so_a_unit_there_is_between(theta):
+    pts = parallelogram(theta)
+    lb = math.dist(pts[3], pts[0])
+    fx = [along(pts, 0, 60, 0, 30, 24, "k", "sink"), along(pts, 3, lb - 90, 0, 30, 24, "r", "range", height=36),
+          along(pts, 0, 0, 0, 1, 24, "u", "tall-cabinet", height=84), along(pts, 3, lb - 24, 0, 24, 24, "cb")]
+    runs, *_ = build(fx, points=pts)
+    route = runs.route(fx[0], fx[1])
+    assert route is not None and len(route.legs) == 2
+    assert runs._in_square(runs.pieces["u"].shape, runs.wall_runs["w1"], "low", runs.wall_runs["w4"], whole=True)   # a sliver in the wedge
+    assert runs.corners[("wall:w1", "low")][0].straight
+    assert runs.position(route, runs.pieces["u"]) == "between"

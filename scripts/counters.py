@@ -73,6 +73,7 @@ API (one place for the logic). `Runs(fixtures, shapes, walls, poly, values)` is 
                  where the pieces at the corner meet (a Leg per run), or None; position(route, piece) says whether a piece
                  stands strictly between the two ends ("between"), in the corner square of a corner the route turns
                  ("corner", a recessed corner unit, whichever wall it is tagged to) or neither (None)
+  wall_of(item)  the wall an item stands against by where it stands (never its tag), or None
   side_name(run, going)  "left" or "right" (as you face the wall), or the compass end, for going "high" or "low"
 `values` holds landing_min_depth_in, landing_height_min_in, landing_height_max_in, join_gap_in, nested_fraction,
 set_in_fraction, attach_in, corner_in, straight_joint_deg, undercounter_drop_in, height_slack_in, facing_cutoff_deg,
@@ -151,13 +152,10 @@ class Placed:
 
 @dataclass
 class Leg:
-    """The part of one wall run a route walks: from `lo` to `hi` (s along the run), and which of those ends is the run's end
-    at an inside corner of the route."""
+    """The part of one wall run a route walks: from `lo` to `hi` (s along the run)."""
     run: "Run"
     lo: float
     hi: float
-    lo_corner: bool
-    hi_corner: bool
 
 
 @dataclass
@@ -645,6 +643,15 @@ class Runs:
         self._placed[iid] = out
         return out
 
+    def wall_of(self, item: dict) -> str | None:
+        """The wall an item stands against, by where it stands (the wall within attach_in that it runs along longest, as the
+        counter bands decide), never by its tag. None when it stands against none."""
+        shape = self.shapes.get(item["id"])
+        if shape is None:
+            return None
+        probe = Piece(item["id"], item, shape, item["kind"], num(item.get("mount_height")) or 0.0, None)
+        return self._near_wall(probe, self.v["attach_in"])
+
     def in_run(self, item: dict) -> bool:
         return self._place(item) is not None
 
@@ -678,15 +685,18 @@ class Runs:
         found = [s.length for s in (self.sides(a) or {}).values() if s.next_item == b["id"]]
         return min(found) if found else None
 
-    def _in_square(self, shape: Polygon, run: Run, end: str, other: Run) -> bool:
-        """The shape stands in the corner square where `run`'s `end` meets `other`: inside both walls' counter bands at the
-        corner (it fills the corner itself, whichever wall it is tagged to)."""
+    def _in_square(self, shape: Polygon, run: Run, end: str, other: Run, whole: bool = False) -> bool:
+        """The shape stands in the corner square where `run`'s `end` meets `other` (inside both walls' counter bands at the
+        corner, whichever wall it is tagged to): it touches the square at the corner point. With `whole` it must also lie
+        inside the square, give or take join_gap_in (a unit that reaches beyond the square is not a recessed corner unit)."""
         da, db = self.depths.get(run.key, 0.0), self.depths.get(other.key, 0.0)
         if da <= 0 or db <= 0:
             return False
         square = run.band(da).intersection(other.band(db))
         spot = Point(run.point(0.0 if end == "low" else run.length))
-        return shape.distance(spot) <= self.gap + EPS and shape.intersection(square).area > MIN_CLIP_AREA
+        if shape.distance(spot) > self.gap + EPS or shape.intersection(square).area <= MIN_CLIP_AREA:
+            return False
+        return not whole or shape.difference(square.buffer(self.gap + EPS, join_style=2)).area <= MIN_CLIP_AREA
 
     def _joined(self, run: Run, end: str, other: Run, o_end: str) -> bool:
         """Two runs join at a corner when the pieces nearest it (any floor-standing piece of the wall: landing or not) are
@@ -710,14 +720,10 @@ class Runs:
         if pa.run is pb.run:
             lo, hi = (pa.s1, pb.s0) if pa.s0 + pa.s1 <= pb.s0 + pb.s1 else (pb.s1, pa.s0)
             hi = max(lo, hi)
-            return Route([Leg(pa.run, lo, hi, False, False)], hi - lo)
+            return Route([Leg(pa.run, lo, hi)], hi - lo)
         best: Route | None = None
 
-        def leg(run: Run, lo: float, hi: float, enter, enter_c: bool, leave, leave_c: bool) -> Leg:
-            return Leg(run, lo, max(lo, hi), (enter == "low" and enter_c) or (leave == "low" and leave_c),
-                       (enter == "high" and enter_c) or (leave == "high" and leave_c))
-
-        def go(run: Run, enter, enter_c: bool, legs: list[Leg], seen: frozenset) -> None:
+        def go(run: Run, enter, legs: list[Leg], seen: frozenset) -> None:
             nonlocal best
             for leave in ("low", "high"):
                 if leave == enter:
@@ -725,21 +731,20 @@ class Runs:
                 for j in self.corners.get((run.key, leave), []):
                     if j.run.key in seen or not self._joined(run, leave, j.run, j.end):
                         continue
-                    c = not j.straight
                     if enter is None:
                         lo, hi = (pa.s1, run.length) if leave == "high" else (0.0, pa.s0)
                     else:
                         lo, hi = 0.0, run.length
-                    done = [*legs, leg(run, lo, hi, enter, enter_c, leave, c)]
+                    done = [*legs, Leg(run, lo, max(lo, hi))]
                     if j.run is pb.run:
                         lo2, hi2 = (0.0, pb.s0) if j.end == "low" else (pb.s1, j.run.length)
-                        done.append(leg(j.run, lo2, hi2, j.end, c, None, False))
+                        done.append(Leg(j.run, lo2, max(lo2, hi2)))
                         total = sum(x.hi - x.lo for x in done)
                         if best is None or total < best.length:
                             best = Route(done, total)
                     else:
-                        go(j.run, j.end, c, done, seen | {j.run.key})
-        go(pa.run, None, False, [], frozenset({pa.run.key}))
+                        go(j.run, j.end, done, seen | {j.run.key})
+        go(pa.run, None, [], frozenset({pa.run.key}))
         return best
 
     def position(self, route: Route, piece: Piece) -> str | None:
@@ -749,7 +754,7 @@ class Runs:
         for first, second in zip(route.legs, route.legs[1:]):
             for end in ("low", "high"):
                 for j in self.corners.get((first.run.key, end), []):
-                    if j.run is second.run and not j.straight and self._in_square(piece.shape, first.run, end, second.run):
+                    if j.run is second.run and not j.straight and self._in_square(piece.shape, first.run, end, second.run, whole=True):
                         return "corner"
         for leg in route.legs:
             held = next((q for q in (*leg.run.pieces, *leg.run.blockers) if q.id == piece.id), None)

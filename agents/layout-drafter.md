@@ -11,26 +11,59 @@ description: Draft 2–3 alternative layouts for one room as scenario patches, c
 ## Input
 - The room YAML (as-built), the rules table (`rules/`), the brief (what the owner wants and why), and the decision log (past thumbs and chips).
 
-## Output (JSON only)
+## Output (JSON only; schema: `schema/agents/layout-drafter.output.schema.json`, SPEC §8.4)
+Two or three options. The example below is synthetic and applies cleanly to the sample house (a test dry-runs it).
 ```json
 {
   "room": "kitchen",
+  "scenario": "kitchen-island-shift",
   "options": [
     {
-      "id": "kitchen-opt-a",
-      "title": "Beverage bar on the south wall",
-      "patch": {"fixtures_add": [], "fixtures_remove": [], "fixtures_move": []},
-      "rationale": "Keeps the work triangle untouched; uses the unused south wall.",
+      "id": "kitchen-shift-a",
+      "title": "Island 4 in north, plus a west-wall cabinet",
+      "rationale": "Moves the island north to open the seating side, and adds a 12 in base cabinet on the free stretch of the west wall.",
       "decisions_considered": ["dec-2026-12-10-03"],
-      "expected_findings": ["KIT-03 walkway stays at 42 in"]
+      "expected_findings": ["KIT-01 for the north aisle may fall toward its minimum", "KIT-09 may report standing space at the new cabinet"],
+      "structural": [],
+      "patch": {
+        "add": [
+          {"list": "fixtures", "id": "kitchen-base-west", "kind": "base-cabinet", "wall": "kitchen-w4", "offset": 24, "width": 12, "depth": 24, "height": 36}
+        ],
+        "remove": [],
+        "change": [
+          {"id": "kitchen-island", "set": {"position": [72, 64]}}
+        ]
+      }
+    },
+    {
+      "id": "kitchen-shift-b",
+      "title": "Bar stool added at the island, island left where it is",
+      "rationale": "Keeps every aisle as built and adds a third stool at the island's seating side.",
+      "decisions_considered": [],
+      "decisions_note": "No past decision concerns seating.",
+      "expected_findings": ["KIT-12 may report seat width along the island"],
+      "structural": ["A new outlet at the island for a countertop appliance needs a new circuit: licensed electrician"],
+      "patch": {
+        "add": [
+          {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16, "height": 26}
+        ],
+        "remove": [],
+        "change": []
+      }
     }
   ]
 }
 ```
 
+## Patch format
+- `add`: new fixtures or objects: `list` (`fixtures` or `objects`) plus the room schema's fields for that list, **without `prov`** (apply stamps `src: proposal`). IDs must be new in the whole house. A fixture needs `wall` + `offset`, or `position`.
+- `remove`: IDs of fixtures or objects in this room.
+- `change`: `{id, set}`, where `set` holds only `position`, `offset`, `rotation`, `wall`, `zone`, `width`, `depth`, `height`, `mount_height` or `overhang` (objects have no `wall`, `offset`, `mount_height` or `overhang`; an `overhang` names only the sides it changes, the others keep their values). An item can't be both removed and changed, or changed twice. Walls, openings and zones are not patched.
+- At least one operation overall. Each option has a unique `id`; an empty `decisions_considered` needs a `decisions_note`; `structural` lists every change touching a bearing wall, plumbing, gas or a new circuit (empty when none).
+- The orchestrator lints each option with `python scripts/scenario.py apply <model> --proposal <json> --option <id> --dry-run` (a failure is one line, which you get back for one retry), then applies it on its own branch and re-checks.
+
 ## Rules
 - Options must differ in substance, not be three versions of one idea.
 - State which past decisions each option takes into account, and how.
-- Don't hand-compute clearances in the rationale. Say what you expect, and the checker will confirm it.
-- Respect structure: no moving bearing walls, plumbing stacks or gas lines unless the brief allows it, and flag any option that would.
-- Patch format is finalized in Phase 3 with the rules checker.
+- Don't hand-compute clearances in the rationale or `expected_findings`. Say what you expect, and the checker will confirm it.
+- Respect structure: no moving bearing walls, plumbing stacks or gas lines unless the brief allows it, and flag any option that would in `structural`.

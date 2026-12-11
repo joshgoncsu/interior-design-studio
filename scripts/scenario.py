@@ -297,9 +297,13 @@ def find_room_file(model: Path, room_id: str) -> tuple[Path, dict]:
 
 def plan_edits(model: Path, room: dict, option: dict, option_id: str, date: dt.date) -> dict:
     """The edited room (a deep copy), or DataError naming the first thing wrong with the patch."""
-    patch = option["patch"]
     docs = validate.load_model(model, validate.Report())
-    ids = validate.collect_ids(docs, validate.Report())
+    return plan_edits_data(room, option["patch"], option_id, date, set(validate.collect_ids(docs, validate.Report())))
+
+
+def plan_edits_data(room: dict, patch: dict, option_id: str, date: dt.date, ids: set[str] | None = None) -> dict:
+    """plan_edits with the house's ids given (none: nothing is taken)."""
+    ids = ids or set()
     items = {it["id"]: (coll, it) for coll in LISTS for it in room.get(coll) or []}
     walls = {w["id"] for w in room.get("walls") or []}
     zones = {z["id"] for z in room.get("zones") or []}
@@ -368,9 +372,13 @@ def plan_edits(model: Path, room: dict, option: dict, option_id: str, date: dt.d
     return out
 
 
+class _Block(dict):
+    """A mapping always written in block style (a list item); everything inside it follows _RoomDumper."""
+
+
 class _RoomDumper(yaml.SafeDumper):
-    """Block style like the model files: sequences indented under their key, point lists (and lists of points) and
-    mappings of plain values on one line. Comments and blank lines are not kept: the file is rewritten from data."""
+    """Item style of the model files: sequences indented under their key, point lists and mappings of plain values on
+    one line."""
 
     def increase_indent(self, flow: bool = False, indentless: bool = False):
         return super().increase_indent(flow, False)
@@ -396,10 +404,103 @@ def _dict(dumper: yaml.SafeDumper, data: dict):
 
 _RoomDumper.add_representer(list, _list)
 _RoomDumper.add_representer(dict, _dict)
+_RoomDumper.add_representer(_Block, lambda d, data: d.represent_mapping("tag:yaml.org,2002:map", dict(data), flow_style=False))
 
 
-def dump_room(data: dict) -> str:
-    return yaml.dump(data, Dumper=_RoomDumper, sort_keys=False, width=400, allow_unicode=True)
+# --- text-level patching: the room file is edited in place, so a diff shows only the touched items
+
+TOP_KEY = re.compile(r"^[A-Za-z_][\w-]*:")
+ITEM_START = re.compile(r"^(\s*)- ")
+
+
+def _item_lines(item: dict, indent: str, flow: bool) -> list[str]:
+    """An item as list-item lines at `indent`: one `- {...}` line (flow, like a sibling written that way) or a block."""
+    if flow:
+        text = yaml.dump(item, Dumper=_RoomDumper, default_flow_style=True, width=10**6, sort_keys=False, allow_unicode=True)
+        return [f"{indent}- {text.strip()}\n"]
+    text = yaml.dump([_Block(item)], Dumper=_RoomDumper, width=10**6, sort_keys=False, allow_unicode=True)
+    return [indent + ln + "\n" for ln in text.splitlines()]
+
+
+def _list_layout(lines: list[str], key: str):
+    """(key line index, end of its region, [(start, end, id, flow)], item indent) for a top-level list, or None when absent.
+    An item runs from its `- ` line to its last line that is neither blank nor a comment: comments and blank lines
+    between items stay where they are."""
+    start = next((i for i, ln in enumerate(lines) if re.match(rf"^{key}:", ln)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if TOP_KEY.match(lines[i])), len(lines))
+    first = next((i for i in range(start + 1, end) if ITEM_START.match(lines[i])), None)
+    if first is None:
+        return start, end, [], "  "
+    indent = ITEM_START.match(lines[first]).group(1)
+    starts = [i for i in range(first, end) if (m := ITEM_START.match(lines[i])) and m.group(1) == indent]
+    items = []
+    for n, st in enumerate(starts):
+        stop = starts[n + 1] if n + 1 < len(starts) else end
+        while stop - 1 > st and (not lines[stop - 1].strip() or lines[stop - 1].lstrip().startswith("#")):
+            stop -= 1
+        data = yamlio.load("".join(lines[st:stop]))
+        flow = lines[st][len(indent) + 2:].lstrip().startswith("{")
+        items.append((st, stop, data[0].get("id") if isinstance(data, list) and isinstance(data[0], dict) else None, flow))
+    return start, end, items, indent
+
+
+def patch_text(text: str, edited: dict, removed: list[str], changed: list[str], added: list[tuple[str, str]]) -> str:
+    """The room file's text with the patch applied in place: the removed items' lines deleted, each changed item's lines
+    replaced by the item re-written in the style it had, each added item (list, id) appended to the end of its list.
+    Everything else, comments and blank lines included, stays byte for byte. Raises KeyError or ValueError when the text
+    doesn't have the shape this expects; the caller checks the result against the data."""
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    by_id = {it["id"]: it for coll in LISTS for it in edited.get(coll) or []}
+    for coll in LISTS:                                            # removals, last item first so line numbers hold
+        lay = _list_layout(lines, coll)
+        if lay is None:
+            continue
+        key, _, items, _ = lay
+        gone = [it for it in items if it[2] in removed]
+        for st, stop, _, _ in sorted(gone, key=lambda t: -t[0]):
+            del lines[st:stop]
+        if gone and len(gone) == len(items):                      # the list is empty now
+            lines[key] = re.sub(rf"^({coll}:).*?(\s*#.*)?$", r"\1 []\2", lines[key].rstrip("\n")) + "\n"
+    for coll in LISTS:
+        lay = _list_layout(lines, coll)
+        if lay is None:
+            continue
+        _, _, items, indent = lay
+        for st, stop, iid, flow in sorted(items, key=lambda t: -t[0]):
+            if iid in changed:
+                lines[st:stop] = _item_lines(by_id[iid], indent, flow)
+    for coll, iid in added:
+        lay = _list_layout(lines, coll)
+        if lay is None:                                           # no such list: it goes at the end of the file
+            lines += [f"{coll}:\n"] + _item_lines(by_id[iid], "  ", False)
+            continue
+        key, end, items, indent = lay
+        if not items:
+            if not re.match(rf"^{coll}:\s*\[\s*\](\s*#.*)?$", lines[key]):
+                raise ValueError(f"{coll} isn't empty or a list")
+            lines[key] = re.sub(r"\s*\[\s*\]", "", lines[key])
+            lines[key + 1:key + 1] = _item_lines(by_id[iid], indent, False)
+            continue
+        flow = items[-1][3]
+        lines[items[-1][1]:items[-1][1]] = _item_lines(by_id[iid], indent, flow)
+    return "".join(lines)
+
+
+def patched_room_text(path: Path, edited: dict, option_patch: dict) -> str:
+    """The edited room file's text, or DataError when it can't be patched in place (the file is left alone)."""
+    try:
+        text = patch_text(path.read_text(encoding="utf-8"), edited, list(option_patch.get("remove", [])),
+                          [c["id"] for c in option_patch.get("change", [])],
+                          [(a["list"], a["id"]) for a in option_patch.get("add", [])])
+        if yamlio.load(text) != edited:
+            raise ValueError("the patched text doesn't match the edit")
+    except (KeyError, ValueError, IndexError, TypeError, yaml.YAMLError):
+        raise DataError(f"couldn't patch {path.name} in place") from None
+    return text
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
@@ -438,9 +539,10 @@ def cmd_apply(args: argparse.Namespace) -> int:
         path, room = find_room_file(work, proposal["room"])
         edited = plan_edits(work, room, option, option["id"], date)
         base = snapshot(work)
+        new_text = patched_room_text(path, edited, option["patch"])
         original = path.read_bytes()
         try:
-            path.write_text(dump_room(edited), encoding="utf-8")
+            path.write_text(new_text, encoding="utf-8")
             errs = validation_errors(work)
             if errs:
                 raise DataError(f"the edit fails validation ({len(errs)} error(s)), nothing changed; first: {errs[0]}")

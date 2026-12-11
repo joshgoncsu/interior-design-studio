@@ -673,3 +673,177 @@ def test_text_for_changed_and_gone_groups():
     assert lines[0] == "# re-check against base abc1234, scenario file: 0 new, 1 gone, 1 changed, 0 unchanged; the scenario has 1 error(s)"
     assert lines[1:5] == ["GONE", "INFO GEOM-01: bye", "CHANGED", "WARN KIT-01: old"]
     assert lines[5] == "  -> ERROR KIT-01: new (planned)"
+
+
+# --------------------------------------------------------------------------- patching the file in place (comments and layout survive)
+
+import difflib
+
+COMMENTED = """\
+# Header comment: kept.
+# Second header line.
+id: kitchen
+name: Kitchen
+floor: f1
+prov: {src: assumed, date: 2026-01-10, conf: L}
+polygon: [[0, 0], [168, 0], [168, 144], [0, 144]]
+
+walls:
+  - {id: kitchen-w1, from: [0, 0], to: [168, 0]}  # south
+
+fixtures:
+  # North run: kept
+  - {id: kitchen-base-n1, kind: base-cabinet, wall: kitchen-w1, offset: 24, width: 42, depth: 24, height: 36}
+  # a comment between items: kept
+  - id: kitchen-sink
+    kind: sink
+    wall: kitchen-w1
+    offset: 66   # inside comment
+    width: 36
+    depth: 24
+
+  - {id: kitchen-base-n2, kind: base-cabinet, wall: kitchen-w1, offset: 126, width: 42, depth: 24, height: 36}
+
+# before objects: kept
+objects:
+  - {id: kitchen-stool-1, kind: stool, position: [57, 33], width: 16, depth: 16}
+notes: The end.
+"""
+
+
+def touched(old: str, new: str) -> list[str]:
+    """The old lines a unified diff touches (removed or replaced), so a test can say which items a patch reached."""
+    return [ln[1:].rstrip("\n") for ln in difflib.unified_diff(old.splitlines(True), new.splitlines(True), n=0)
+            if ln.startswith("-") and not ln.startswith("---")]
+
+
+CAB = dict(WEST_CABINET, wall="kitchen-w1")      # the commented test room has one wall, kitchen-w1
+
+
+def edit_text(tmp_path, text, add=(), remove=(), change=()):
+    """patched_room_text for a room file with `text`, using the patch's own planned edit."""
+    path = tmp_path / "kitchen.yaml"
+    path.write_text(text)
+    room = yamlio.load(path)
+    patch = {"add": copy.deepcopy(list(add)), "remove": list(remove), "change": copy.deepcopy(list(change))}
+    edited = sc.plan_edits_data(room, patch, "opt-a", yamlio.load("d: 2026-12-11")["d"])
+    return sc.patched_room_text(path, edited, patch), edited
+
+
+def test_add_appends_to_the_list_in_the_style_of_its_last_item(tmp_path):
+    new, edited = edit_text(tmp_path, COMMENTED, add=[CAB])
+    assert touched(COMMENTED, new) == []                                  # nothing old changes: pure insertion
+    lines = new.splitlines()
+    i = lines.index("  - {id: kitchen-base-n2, kind: base-cabinet, wall: kitchen-w1, offset: 126, width: 42, depth: 24, height: 36}")
+    assert lines[i + 1].startswith("  - {id: kitchen-base-w1, ") and "src: proposal" in lines[i + 1]
+    assert lines[i + 2] == "" and lines[i + 3] == "# before objects: kept"
+    assert yamlio.load(new) == edited
+
+
+def test_add_in_block_style_when_the_last_item_is_block_style(tmp_path):
+    text = COMMENTED.replace("  - {id: kitchen-base-n2, kind: base-cabinet, wall: kitchen-w1, offset: 126, width: 42, depth: 24, height: 36}\n",
+                             "  - id: kitchen-base-n2\n    kind: base-cabinet\n    wall: kitchen-w1\n    offset: 126\n    width: 42\n    depth: 24\n")
+    new, edited = edit_text(tmp_path, text, add=[CAB])
+    assert touched(text, new) == []
+    assert "  - id: kitchen-base-w1\n    kind: base-cabinet\n" in new and "    prov: {src: proposal, date: 2026-12-11, conf: L, note: opt-a}\n" in new
+
+
+def test_add_an_object_goes_to_the_objects_list(tmp_path):
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    new, _ = edit_text(tmp_path, COMMENTED, add=[stool])
+    lines = new.splitlines()
+    assert lines[lines.index("objects:") + 2].startswith("  - {id: kitchen-stool-3")
+    assert lines[-1] == "notes: The end." and touched(COMMENTED, new) == []
+
+
+def test_add_creates_a_missing_list_at_the_end(tmp_path):
+    text = COMMENTED.replace("objects:\n  - {id: kitchen-stool-1, kind: stool, position: [57, 33], width: 16, depth: 16}\n", "")
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    new, edited = edit_text(tmp_path, text, add=[stool])
+    assert new.startswith(text) and new.endswith("\nobjects:\n  - id: kitchen-stool-3\n    kind: stool\n    position: [72, 33]\n    width: 16\n    depth: 16\n    prov: {src: proposal, date: 2026-12-11, conf: L, note: opt-a}\n") and edited["objects"][0]["id"] == "kitchen-stool-3"
+
+
+def test_add_into_an_empty_flow_list_and_a_file_without_a_final_newline(tmp_path):
+    text = COMMENTED.replace("objects:\n  - {id: kitchen-stool-1, kind: stool, position: [57, 33], width: 16, depth: 16}\n", "objects: []  # none yet\n")
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    new, _ = edit_text(tmp_path, text.rstrip("\n"), add=[stool])
+    assert "objects:  # none yet\n  - id: kitchen-stool-3" in new.replace("objects: # none yet", "objects:  # none yet")
+
+
+def test_remove_deletes_exactly_that_items_lines_and_keeps_comments(tmp_path):
+    new, _ = edit_text(tmp_path, COMMENTED, remove=["kitchen-sink"])
+    assert touched(COMMENTED, new) == ["  - id: kitchen-sink", "    kind: sink", "    wall: kitchen-w1",
+                                       "    offset: 66   # inside comment", "    width: 36", "    depth: 24"]
+    assert "# a comment between items: kept" in new and "# North run: kept" in new and new.startswith("# Header comment: kept.\n")
+
+
+def test_remove_a_flow_item_and_a_whole_list(tmp_path):
+    new, edited = edit_text(tmp_path, COMMENTED, remove=["kitchen-base-n1"])
+    assert touched(COMMENTED, new) == ["  - {id: kitchen-base-n1, kind: base-cabinet, wall: kitchen-w1, offset: 24, width: 42, depth: 24, height: 36}"]
+    new, edited = edit_text(tmp_path, COMMENTED, remove=["kitchen-stool-1"])
+    assert "objects: []\n" in new and "kitchen-stool-1" not in new and edited["objects"] == [] and yamlio.load(new) == edited
+    new, edited = edit_text(tmp_path, COMMENTED, remove=["kitchen-base-n1", "kitchen-sink", "kitchen-base-n2"])
+    assert "fixtures: []\n" in new and "# North run: kept" in new
+
+
+def test_change_replaces_only_that_item_in_its_own_style(tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"width": 36}}, {"id": "kitchen-sink", "set": {"position": [10, 10]}}]
+    new, edited = edit_text(tmp_path, COMMENTED, change=ch)
+    old = touched(COMMENTED, new)
+    assert old[0].startswith("  - {id: kitchen-base-n1,") and "    offset: 66   # inside comment" in old and not any("n2" in o for o in old)
+    assert "  - {id: kitchen-base-n1, kind: base-cabinet, wall: kitchen-w1, offset: 24, width: {v: 36, src: proposal" in new
+    assert "  - id: kitchen-sink\n    kind: sink\n" in new and "    position: [10, 10]\n" in new      # still block style
+    assert "# a comment between items: kept" in new and "  # North run: kept" in new
+    assert yamlio.load(new) == edited
+
+
+def test_remove_change_and_add_together(tmp_path):
+    new, edited = edit_text(tmp_path, COMMENTED, add=[CAB], remove=["kitchen-sink"],
+                            change=[{"id": "kitchen-base-n1", "set": {"depth": 21}}])
+    assert yamlio.load(new) == edited
+    assert [i["id"] for i in edited["fixtures"]] == ["kitchen-base-n1", "kitchen-base-n2", "kitchen-base-w1"]
+    assert new.count("# ") == COMMENTED.count("# ") - 1               # only the comment inside the removed sink went
+
+
+def test_a_patch_that_cannot_be_made_in_place_exits_2_and_changes_nothing(capsys, house, tmp_path, monkeypatch):
+    before = (house / "rooms/kitchen.yaml").read_bytes()
+    monkeypatch.setattr(sc, "patch_text", lambda *a, **k: "id: kitchen\n")        # a patch that doesn't match the edit
+    rc, out, err = apply(capsys, house, tmp_path, proposal())
+    assert rc == 2 and err == "scenario: couldn't patch kitchen.yaml in place\n"
+    assert (house / "rooms/kitchen.yaml").read_bytes() == before
+
+
+def test_a_file_shaped_unexpectedly_exits_2_not_a_traceback(capsys, house, tmp_path, monkeypatch):
+    def broken(*a, **k):
+        raise KeyError("fixtures")
+    monkeypatch.setattr(sc, "patch_text", broken)
+    rc, _, err = apply(capsys, house, tmp_path, proposal())
+    assert rc == 2 and "couldn't patch kitchen.yaml in place" in err and err.count("\n") == 1
+
+
+def test_apply_on_the_sample_house_changes_only_the_added_lines(capsys, house, tmp_path):
+    before = (house / "rooms/kitchen.yaml").read_text()
+    assert apply(capsys, house, tmp_path, proposal())[0] == 0
+    after = (house / "rooms/kitchen.yaml").read_text()
+    assert touched(before, after) == []                                      # header and comments untouched
+    assert after.count("\n") - before.count("\n") == 1 and "# Synthetic 14 ft x 12 ft kitchen" in after
+
+
+def synthetic_big_room(n: int = 35) -> str:
+    """A generated ~700-line room file: the sample kitchen plus n block-style cabinets, with a header comment."""
+    room = yamlio.load(SAMPLE / "rooms/kitchen.yaml")
+    for k in range(n):
+        room["fixtures"].append({"id": f"kitchen-extra-{k}", "kind": "base-cabinet", "wall": "kitchen-w3", "offset": 0, "width": 12,
+                                 "depth": 24, "height": 36, "label": f"Extra cabinet {k}",
+                                 "prov": {"src": "assumed", "date": yamlio.load("d: 2026-01-10")["d"], "conf": "L"}})
+    import yaml
+    return "# Generated synthetic room\n" + yaml.safe_dump(room, sort_keys=False, default_flow_style=False)
+
+
+def test_adding_one_fixture_to_a_700_line_room_adds_only_that_item(tmp_path):
+    text = synthetic_big_room()
+    assert 650 <= text.count("\n") <= 800
+    new, edited = edit_text(tmp_path, text, add=[CAB])
+    diff = [ln for ln in difflib.unified_diff(text.splitlines(True), new.splitlines(True), n=0) if not ln.startswith(("---", "+++", "@@"))]
+    assert all(ln.startswith("+") for ln in diff) and len(diff) <= 14       # one block item, nothing else
+    assert yamlio.load(new) == edited and new.startswith("# Generated synthetic room\n")

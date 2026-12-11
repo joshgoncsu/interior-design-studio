@@ -1,6 +1,6 @@
-# Interior Design Studio: SPEC v1.7 (draft)
+# Interior Design Studio: SPEC v1.8 (draft)
 
-**Status:** v1.7 draft (the counter model and landing-area rules, Phase 3 part 1b). Merging its PR is the owner's approval. v1.6 (kitchen rule sources and values for Phase 3; test regime) is approved by merging PR #15 and PR #16. v1.5 (scan review thresholds, as built; delegation rule) is approved by merging PR #13. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
+**Status:** v1.8 draft (scenarios and the re-check, Phase 3 part 2). Merging its PR is the owner's approval. v1.7 (the counter model and landing-area rules, Phase 3 part 1b) is approved by merging PR #17 to PR #19. v1.6 (kitchen rule sources and values for Phase 3; test regime) is approved by merging PR #15 and PR #16. v1.5 (scan review thresholds, as built; delegation rule) is approved by merging PR #13. v1.4 (viewer layout; scan review, CAP-52) is approved by merging PR #11. v1.3 was approved by merging PR #8. v1.2 was approved by the owner in chat on 2026-12-06 (question card on PR #6). v1.1 was approved on 2026-12-05 with all [DEF] defaults accepted. Changes from here on go through the change log (§18).
 **Home:** This file at the root of the engine repo is the canonical copy. The owner's Claude project keeps a mirror at `claude/SPEC.md`.
 **Public-safe:** no house-specific data appears here. Address, measurements, photos and documents live only in the private data repo.
 
@@ -413,6 +413,18 @@ Adapted from planhaus and converted to inches:
 - **General room rules (R3):** the rest of the planhaus table (seating, dining, bed, TV, rugs, proportions), converted to inches.
 - **Code, permit and HOA flags (R4):** each flag cites its jurisdiction or HOA document and the date it was checked.
 
+### 8.4 Scenarios and the re-check (Phase 3 part 2) [DEF]
+- **A scenario is a branch** of the data repo, `scenario/<id>`, cut from `main`. Its brief is `scenarios/<id>.yaml` on `main`: `{id, room, title, brief, status, date}`, where `status` is one of `draft`, `reviewed`, `presented`, `accepted`, `declined`. On the branch the same file also records the option that was applied (`option`, `base`: the `main` commit it was cut from, `applied`: date). The model on `main` never holds planned items; a scenario's edits live only on its branch until the owner accepts it.
+- **Patch format** (the `layout-drafter`'s output, `schema/agents/layout-drafter.output.schema.json`): `{room, scenario, options[2..3]}`. Each option has `id`, `title`, `rationale`, `decisions_considered` (decision IDs; an empty list needs a `decisions_note` saying why none apply), `expected_findings` (plain text, never computed clearances), `structural` (each change that touches a bearing wall, plumbing, gas or a new circuit, for a licensed pro; empty when none) and `patch`:
+  - `add`: new fixtures or objects (`list: fixtures | objects`, then the room schema's fields for that list, without `prov`). IDs must be new in the house.
+  - `remove`: IDs of fixtures or objects in the room.
+  - `change`: `{id, set: {...}}`, where `set` may hold `position`, `rotation`, `wall`, `zone`, `width`, `depth`, `height`, `mount_height`, `overhang`. An item can't be both removed and changed, or changed twice.
+  - Walls, openings and zones are not patched in the MVP.
+- **Applying** (`scripts/scenario.py apply <model> --proposal <json> --option <id>`) is all or nothing. It checks the proposal against its schema and the model (the room exists; added IDs are new; removed and changed IDs exist in the room; walls and zones named exist in the room), writes the edits, runs `validate.py`, and restores the room file on any ERROR (exit 2, one line). Every added item gets `prov: {src: proposal, date, conf: L, note: <option id>}`. A changed number is written as a measured value with the same provenance; a changed `position`, `wall` or `zone` (which can't carry their own provenance) sets the item's `prov` to `proposal` and keeps the old provenance in its `note`. So every planned edit is `src: proposal` somewhere inside its item, and the checker's as-built policy (§8.2) treats it as planned. `apply` refuses a git checkout on `main`. `--dry-run` runs every check and writes nothing (the orchestrator lints a drafter's output this way before a retry).
+- **Re-check after every edit.** `scripts/scenario.py check <model> [--base <dir or git ref>] [--room <id>] [--format text|json]` runs the validator and the rules checker on the scenario and on its base (default: the branch's merge base with `main`, exported with `git archive`) and reports the change: **new**, **gone** and **changed** findings (same rule and items, different severity or values), and how many are unchanged. Findings are matched by room, rule, the items they name and the checker's `target` value; identical text pairs first. A finding naming a planned item says so. `apply` ends with the same report, the data repo's post-commit hook prints it on every commit to a `scenario/*` branch, and the data repo's CI runs it there too. Exit codes follow the checker: 0 with no ERROR in the scenario, 1 with one, 2 for a usage or data problem.
+- **Propose flow** (`propose <room>`, SKILL.md): the orchestrator writes the brief; the `layout-drafter` (Sonnet) returns 2–3 options; each is linted (`--dry-run`), applied on its own branch (`scenario/<id>-<option suffix>`) and re-checked; a fresh `reviewer` (Opus) judges each option with the re-check report, the rules and the decision log (`docs/rubrics/layout-review.md`); only then does the owner see the options, each with its new findings worst first, citing rule IDs.
+- **The viewer** shows a scenario's findings and an as-built / proposed toggle (§7.3) in a later part, once the viewer page and the checker share a branch.
+
 ## 9. Agents and skills
 - **SKILL.md (engine):** when to use the studio, the interview protocol, phase discipline and session commands.
 - **Agent contracts:** every agent returns JSON that is validated against the schema, and no agent writes to a repo.
@@ -424,7 +436,7 @@ Adapted from planhaus and converted to inches:
     - Out: `facts[{path, value, unit, page, doc_date, conf}]`
   - `layout-drafter` (Sonnet)
     - In: room model, rules, brief and decision log.
-    - Out: 2–3 scenario patches, each with its rationale.
+    - Out: 2–3 scenario patches, each with its rationale (format in §8.4).
   - `reviewer` (Opus, fresh context)
     - In: scenario, checker output, rules and evidence.
     - Out: pass/warn/fail per item, with evidence. It can send work back a phase.
@@ -478,6 +490,7 @@ Adapted from planhaus and converted to inches:
 | GT-09 | Question format: a generated question card follows §7.1 (judged against a rubric) |
 | GT-10 | Capture checklist: targets the missing or lowest-confidence values that block the next step; at most 10 items |
 | GT-15 | Scan review: a synthetic cabinet run tilted 1.5° and set 2.5 in off its wall gets SCAN-02 and SCAN-03 flags and a tape or rescan request; a square, flush run gets none |
+| GT-16 | Re-check after an edit: on the sample house, a synthetic option that sets a base cabinet into the island aisle gives a new ERROR naming the planned cabinet; an option that adds counter along a free wall gives no new ERROR; a patch naming a missing ID is refused (exit 2) and leaves the model byte-for-byte unchanged |
 
 **Tests added with later releases [DEF]:**
 - GT-11 (R2): "Ask the house" answers with source and date, and says "not recorded yet" instead of guessing.
@@ -586,6 +599,7 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 14. Golden tests GT-10 (MVP) and GT-11 to GT-14 (later releases).
 15. Scan review checks and thresholds SCAN-01 to SCAN-06 (§6.2), and GT-15.
 16. The viewer snapshot (§7.3): built by a script, inlined in the private page, conflicts shown rather than resolved.
+17. Scenarios (§8.4): one data-repo branch each, brief on `main`; planned edits at confidence L; walls, openings and zones not patched in the MVP; the re-check compares against the merge base with `main`; GT-16.
 
 ## 17. Risks
 | Risk | Mitigation |
@@ -635,3 +649,4 @@ Each release starts with a scope card (multiple choice) where the owner can cut 
 - **v1.7 draft** (2026-12-09; review rounds 1–5: exact corners at any angle, runs read from each wall's counter band, undercounter units carried at any run end and beside islands, scanned islands of several boxes, housings, split walls, chamfers stepped over along the front faces, items at and across wall joints, unknown door types worked out both ways with an all-short reading a WARN, KIT-06 level bounds with ranges open below, drawer and drop-down microwaves either side, new studio keys on KIT-07 and KIT-06): §8.2 Phase 3 part 1b(1) as built: the counter model (`scripts/counters.py`: landing surfaces, runs along walls joined round inside corners and measured along the front faces, islands as their own runs) and the landing rules KIT-05 to KIT-08, KIT-14 and KIT-15, with NKBA's combining rule for a counter two items share. New rule keys: KIT-07 holds the values every landing rule shares (16 in deep, 28 to 45 in high, NKBA; 12 in shared extra, NKBA; 1 in join gap, studio); KIT-06's 9 in behind an island cooking surface (NKBA). Interpretations: KIT-14 is for wall ovens; a counter facing an oven means it doesn't open into a walkway; a missing door type is a SKIP only when the answer depends on it; a missing sink is one SKIP. KIT-09 to KIT-12 follow in part 1b(2) (see the next entry).
 - **v1.7 draft, part 1b(2)** (2026-12-10; three review rounds and a re-check): §8.2 KIT-09 to KIT-12 as built (dishwasher distance and standing space, work triangle with island intrusion, tall towers with recessed corner units and banks, seating width, knee space from a new optional `overhang` field, clearance behind seats); GEOM-01's tucks rule uses explicit table kinds; new studio keys `tall_min_in`, `full_depth_min_in`, `seat_reach_in`, `behind_default`.
 - **v1.7 draft, part 1b(3)** (2026-12-10): one namer for every capture and scan-review item; kitchen-scope gating of the island-size, sink, doorway and appliance-door items; capture items for every part 1b SKIP, sharing their logic with the checker (`scripts/roomfacts.py`).
+- **v1.8 draft** (2026-12-11): new §8.4, Phase 3 part 2: scenarios as data-repo branches with briefs on `main`, the layout-drafter's patch format (add, remove, change), all-or-nothing `apply` that stamps every planned edit `src: proposal`, the re-check report (new, gone, changed findings against the merge base) after every apply and commit, and the propose flow with a fresh reviewer per option. New GT-16 (§11.1) and default 17 (§16). Viewer findings follow in a later part.

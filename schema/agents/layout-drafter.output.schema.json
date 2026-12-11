@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/agents/layout-drafter.output.schema.json",
+  "title": "layout-drafter output (agents/layout-drafter.md; SPEC 8.4)",
+  "type": "object",
+  "required": [
+    "room",
+    "scenario",
+    "options"
+  ],
+  "properties": {
+    "room": {
+      "$ref": "../common.schema.json#/$defs/id"
+    },
+    "scenario": {
+      "$ref": "../common.schema.json#/$defs/id"
+    },
+    "options": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/option"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "option": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "rationale",
+        "decisions_considered",
+        "expected_findings",
+        "structural",
+        "patch"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../common.schema.json#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decisions_considered": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.schema.json#/$defs/id"
+          }
+        },
+        "decisions_note": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected_findings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "structural": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "patch": {
+          "$ref": "#/$defs/patch"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "decisions_considered": {
+            "maxItems": 0
+          }
+        },
+        "required": [
+          "decisions_considered"
+        ]
+      },
+      "then": {
+        "required": [
+          "decisions_note"
+        ]
+      }
+    },
+    "patch": {
+      "type": "object",
+      "properties": {
+        "add": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/add_fixture"
+              },
+              {
+                "$ref": "#/$defs/add_object"
+              }
+            ]
+          }
+        },
+        "remove": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.schema.json#/$defs/id"
+          }
+        },
+        "change": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        }
+      },
+      "required": [
+        "add",
+        "remove",
+        "change"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "add": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "remove": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "change": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "add_fixture": {
+      "description": "A new built-in: the room schema's fixture fields, without prov (apply stamps it).",
+      "type": "object",
+      "required": [
+        "list",
+        "id",
+        "kind",
+        "width",
+        "depth"
+      ],
+      "properties": {
+        "list": {
+          "const": "fixtures"
+        },
+        "id": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/id"
+        },
+        "kind": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/kind"
+        },
+        "label": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/label"
+        },
+        "wall": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/wall"
+        },
+        "offset": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/offset"
+        },
+        "position": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/position"
+        },
+        "rotation": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/rotation"
+        },
+        "width": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/width"
+        },
+        "depth": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/depth"
+        },
+        "height": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/height"
+        },
+        "mount_height": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/mount_height"
+        },
+        "fuel": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/fuel"
+        },
+        "door": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/door"
+        },
+        "overhang": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/overhang"
+        },
+        "zone": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/zone"
+        },
+        "notes": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/notes"
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "wall",
+            "offset"
+          ]
+        },
+        {
+          "required": [
+            "position"
+          ]
+        }
+      ]
+    },
+    "add_object": {
+      "description": "A new movable item: the room schema's object fields, without prov (apply stamps it).",
+      "type": "object",
+      "required": [
+        "list",
+        "id",
+        "kind",
+        "position",
+        "width",
+        "depth"
+      ],
+      "properties": {
+        "list": {
+          "const": "objects"
+        },
+        "id": {
+          "$ref": "../room.schema.json#/$defs/object/properties/id"
+        },
+        "kind": {
+          "$ref": "../room.schema.json#/$defs/object/properties/kind"
+        },
+        "label": {
+          "$ref": "../room.schema.json#/$defs/object/properties/label"
+        },
+        "position": {
+          "$ref": "../room.schema.json#/$defs/object/properties/position"
+        },
+        "rotation": {
+          "$ref": "../room.schema.json#/$defs/object/properties/rotation"
+        },
+        "width": {
+          "$ref": "../room.schema.json#/$defs/object/properties/width"
+        },
+        "depth": {
+          "$ref": "../room.schema.json#/$defs/object/properties/depth"
+        },
+        "height": {
+          "$ref": "../room.schema.json#/$defs/object/properties/height"
+        },
+        "zone": {
+          "$ref": "../room.schema.json#/$defs/object/properties/zone"
+        },
+        "notes": {
+          "$ref": "../room.schema.json#/$defs/object/properties/notes"
+        }
+      },
+      "additionalProperties": false
+    },
+    "change": {
+      "type": "object",
+      "required": [
+        "id",
+        "set"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../common.schema.json#/$defs/id"
+        },
+        "set": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "position": {
+              "$ref": "../common.schema.json#/$defs/point2"
+            },
+            "rotation": {
+              "type": "number"
+            },
+            "wall": {
+              "$ref": "../common.schema.json#/$defs/id"
+            },
+            "zone": {
+              "$ref": "../common.schema.json#/$defs/id"
+            },
+            "width": {
+              "type": "number",
+              "minimum": 0
+            },
+            "depth": {
+              "type": "number",
+              "minimum": 0
+            },
+            "height": {
+              "type": "number",
+              "minimum": 0
+            },
+            "mount_height": {
+              "type": "number",
+              "minimum": 0
+            },
+            "overhang": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "n": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "e": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "s": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "w": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -12,7 +12,7 @@ from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = sorted((ROOT / "schema").rglob("*.schema.json"))
-AGENTS_WITH_SCHEMAS = ["photo-extractor", "doc-extractor", "reviewer"]
+AGENTS_WITH_SCHEMAS = ["photo-extractor", "doc-extractor", "reviewer", "layout-drafter"]
 
 
 def validator(agent: str) -> Draft202012Validator:

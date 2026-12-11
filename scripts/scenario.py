@@ -471,11 +471,16 @@ def _list_layout(lines: list[str], key: str):
 def patch_text(text: str, edited: dict, removed: list[str], changed: list[str], added: list[tuple[str, str]]) -> str:
     """The room file's text with the patch applied in place: the removed items' lines deleted, each changed item's lines
     replaced by the item re-written in the style it had, each added item (list, id) appended to the end of its list.
-    Everything else, comments and blank lines included, stays byte for byte. Raises KeyError or ValueError when the text
+    Everything outside those items, comments and blank lines included, stays byte for byte; a comment inside a changed or
+    removed item is not kept. Raises KeyError or ValueError when the text
     doesn't have the shape this expects; the caller checks the result against the data."""
+    eol = "\r\n" if "\r\n" in text else "\n"                       # new lines follow the file's own line ending
     lines = text.splitlines(keepends=True)
     if lines and not lines[-1].endswith("\n"):
-        lines[-1] += "\n"
+        lines[-1] += eol
+
+    def nl(new: list[str]) -> list[str]:
+        return [ln[:-1] + eol for ln in new]
     by_id = {it["id"]: it for coll in LISTS for it in edited.get(coll) or []}
     for coll in LISTS:                                            # removals, last item first so line numbers hold
         lay = _list_layout(lines, coll)
@@ -486,7 +491,7 @@ def patch_text(text: str, edited: dict, removed: list[str], changed: list[str], 
         for st, stop, _, _ in sorted(gone, key=lambda t: -t[0]):
             del lines[st:stop]
         if gone and len(gone) == len(items):                      # the list is empty now
-            lines[key] = re.sub(rf"^({coll}:).*?(\s*#.*)?$", r"\1 []\2", lines[key].rstrip("\n")) + "\n"
+            lines[key] = re.sub(rf"^({coll}:).*?(\s*#.*)?$", r"\1 []\2", lines[key].rstrip("\r\n")) + eol
     for coll in LISTS:
         lay = _list_layout(lines, coll)
         if lay is None:
@@ -494,28 +499,41 @@ def patch_text(text: str, edited: dict, removed: list[str], changed: list[str], 
         _, _, items, indent = lay
         for st, stop, iid, flow in sorted(items, key=lambda t: -t[0]):
             if iid in changed:
-                lines[st:stop] = _item_lines(by_id[iid], indent, flow)
+                lines[st:stop] = nl(_item_lines(by_id[iid], indent, flow))
     for coll, iid in added:
         lay = _list_layout(lines, coll)
         if lay is None:                                           # no such list: it goes at the end of the file
-            lines += [f"{coll}:\n"] + _item_lines(by_id[iid], "  ", False)
+            lines += nl([f"{coll}:\n"] + _item_lines(by_id[iid], "  ", False))
             continue
         key, end, items, indent = lay
         if not items:
-            if not re.match(rf"^{coll}:\s*\[\s*\](\s*#.*)?$", lines[key]):
+            if not re.match(rf"^{coll}:\s*\[\s*\](\s*#.*)?\s*$", lines[key]):
                 raise ValueError(f"{coll} isn't empty or a list")
             lines[key] = re.sub(r"\s*\[\s*\]", "", lines[key])
-            lines[key + 1:key + 1] = _item_lines(by_id[iid], indent, False)
+            lines[key + 1:key + 1] = nl(_item_lines(by_id[iid], indent, False))
             continue
         flow = items[-1][3]
-        lines[items[-1][1]:items[-1][1]] = _item_lines(by_id[iid], indent, flow)
+        lines[items[-1][1]:items[-1][1]] = nl(_item_lines(by_id[iid], indent, flow))
     return "".join(lines)
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write next to the file and move it into place, so a crash never leaves a half-written room file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def patched_room_text(path: Path, edited: dict, option_patch: dict) -> str:
     """The edited room file's text, or DataError when it can't be patched in place (the file is left alone)."""
     try:
-        text = patch_text(path.read_text(encoding="utf-8"), edited, list(option_patch.get("remove", [])),
+        text = patch_text(path.read_bytes().decode("utf-8"), edited, list(option_patch.get("remove", [])),
                           [c["id"] for c in option_patch.get("change", [])],
                           [(a["list"], a["id"]) for a in option_patch.get("add", [])])
         if yamlio.load(text) != edited:
@@ -564,13 +582,13 @@ def cmd_apply(args: argparse.Namespace) -> int:
         new_text = patched_room_text(path, edited, option["patch"])
         original = path.read_bytes()
         try:
-            path.write_text(new_text, encoding="utf-8")
+            write_atomic(path, new_text.encode("utf-8"))
             errs = validation_errors(work)
             if errs:
                 raise DataError(f"the edit fails validation ({len(errs)} error(s)), nothing changed; first: {errs[0]}")
             scen = snapshot(work)
         except BaseException:
-            path.write_bytes(original)
+            write_atomic(path, original)
             raise
     diff = compare(base, scen, [proposal["room"]])
     print(("dry run: nothing written; " if args.dry_run else f"applied {option['id']} to room {proposal['room']}; ")

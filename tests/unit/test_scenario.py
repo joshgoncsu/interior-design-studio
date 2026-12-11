@@ -891,3 +891,50 @@ def test_gone_and_changed_before_carry_the_base_models_planned_flag():
     scen = sc.Snapshot({"kitchen": {"room": "kitchen", "findings": [f("ERROR", entities=("p",), detail="a")], "summary": {"errors": 1}}}, {"kitchen": set()})
     d = sc.compare(base, scen)[0]
     assert d["gone"][0]["planned"] is True and d["changed"][0]["before"]["planned"] is True and d["changed"][0]["after"]["planned"] is False
+
+
+# --------------------------------------------------------------------------- round 2: line endings, atomic writes
+
+def test_crlf_room_files_keep_their_line_endings(capsys, house, tmp_path):
+    path = house / "rooms/kitchen.yaml"
+    crlf = path.read_bytes().replace(b"\n", b"\r\n")
+    path.write_bytes(crlf)
+    ch = [{"id": "kitchen-island", "set": {"position": [72, 62]}}]
+    assert apply(capsys, house, tmp_path, proposal(option(add=[WEST_CABINET], remove=["kitchen-stool-2"], change=ch), option("opt-b", add=[AISLE_CABINET])))[0] == 0
+    after = path.read_bytes()
+    assert after.count(b"\n") == after.count(b"\r\n") and b"\n" not in after.replace(b"\r\n", b"")
+    assert len(touched(crlf.decode(), after.decode())) <= 12      # only the three items' lines differ
+
+
+def test_crlf_add_to_a_missing_and_an_empty_list(tmp_path):
+    text = COMMENTED.replace("objects:\n  - {id: kitchen-stool-1, kind: stool, position: [57, 33], width: 16, depth: 16}\n", "objects: []\n").replace("\n", "\r\n")
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    new, edited = edit_text(tmp_path, text, add=[stool])
+    assert "\n" not in new.replace("\r\n", "") and yamlio.load(new) == edited
+    gone = text.replace("objects: []\r\n", "")
+    new, edited = edit_text(tmp_path, gone, add=[stool])
+    assert "\n" not in new.replace("\r\n", "") and new.startswith(gone)
+
+
+def test_a_file_without_a_final_newline_can_take_an_add(tmp_path):
+    text = COMMENTED.rstrip("\n")
+    new, edited = edit_text(tmp_path, text, add=[CAB])
+    assert new.endswith("\n") and yamlio.load(new) == edited and new.endswith("\nnotes: The end.\n")
+
+
+def test_the_room_file_is_replaced_atomically_and_keeps_its_mode(capsys, house, tmp_path):
+    path = house / "rooms/kitchen.yaml"
+    path.chmod(0o640)
+    inode = path.stat().st_ino
+    assert apply(capsys, house, tmp_path, proposal())[0] == 0
+    assert path.stat().st_ino != inode and (path.stat().st_mode & 0o777) == 0o640
+    assert sorted(p.name for p in (house / "rooms").iterdir()) == ["dining.yaml", "kitchen.yaml"]       # no temp file left
+
+
+def test_a_failed_write_leaves_no_temp_file(tmp_path, monkeypatch):
+    path = tmp_path / "r.yaml"
+    path.write_text("a: 1\n")
+    monkeypatch.setattr(sc.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(OSError):
+        sc.write_atomic(path, b"b: 2\n")
+    assert path.read_text() == "a: 1\n" and [p.name for p in tmp_path.iterdir()] == ["r.yaml"]

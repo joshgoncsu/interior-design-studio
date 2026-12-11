@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+"""Scenarios and the re-check (SPEC §8.4, Phase 3 part 2).
+
+  python scripts/scenario.py apply MODEL_DIR --proposal FILE.json --option ID [--date YYYY-MM-DD] [--dry-run]
+  python scripts/scenario.py check MODEL_DIR [--base DIR_OR_GIT_REF] [--room ID ...] [--format text|json]
+
+`apply` writes one option of a layout-drafter proposal into the room file, all or nothing, stamps every planned edit
+`src: proposal`, validates, restores the original bytes on any ERROR and ends with the re-check report. It refuses a
+git checkout on `main`. It does not write the scenario file (`scenarios/<id>.yaml`); the orchestrator does.
+
+`check` runs the validator and the rules checker on the scenario and on its base and reports what is new, gone and
+changed. Findings match on (room, rule, the entities they name, the checker's `target`); identical text pairs first.
+Exit 0: the scenario has no ERROR. 1: it has one. 2: a usage or data problem (one line, no traceback).
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+import yamlio
+from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema.exceptions import best_match
+from referencing import Registry, Resource
+
+import check_rules
+import validate
+from check_rules import LEGEND, SEVERITIES, DataError, has_proposal
+
+ENGINE_ROOT = Path(__file__).resolve().parent.parent
+PROPOSAL_SCHEMA = ENGINE_ROOT / "schema" / "agents" / "layout-drafter.output.schema.json"
+LISTS = ("fixtures", "objects")
+NUMBER_FIELDS = ("width", "depth", "height", "mount_height")     # plain or measured lengths in the room schema
+LENGTH_SIDES = "nesw"
+GIT_ENV_DROP = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_PREFIX")
+
+
+# --------------------------------------------------------------------------- git
+
+def git(cwd: Path, *args: str, binary: bool = False) -> tuple[int, Any]:
+    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP}
+    try:
+        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, env=env)
+    except OSError as exc:
+        return 127, f"can't run git ({exc.__class__.__name__})"
+    return p.returncode, (p.stdout if binary else p.stdout.decode("utf-8", "replace").strip())
+
+
+def in_work_tree(model: Path) -> bool:
+    rc, out = git(model, "rev-parse", "--is-inside-work-tree")
+    return rc == 0 and out == "true"
+
+
+def current_branch(model: Path) -> str | None:
+    rc, out = git(model, "symbolic-ref", "--short", "-q", "HEAD")
+    return out or None if rc == 0 else None
+
+
+def resolve_commit(model: Path, ref: str) -> str | None:
+    rc, out = git(model, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return out if rc == 0 and out else None
+
+
+def export_ref(model: Path, commit: str, dest: Path) -> None:
+    """Export the tree of `commit` (the part under the model directory) into dest with `git archive`."""
+    rc, prefix = git(model, "rev-parse", "--show-prefix")
+    tree = f"{commit}:{prefix}" if rc == 0 and prefix else commit
+    rc, top = git(model, "rev-parse", "--show-toplevel")        # archive from the top: from a subfolder it narrows the tree again
+    rc, data = git(Path(top) if rc == 0 else model, "archive", "--format=tar", tree, binary=True)
+    if rc != 0:
+        raise DataError(f"can't export {commit[:7]} from git")
+    p = subprocess.run(["tar", "-x", "-C", str(dest)], input=data, capture_output=True)
+    if p.returncode != 0:
+        raise DataError("can't unpack the git export")
+
+
+def scenario_base(model: Path, branch: str) -> tuple[str, str] | None:
+    """(commit, scenario file name) when the branch is scenario/<id>[-<suffix>] and its scenarios/<name>.yaml names a
+    `base:` commit. Tries the longest name first, then strips trailing -<suffix> parts one at a time."""
+    if not branch.startswith("scenario/"):
+        return None
+    name = branch[len("scenario/"):]
+    while name:
+        path = model / "scenarios" / f"{name}.yaml"
+        if path.is_file():
+            try:
+                data = yamlio.load(path)
+            except (OSError, yaml.YAMLError) as exc:
+                raise DataError(f"scenarios/{name}.yaml: can't read it ({exc.__class__.__name__})") from exc
+            base = data.get("base") if isinstance(data, dict) else None
+            if base:
+                commit = resolve_commit(model, str(base))
+                if not commit:
+                    raise DataError(f"scenarios/{name}.yaml: base commit {base} not found in git; pass --base")
+                return commit, f"{name}.yaml"
+            return None
+        if "-" not in name:
+            break
+        name = name.rsplit("-", 1)[0]
+    return None
+
+
+def resolve_base(model: Path, base: str | None, tmp: Path) -> tuple[Path, str]:
+    """The base model as a directory, and a short description of where it came from."""
+    if base is not None and Path(base).is_dir():
+        return Path(base), f"directory {base}"
+    if base is not None:
+        if not in_work_tree(model):
+            raise DataError(f"--base {base} isn't a folder, and {model} isn't in a git work tree")
+        commit = resolve_commit(model, base)
+        if not commit:
+            raise DataError(f"--base {base}: not a folder or a git ref in {model}")
+        how = f"--base {base}"
+    else:
+        if not in_work_tree(model):
+            raise DataError(f"{model} isn't in a git work tree; pass --base <folder or git ref>")
+        found = None
+        branch = current_branch(model)
+        if branch:
+            found = scenario_base(model, branch)
+        if found:
+            commit, how = found[0], "scenario file"
+        else:
+            rc, out = git(model, "merge-base", "HEAD", "main")
+            if rc != 0 or not out:
+                raise DataError("no scenario file base and no merge base with main; pass --base <folder or git ref>")
+            commit, how = out, "merge base with main"
+    dest = tmp / "base"
+    dest.mkdir()
+    export_ref(model, commit, dest)
+    return dest, f"{commit[:7]}, {how}"
+
+
+# --------------------------------------------------------------------------- snapshots and comparison
+
+@dataclass
+class Snapshot:
+    results: dict[str, dict]      # room id -> check_rules result
+    planned: dict[str, set[str]]  # room id -> ids of items carrying src: proposal
+
+
+def validation_errors(model: Path) -> list[str]:
+    return [f.line() for f in validate.validate(model).errors]
+
+
+def snapshot(model: Path, rooms: list[str] | None = None) -> Snapshot:
+    results = check_rules.run(model, rooms)
+    _, room_data = check_rules.load_model(model)
+    planned: dict[str, set[str]] = {}
+    for rid, room in room_data.items():
+        planned[rid] = {it["id"] for coll in ("fixtures", "objects", "openings") for it in room.get(coll) or []
+                        if has_proposal(it)}
+    return Snapshot({r["room"]: r for r in results}, planned)
+
+
+def key_of(room: str, f: dict) -> tuple:
+    return (room, f["rule"], tuple(sorted(f["entities"])), f["values"].get("target"))
+
+
+def sev_order(f: dict) -> tuple:
+    return (SEVERITIES.index(f["severity"]), f["rule"], f["detail"])
+
+
+def compare(base: Snapshot, scen: Snapshot, rooms: list[str] | None = None) -> list[dict]:
+    out = []
+    for rid in rooms or list(scen.results):
+        sres = scen.results[rid]
+        bres = base.results.get(rid, {"findings": []})
+        s_planned, b_planned = scen.planned.get(rid, set()), base.planned.get(rid, set())
+        groups: dict[tuple, tuple[list, list]] = {}
+        for f in bres["findings"]:
+            groups.setdefault(key_of(rid, f), ([], []))[0].append(f)
+        for f in sres["findings"]:
+            groups.setdefault(key_of(rid, f), ([], []))[1].append(f)
+
+        def mark(f: dict, planned: set[str]) -> dict:
+            return {**f, "planned": bool(planned & set(f["entities"]))}
+        new, gone, changed, same = [], [], [], 0
+        for bl, sl in groups.values():
+            bl, sl = list(bl), list(sl)
+            pairs = []
+            for s in list(sl):                                  # identical text first
+                match = next((b for b in bl if b["detail"] == s["detail"]), None)
+                if match is not None:
+                    bl.remove(match)
+                    sl.remove(s)
+                    pairs.append((match, s))
+            for b, s in zip(list(bl), list(sl)):                # then the rest, in order
+                bl.remove(b)
+                sl.remove(s)
+                pairs.append((b, s))
+            new += [mark(s, s_planned) for s in sl]
+            gone += [mark(b, b_planned) for b in bl]
+            for b, s in pairs:
+                if b["severity"] != s["severity"] or b["values"] != s["values"]:
+                    changed.append({"before": mark(b, b_planned), "after": mark(s, s_planned)})
+                else:
+                    same += 1
+        new.sort(key=sev_order)
+        gone.sort(key=sev_order)
+        changed.sort(key=lambda c: sev_order(c["after"]))
+        out.append({"room": rid, "new": new, "gone": gone, "changed": changed, "unchanged": same})
+    return out
+
+
+def scenario_errors(scen: Snapshot, rooms: list[str] | None = None) -> int:
+    return sum(r["summary"]["errors"] for rid, r in scen.results.items() if not rooms or rid in rooms)
+
+
+def render_text(diff: list[dict], base_desc: str, errors: int) -> str:
+    n = lambda k: sum(len(r[k]) for r in diff)           # noqa: E731
+    unchanged = sum(r["unchanged"] for r in diff)
+    lines = [f"# re-check against base {base_desc}: {n('new')} new, {n('gone')} gone, {n('changed')} changed, "
+             f"{unchanged} unchanged; the scenario has {errors} error(s)"]
+
+    def line(f: dict) -> str:
+        return f"{f['severity']} {f['rule']}: {f['detail']}" + (" (planned)" if f["planned"] else "")
+    for r in diff:
+        if not (r["new"] or r["gone"] or r["changed"]):
+            continue
+        if len(diff) > 1:
+            lines.append(f"# room: {r['room']}")
+        if r["new"]:
+            lines += ["NEW"] + [line(f) for f in r["new"]]
+        if r["gone"]:
+            lines += ["GONE"] + [line(f) for f in r["gone"]]
+        if r["changed"]:
+            lines.append("CHANGED")
+            for c in r["changed"]:
+                b, a = c["before"], c["after"]
+                moved = [f"{k} {b['values'].get(k)} -> {a['values'].get(k)}" for k in sorted(set(b["values"]) | set(a["values"]))
+                         if b["values"].get(k) != a["values"].get(k)]
+                lines += [f"{b['severity']} {b['rule']}: {b['detail']}",
+                          f"  -> {line(a)}" + (f" [{'; '.join(moved)}]" if moved else "")]
+    lines.append(f"# {LEGEND}")
+    return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- check
+
+def cmd_check(args: argparse.Namespace) -> int:
+    model = args.model_dir
+    if not model.is_dir():
+        raise DataError(f"model folder not found: {model}")
+    with tempfile.TemporaryDirectory() as t:
+        base_dir, desc = resolve_base(model, args.base, Path(t))
+        for label, d in (("scenario", model), ("base", base_dir)):
+            errs = validation_errors(d)
+            if errs:
+                raise DataError(f"the {label} model has {len(errs)} validation error(s); first: {errs[0]}")
+        scen = snapshot(model, args.room)
+        base = snapshot(base_dir)
+    diff = compare(base, scen, args.room)
+    errors = scenario_errors(scen, args.room)
+    if args.format == "json":
+        print(json.dumps(diff, indent=2, default=str))
+    else:
+        print(render_text(diff, desc, errors), end="")
+    return 1 if errors else 0
+
+
+# --------------------------------------------------------------------------- apply
+
+def proposal_validator() -> Draft202012Validator:
+    loaded = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((ENGINE_ROOT / "schema").rglob("*.schema.json"))]
+    registry = Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in loaded)
+    return Draft202012Validator(json.loads(PROPOSAL_SCHEMA.read_text(encoding="utf-8")), registry=registry,
+                                format_checker=FormatChecker())
+
+
+def summarise_prov(prov: dict) -> str:
+    return " ".join(str(prov[k]) for k in ("src", "ref", "date", "conf") if prov.get(k))
+
+
+def find_room_file(model: Path, room_id: str) -> tuple[Path, dict]:
+    for path in sorted((model / "rooms").glob("*.yaml")):
+        try:
+            data = yamlio.load(path)
+        except (OSError, yaml.YAMLError):
+            continue
+        if isinstance(data, dict) and data.get("id") == room_id:
+            return path, data
+    raise DataError(f"room '{room_id}' not found in {model / 'rooms'}")
+
+
+def plan_edits(model: Path, room: dict, option: dict, option_id: str, date: dt.date) -> dict:
+    """The edited room (a deep copy), or DataError naming the first thing wrong with the patch."""
+    patch = option["patch"]
+    docs = validate.load_model(model, validate.Report())
+    ids = validate.collect_ids(docs, validate.Report())
+    items = {it["id"]: (coll, it) for coll in LISTS for it in room.get(coll) or []}
+    walls = {w["id"] for w in room.get("walls") or []}
+    zones = {z["id"] for z in room.get("zones") or []}
+    stamp = {"src": "proposal", "date": date, "conf": "L", "note": option_id}
+
+    def need_place(where: str, wall: Any, zone: Any) -> None:
+        if wall is not None and wall not in walls:
+            raise DataError(f"{where}: wall '{wall}' isn't in room '{room['id']}'")
+        if zone is not None and zone not in zones:
+            raise DataError(f"{where}: zone '{zone}' isn't in room '{room['id']}'")
+
+    seen: set[str] = set()
+    for a in patch.get("add", []):
+        if a["id"] in ids or a["id"] in seen:
+            raise DataError(f"add: id '{a['id']}' is already used in the house" if a["id"] in ids
+                            else f"add: id '{a['id']}' is added twice")
+        seen.add(a["id"])
+        need_place(f"add {a['id']}", a.get("wall"), a.get("zone"))
+    removed: set[str] = set()
+    for rid in patch.get("remove", []):
+        if rid not in items:
+            raise DataError(f"remove: '{rid}' isn't a fixture or object in room '{room['id']}'")
+        if rid in removed:
+            raise DataError(f"remove: '{rid}' is removed twice")
+        removed.add(rid)
+    changed: set[str] = set()
+    for c in patch.get("change", []):
+        cid = c["id"]
+        if cid not in items:
+            raise DataError(f"change: '{cid}' isn't a fixture or object in room '{room['id']}'")
+        if cid in removed:
+            raise DataError(f"'{cid}' is both removed and changed")
+        if cid in changed:
+            raise DataError(f"change: '{cid}' is changed twice")
+        changed.add(cid)
+        coll = items[cid][0]
+        allowed = set(validate.entity_fields()["fixture" if coll == "fixtures" else "object"])
+        bad = sorted(set(c["set"]) - allowed)
+        if bad:
+            raise DataError(f"change {cid}: a {coll[:-1]} has no field {', '.join(bad)}")
+        need_place(f"change {cid}", c["set"].get("wall"), c["set"].get("zone"))
+
+    out = copy.deepcopy(room)
+    by_id = {it["id"]: it for coll in LISTS for it in out.get(coll) or []}
+    for coll in LISTS:
+        if out.get(coll):
+            out[coll] = [it for it in out[coll] if it["id"] not in removed]
+    for c in patch.get("change", []):
+        item = by_id[c["id"]]
+        plain = False
+        for k, v in c["set"].items():
+            if k in NUMBER_FIELDS:
+                item[k] = {"v": v, **stamp}
+            elif k == "overhang":
+                item[k] = {s: {"v": x, **stamp} for s, x in v.items()}
+            else:
+                item[k] = v
+                plain = True
+        if plain:                       # position, rotation, wall, zone can't carry their own provenance
+            old = item.get("prov") or room["prov"]
+            item["prov"] = {**stamp, "note": f"{option_id}; was {summarise_prov(old)}"}
+    for a in patch.get("add", []):
+        item = {k: v for k, v in a.items() if k != "list"}
+        item["prov"] = dict(stamp)
+        out.setdefault(a["list"], []).append(item)
+    return out
+
+
+class _RoomDumper(yaml.SafeDumper):
+    """Block style like the model files: sequences indented under their key, point lists (and lists of points) and
+    mappings of plain values on one line. Comments and blank lines are not kept: the file is rewritten from data."""
+
+    def increase_indent(self, flow: bool = False, indentless: bool = False):
+        return super().increase_indent(flow, False)
+
+    def ignore_aliases(self, data: Any) -> bool:      # a date used twice is written twice, never as &id001 / *id001
+        return True
+
+
+def _plain(v: Any) -> bool:
+    return not isinstance(v, (dict, list))
+
+
+def _list(dumper: yaml.SafeDumper, data: list):
+    flat = all(_plain(x) or (isinstance(x, list) and all(_plain(y) for y in x)) for x in data)
+    return dumper.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=True if flat else None)
+
+
+def _dict(dumper: yaml.SafeDumper, data: dict):
+    flat = all(_plain(v) or (isinstance(v, dict) and all(_plain(w) for w in v.values())) for v in data.values()) \
+        and len(data) <= 8 and not any(isinstance(v, str) and len(v) > 40 for v in data.values())
+    return dumper.represent_mapping("tag:yaml.org,2002:map", data, flow_style=True if flat else None)
+
+
+_RoomDumper.add_representer(list, _list)
+_RoomDumper.add_representer(dict, _dict)
+
+
+def dump_room(data: dict) -> str:
+    return yaml.dump(data, Dumper=_RoomDumper, sort_keys=False, width=400, allow_unicode=True)
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    model = args.model_dir
+    if not model.is_dir():
+        raise DataError(f"model folder not found: {model}")
+    try:
+        date = dt.date.fromisoformat(args.date) if args.date else dt.date.today()
+    except ValueError:
+        raise DataError(f"--date must be YYYY-MM-DD, not '{args.date}'") from None
+    if not args.dry_run and in_work_tree(model) and current_branch(model) == "main":
+        raise DataError("refusing to apply on the main branch; cut a scenario/<id> branch first")
+    try:
+        proposal = json.loads(args.proposal.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DataError(f"{args.proposal}: can't read it as JSON ({exc.__class__.__name__})") from exc
+    err = best_match(proposal_validator().iter_errors(proposal))
+    if err is not None:
+        where = "/".join(str(p) for p in err.absolute_path) or "top level"
+        raise DataError(f"proposal doesn't match its schema at {where}: {validate._short(err.message, 120)}")
+    option_ids = [o["id"] for o in proposal["options"]]
+    if len(set(option_ids)) != len(option_ids):
+        raise DataError("option ids must be unique within a proposal")
+    option = next((o for o in proposal["options"] if o["id"] == args.option), None)
+    if option is None:
+        raise DataError(f"option '{args.option}' isn't in the proposal ({', '.join(option_ids)})")
+    errs = validation_errors(model)
+    if errs:
+        raise DataError(f"the model has {len(errs)} validation error(s) before the edit; first: {errs[0]}")
+
+    with tempfile.TemporaryDirectory() as t:
+        work = model
+        if args.dry_run:                                # every check, on a copy: the real folder is never written
+            work = Path(t) / "model"
+            shutil.copytree(model, work, ignore=shutil.ignore_patterns(".git"))
+        path, room = find_room_file(work, proposal["room"])
+        edited = plan_edits(work, room, option, option["id"], date)
+        base = snapshot(work)
+        original = path.read_bytes()
+        try:
+            path.write_text(dump_room(edited), encoding="utf-8")
+            errs = validation_errors(work)
+            if errs:
+                raise DataError(f"the edit fails validation ({len(errs)} error(s)), nothing changed; first: {errs[0]}")
+            scen = snapshot(work)
+        except BaseException:
+            path.write_bytes(original)
+            raise
+    diff = compare(base, scen, [proposal["room"]])
+    print(("dry run: nothing written; " if args.dry_run else f"applied {option['id']} to room {proposal['room']}; ")
+          + f"{len(option['patch'].get('add', []))} added, {len(option['patch'].get('remove', []))} removed, "
+            f"{len(option['patch'].get('change', []))} changed")
+    print(render_text(diff, "before this edit", scenario_errors(scen, [proposal["room"]])), end="")
+    return 0
+
+
+# --------------------------------------------------------------------------- cli
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        print(f"scenario: {message}", file=sys.stderr)
+        sys.exit(2)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = _Parser(description="Apply a layout option to a model and re-check it (SPEC §8.4).")
+    sub = ap.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
+    a = sub.add_parser("apply", help="write one option of a proposal into the room file, all or nothing")
+    a.add_argument("model_dir", type=Path)
+    a.add_argument("--proposal", type=Path, required=True, metavar="JSON")
+    a.add_argument("--option", required=True, metavar="ID")
+    a.add_argument("--date", metavar="YYYY-MM-DD", help="date stamped on the edits (default: today)")
+    a.add_argument("--dry-run", action="store_true", help="run every check, write nothing")
+    c = sub.add_parser("check", help="re-check a scenario against its base")
+    c.add_argument("model_dir", type=Path)
+    c.add_argument("--base", metavar="DIR_OR_REF")
+    c.add_argument("--room", nargs="+", action="extend", metavar="ID")
+    c.add_argument("--format", choices=("text", "json"), default="text")
+    args = ap.parse_args(argv)
+    try:
+        return cmd_apply(args) if args.cmd == "apply" else cmd_check(args)
+    except DataError as exc:
+        print(f"scenario: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:        # last net: never a traceback
+        print(f"scenario: internal error: {' '.join(f'{exc.__class__.__name__}: {exc}'.split())}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

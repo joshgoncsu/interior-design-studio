@@ -1,0 +1,675 @@
+"""scripts/scenario.py (SPEC §8.4): apply is all or nothing and stamps every planned edit; check reports new, gone and
+changed findings against a base. Synthetic sample house only, always a copy."""
+
+import copy
+import json
+import os
+import subprocess
+
+import pytest
+import yamlio
+
+import scenario as sc
+from conftest import SAMPLE, edit_yaml
+
+AISLE_CABINET = {"list": "fixtures", "id": "kitchen-base-aisle", "kind": "base-cabinet", "position": [130, 66],
+                 "rotation": 90, "width": 24, "depth": 24, "height": 36}
+WEST_CABINET = {"list": "fixtures", "id": "kitchen-base-w1", "kind": "base-cabinet", "wall": "kitchen-w4",
+                "offset": 24, "width": 12, "depth": 24, "height": 36}
+
+
+def option(oid="opt-a", add=(), remove=(), change=(), **extra):
+    o = {"id": oid, "title": "t", "rationale": "r", "decisions_considered": [], "decisions_note": "none yet",
+         "expected_findings": [], "structural": [],
+         "patch": {"add": copy.deepcopy(list(add)), "remove": list(remove), "change": copy.deepcopy(list(change))}}
+    o.update(extra)
+    return o
+
+
+def proposal(*options, room="kitchen"):
+    return {"room": room, "scenario": "sc-test", "options": list(options) or [option(add=[WEST_CABINET]), option("opt-b", add=[AISLE_CABINET])]}
+
+
+def write(tmp_path, prop, name="p.json"):
+    p = tmp_path / name
+    p.write_text(json.dumps(prop))
+    return p
+
+
+def run(capsys, *argv):
+    rc = sc.main([str(a) for a in argv])
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def apply(capsys, house, tmp_path, prop, oid="opt-a", *extra):
+    return run(capsys, "apply", house, "--proposal", write(tmp_path, prop), "--option", oid, "--date", "2026-12-11", *extra)
+
+
+def kitchen(house):
+    return yamlio.load(house / "rooms/kitchen.yaml")
+
+
+def item(house, iid):
+    return next(i for c in ("fixtures", "objects") for i in kitchen(house)[c] if i["id"] == iid)
+
+
+def refused(capsys, house, tmp_path, prop, text, oid="opt-a"):
+    before = (house / "rooms/kitchen.yaml").read_bytes()
+    rc, out, err = apply(capsys, house, tmp_path, prop, oid)
+    assert rc == 2 and out == ""
+    assert err.count("\n") == 1 and err.startswith("scenario: ") and text in err, err
+    assert (house / "rooms/kitchen.yaml").read_bytes() == before
+
+
+# --------------------------------------------------------------------------- the proposal schema
+
+def test_proposal_schema_accepts_a_good_proposal():
+    assert list(sc.proposal_validator().iter_errors(proposal())) == []
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda p: p["options"].pop(),                                              # one option
+    lambda p: p["options"].extend([copy.deepcopy(p["options"][0])] * 2),       # four options
+    lambda p: p["options"][0]["patch"].update(add=[], remove=[], change=[]),   # empty patch
+    lambda p: p["options"][0]["patch"]["add"][0].update(prov={"conf": "H"}),                  # apply stamps prov, never the drafter
+    lambda p: p["options"][0]["patch"]["add"][0].update(list="walls"),
+    lambda p: p["options"][0]["patch"]["add"][0].update(kind="sofa"),
+    lambda p: p["options"][0]["patch"]["add"][0].pop("depth"),
+    lambda p: p["options"][0]["patch"]["add"][0].pop("offset"),                # neither wall+offset nor position
+    lambda p: p["options"][0].pop("decisions_note"),                           # empty decisions need a note
+    lambda p: p["options"][0].pop("structural"),
+    lambda p: p["options"][0].update(extra=1),
+    lambda p: p["options"][0]["patch"]["change"].append({"id": "kitchen-island", "set": {}}),
+    lambda p: p["options"][0]["patch"]["change"].append({"id": "kitchen-island", "set": {"kind": "sink"}}),
+    lambda p: p["options"][0]["patch"]["change"].append({"id": "kitchen-island", "set": {"width": -1}}),
+    lambda p: p["options"][0].update(id="Not Kebab"),
+], ids=range(15))
+def test_proposal_schema_rejects(mutate):
+    p = proposal()
+    mutate(p)
+    assert list(sc.proposal_validator().iter_errors(p))
+
+
+def test_decisions_note_is_optional_when_decisions_are_cited():
+    o = option(add=[WEST_CABINET], decisions_considered=["dec-2026-12-10-03"])
+    del o["decisions_note"]
+    assert list(sc.proposal_validator().iter_errors(proposal(o, option("opt-b", add=[AISLE_CABINET])))) == []
+
+
+def test_object_add_needs_position_and_no_list_mixups():
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    ok = proposal(option(add=[stool]), option("opt-b", add=[WEST_CABINET]))
+    assert list(sc.proposal_validator().iter_errors(ok)) == []
+    bad = copy.deepcopy(ok)
+    bad["options"][0]["patch"]["add"][0]["mount_height"] = 3       # objects have no mount_height
+    assert list(sc.proposal_validator().iter_errors(bad))
+
+
+# --------------------------------------------------------------------------- apply: refusals
+
+def test_refuses_a_proposal_that_is_not_json(capsys, house, tmp_path):
+    p = tmp_path / "p.json"
+    p.write_text("{nope")
+    rc, _, err = run(capsys, "apply", house, "--proposal", p, "--option", "opt-a")
+    assert rc == 2 and "can't read it as JSON" in err and err.count("\n") == 1
+
+
+def test_refuses_a_proposal_that_fails_its_schema(capsys, house, tmp_path):
+    p = proposal()
+    p["options"].pop()
+    refused(capsys, house, tmp_path, p, "doesn't match its schema")
+
+
+def test_refuses_an_unknown_option(capsys, house, tmp_path):
+    refused(capsys, house, tmp_path, proposal(), "option 'nope' isn't in the proposal", oid="nope")
+
+
+def test_refuses_duplicate_option_ids(capsys, house, tmp_path):
+    refused(capsys, house, tmp_path, proposal(option(add=[WEST_CABINET]), option(add=[AISLE_CABINET])), "unique")
+
+
+def test_refuses_a_missing_room(capsys, house, tmp_path):
+    refused(capsys, house, tmp_path, proposal(room="garage"), "room 'garage' not found")
+
+
+def test_refuses_a_missing_model_folder(capsys, tmp_path):
+    rc, _, err = run(capsys, "apply", tmp_path / "none", "--proposal", write(tmp_path, proposal()), "--option", "opt-a")
+    assert rc == 2 and "model folder not found" in err
+
+
+def test_refuses_a_bad_date(capsys, house, tmp_path):
+    rc, _, err = run(capsys, "apply", house, "--proposal", write(tmp_path, proposal()), "--option", "opt-a", "--date", "12/11")
+    assert rc == 2 and "YYYY-MM-DD" in err
+
+
+@pytest.mark.parametrize("patch_item, text", [
+    ({"remove": ["kitchen-ghost"]}, "'kitchen-ghost' isn't a fixture or object"),
+    ({"remove": ["kitchen-island", "kitchen-island"]}, "removed twice"),
+    ({"remove": ["kitchen-w3"]}, "isn't a fixture or object"),                      # a wall is not patchable
+    ({"change": [{"id": "kitchen-ghost", "set": {"width": 30}}]}, "'kitchen-ghost' isn't a fixture or object"),
+    ({"change": [{"id": "kitchen-island", "set": {"width": 30}}] * 2}, "changed twice"),
+    ({"remove": ["kitchen-island"], "change": [{"id": "kitchen-island", "set": {"width": 30}}]}, "both removed and changed"),
+    ({"add": [dict(WEST_CABINET, id="kitchen-island")]}, "already used in the house"),
+    ({"add": [dict(WEST_CABINET, id="dining")]}, "already used in the house"),          # another entity kind
+    ({"add": [WEST_CABINET, WEST_CABINET]}, "added twice"),
+    ({"add": [dict(WEST_CABINET, wall="kitchen-w9")]}, "wall 'kitchen-w9' isn't in room"),
+    ({"add": [dict(AISLE_CABINET, zone="kitchen-nope")]}, "zone 'kitchen-nope' isn't in room"),
+    ({"change": [{"id": "kitchen-island", "set": {"wall": "dining-w1"}}]}, "wall 'dining-w1' isn't in room"),
+    ({"change": [{"id": "kitchen-island", "set": {"zone": "dining-zone"}}]}, "zone 'dining-zone' isn't in room"),
+    ({"change": [{"id": "kitchen-stool-1", "set": {"mount_height": 30}}]}, "has no field mount_height"),
+])
+def test_refuses_a_patch_that_does_not_fit_the_model(capsys, house, tmp_path, patch_item, text):
+    o = option(**patch_item) if "add" not in patch_item else option(add=patch_item["add"])
+    refused(capsys, house, tmp_path, proposal(o, option("opt-b", add=[WEST_CABINET])), text)
+
+
+def test_other_room_ids_count_as_taken(capsys, house, tmp_path):
+    dining_item = yamlio.load(house / "rooms/dining.yaml")["fixtures"][0]["id"] if yamlio.load(house / "rooms/dining.yaml").get("fixtures") \
+        else yamlio.load(house / "rooms/dining.yaml")["objects"][0]["id"]
+    refused(capsys, house, tmp_path, proposal(option(add=[dict(AISLE_CABINET, id=dining_item)]), option("opt-b", add=[WEST_CABINET])),
+            "already used in the house")
+
+
+def test_an_item_of_another_room_cannot_be_removed(capsys, house, tmp_path):
+    d = yamlio.load(house / "rooms/dining.yaml")
+    other = (d.get("fixtures") or d.get("objects"))[0]["id"]
+    refused(capsys, house, tmp_path, proposal(option(remove=[other]), option("opt-b", add=[WEST_CABINET])), "isn't a fixture or object")
+
+
+def test_restores_the_file_byte_for_byte_when_the_edit_fails_validation(capsys, house, tmp_path):
+    too_far = dict(WEST_CABINET, id="kitchen-base-far", offset=500)
+    refused(capsys, house, tmp_path, proposal(option(add=[too_far]), option("opt-b", add=[AISLE_CABINET])), "fails validation")
+
+
+def test_restores_even_when_the_rules_check_blows_up(capsys, house, tmp_path, monkeypatch):
+    before = (house / "rooms/kitchen.yaml").read_bytes()
+    calls = []
+    real = sc.snapshot
+
+    def flaky(model, rooms=None):
+        calls.append(1)
+        if len(calls) == 2:                                # the after-edit snapshot
+            raise sc.DataError("boom")
+        return real(model, rooms)
+    monkeypatch.setattr(sc, "snapshot", flaky)
+    rc, _, err = apply(capsys, house, tmp_path, proposal())
+    assert rc == 2 and "boom" in err
+    assert (house / "rooms/kitchen.yaml").read_bytes() == before
+
+
+def test_refuses_a_model_that_already_has_errors(capsys, house, tmp_path):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["walls"].pop())
+    before = (house / "rooms/kitchen.yaml").read_bytes()
+    rc, _, err = apply(capsys, house, tmp_path, proposal())
+    assert rc == 2 and "before the edit" in err
+    assert (house / "rooms/kitchen.yaml").read_bytes() == before
+
+
+def test_argparse_problems_exit_2_in_one_line(capsys):
+    with pytest.raises(SystemExit) as e:
+        sc.main(["apply"])
+    assert e.value.code == 2 and capsys.readouterr().err.startswith("scenario: ")
+
+
+def test_internal_errors_are_one_line(capsys, house, tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "cmd_check", lambda a: 1 / 0)
+    rc, _, err = run(capsys, "check", house)
+    assert rc == 2 and "internal error: ZeroDivisionError" in err and err.count("\n") == 1
+
+
+# --------------------------------------------------------------------------- apply: stamping and output
+
+def test_added_item_is_stamped_as_a_proposal(capsys, house, tmp_path):
+    rc, out, err = apply(capsys, house, tmp_path, proposal())
+    assert rc == 0 and err == ""
+    added = item(house, "kitchen-base-w1")
+    assert added["prov"] == {"src": "proposal", "date": yamlio.load("d: 2026-12-11")["d"], "conf": "L", "note": "opt-a"}
+    assert "list" not in added
+    assert out.startswith("applied opt-a to room kitchen; 1 added, 0 removed, 0 changed")
+    assert "# re-check against base before this edit" in out and "Left and right mean" in out
+
+
+def test_added_object_goes_to_the_objects_list(capsys, house, tmp_path):
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    apply(capsys, house, tmp_path, proposal(option(add=[stool]), option("opt-b", add=[WEST_CABINET])))
+    assert any(o["id"] == "kitchen-stool-3" and o["prov"]["src"] == "proposal" for o in kitchen(house)["objects"])
+    assert all(f["id"] != "kitchen-stool-3" for f in kitchen(house)["fixtures"])
+
+
+def test_added_item_creates_a_missing_list(capsys, house, tmp_path):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: d.pop("objects"))
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    rc, *_ = apply(capsys, house, tmp_path, proposal(option(add=[stool]), option("opt-b", add=[WEST_CABINET])))
+    assert rc == 0 and [o["id"] for o in kitchen(house)["objects"]] == ["kitchen-stool-3"]
+
+
+def test_changed_numbers_become_measured_values(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"width": 36, "depth": 21}}]
+    rc, *_ = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))
+    assert rc == 0
+    cab = item(house, "kitchen-base-n1")
+    for field, v in (("width", 36), ("depth", 21)):
+        assert cab[field]["v"] == v and cab[field]["src"] == "proposal" and cab[field]["conf"] == "L" and cab[field]["note"] == "opt-a"
+    assert "prov" not in cab                                   # a number carries its own provenance: the item keeps its default
+    assert cab["height"] == 36                                 # untouched fields stay plain
+
+
+def test_changed_position_moves_provenance_to_the_item_and_keeps_the_old_one_in_the_note(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-island", "set": {"position": [72, 62], "rotation": 0}}]
+    apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))
+    isl = item(house, "kitchen-island")
+    assert isl["position"] == [72, 62]
+    assert isl["prov"]["src"] == "proposal" and isl["prov"]["note"] == "opt-a; was scan ev-scan-sample 2026-01-10 M"
+    assert isl["prov"]["conf"] == "L"
+
+
+def test_changed_wall_and_zone_stamp_the_item(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-stool-1", "set": {"zone": "kitchen-cook"}}, {"id": "kitchen-base-e1", "set": {"wall": "kitchen-w2"}}]
+    rc, *_ = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))
+    assert rc == 0
+    for iid in ("kitchen-stool-1", "kitchen-base-e1"):
+        assert item(house, iid)["prov"]["src"] == "proposal"
+
+
+def test_a_second_edit_notes_the_proposal_it_replaced(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-island", "set": {"position": [72, 62]}}]
+    apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))
+    ch2 = [{"id": "kitchen-island", "set": {"position": [72, 64]}}]
+    apply(capsys, house, tmp_path, proposal(option("opt-c", change=ch2), option("opt-b", add=[WEST_CABINET])), "opt-c")
+    assert item(house, "kitchen-island")["prov"]["note"] == "opt-c; was proposal 2026-12-11 L"
+
+
+def test_an_item_without_its_own_prov_notes_the_room_provenance(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-island", "set": {"rotation": 0.0}}]
+    apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))
+    assert "was scan ev-scan-sample 2026-01-10 M" in item(house, "kitchen-island")["prov"]["note"]
+
+
+def test_overhang_sides_become_measured_values(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-island", "set": {"overhang": {"s": 12}}}]
+    rc, *_ = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))
+    assert rc == 0
+    s = item(house, "kitchen-island")["overhang"]["s"]
+    assert s["v"] == 12 and s["src"] == "proposal"
+
+
+def test_remove_deletes_the_item(capsys, house, tmp_path):
+    rc, out, _ = apply(capsys, house, tmp_path, proposal(option(remove=["kitchen-stool-2"]), option("opt-b", add=[WEST_CABINET])))
+    assert rc == 0 and [o["id"] for o in kitchen(house)["objects"]] == ["kitchen-stool-1"]
+    assert "0 added, 1 removed, 0 changed" in out
+
+
+def test_every_planned_edit_has_src_proposal_inside_its_item(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"width": 36}}, {"id": "kitchen-island", "set": {"position": [72, 62]}}]
+    apply(capsys, house, tmp_path, proposal(option(add=[WEST_CABINET], change=ch), option("opt-b", add=[AISLE_CABINET])))
+    for iid in ("kitchen-base-w1", "kitchen-base-n1", "kitchen-island"):
+        assert sc.has_proposal(item(house, iid)), iid
+
+
+def test_output_keeps_the_rest_of_the_model_intact(capsys, house, tmp_path):
+    before = kitchen(house)
+    apply(capsys, house, tmp_path, proposal())
+    after = kitchen(house)
+    assert after["walls"] == before["walls"] and after["polygon"] == before["polygon"] and after["zones"] == before["zones"]
+    assert after["fixtures"][:-1] == before["fixtures"]
+    assert sc.validation_errors(house) == []
+
+
+def test_dry_run_writes_nothing_and_reports(capsys, house, tmp_path):
+    before = {p: p.read_bytes() for p in house.rglob("*") if p.is_file()}
+    rc, out, _ = apply(capsys, house, tmp_path, proposal(), "opt-b", "--dry-run")
+    assert rc == 0 and out.startswith("dry run: nothing written") and "ERROR KIT-" in out
+    assert {p: p.read_bytes() for p in house.rglob("*") if p.is_file()} == before
+
+
+def test_dry_run_still_refuses_a_bad_patch(capsys, house, tmp_path):
+    rc, _, err = apply(capsys, house, tmp_path, proposal(option(remove=["kitchen-ghost"]), option("opt-b", add=[WEST_CABINET])), "opt-a", "--dry-run")
+    assert rc == 2 and "kitchen-ghost" in err
+
+
+# --------------------------------------------------------------------------- git
+
+GIT_ID = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+
+def git(cwd, *args):
+    p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env={**os.environ, **GIT_ID})
+    assert p.returncode == 0, p.stderr
+    return p.stdout.strip()
+
+
+@pytest.fixture
+def repo(house):
+    git(house, "init", "-q", "-b", "main")
+    git(house, "add", "-A")
+    git(house, "commit", "-q", "-m", "base")
+    return house
+
+
+def test_apply_refuses_a_checkout_on_main(capsys, repo, tmp_path):
+    refused(capsys, repo, tmp_path, proposal(), "refusing to apply on the main branch")
+
+
+def test_apply_works_on_a_scenario_branch_and_dry_run_is_fine_on_main(capsys, repo, tmp_path):
+    rc, out, _ = apply(capsys, repo, tmp_path, proposal(), "opt-a", "--dry-run")
+    assert rc == 0
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    rc, out, _ = apply(capsys, repo, tmp_path, proposal())
+    assert rc == 0 and "applied opt-a" in out
+
+
+def test_a_detached_head_is_not_main(capsys, repo, tmp_path):
+    git(repo, "checkout", "-q", "--detach")
+    assert apply(capsys, repo, tmp_path, proposal())[0] == 0
+
+
+def test_apply_does_not_write_a_scenario_file(capsys, repo, tmp_path):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    apply(capsys, repo, tmp_path, proposal())
+    assert not (repo / "scenarios").exists()
+
+
+def commit_scenario(capsys, repo, tmp_path, oid="opt-a"):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    assert apply(capsys, repo, tmp_path, proposal(), oid)[0] == 0
+    git(repo, "commit", "-q", "-am", "apply")
+
+
+def test_default_base_is_the_merge_base_with_main(capsys, repo, tmp_path):
+    commit_scenario(capsys, repo, tmp_path, "opt-b")
+    short = git(repo, "rev-parse", "--short=7", "main")
+    rc, out, err = run(capsys, "check", repo)
+    assert rc == 1 and err == ""
+    first = out.splitlines()[0]
+    assert short in first and "merge base with main" in first and "new" in first
+    assert "(planned)" in out
+
+
+def test_default_base_follows_a_main_that_moved_on(capsys, repo, tmp_path):
+    commit_scenario(capsys, repo, tmp_path, "opt-b")
+    git(repo, "checkout", "-q", "main")
+    (repo / "NOTES.txt").write_text("later work on main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "later")
+    git(repo, "checkout", "-q", "scenario/sc-test-a")
+    short = git(repo, "merge-base", "HEAD", "main")[:7]
+    _, out, _ = run(capsys, "check", repo)
+    assert short in out.splitlines()[0]
+
+
+def test_scenario_file_base_wins_over_the_merge_base(capsys, repo, tmp_path):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test.yaml").write_text(f"id: sc-test\nroom: kitchen\nbase: {base}\n")
+    apply(capsys, repo, tmp_path, proposal())
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "scenario")
+    # the file is named for the longest match first: sc-test-a has none, so the suffix is stripped to sc-test
+    rc, out, err = run(capsys, "check", repo)
+    assert err == "" and f"{base[:7]}, scenario file" in out.splitlines()[0]
+
+
+def test_longest_scenario_file_name_wins(repo, tmp_path):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test.yaml").write_text("id: sc-test\nbase: 0000000000000000000000000000000000000000\n")
+    (repo / "scenarios/sc-test-a.yaml").write_text(f"id: sc-test-a\nbase: {base}\n")
+    assert sc.scenario_base(repo, "scenario/sc-test-a") == (base, "sc-test-a.yaml")
+
+
+def test_a_scenario_file_without_a_base_falls_through_to_the_merge_base(capsys, repo):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nroom: kitchen\n")
+    _, out, _ = run(capsys, "check", repo)
+    assert "merge base with main" in out.splitlines()[0]
+
+
+def test_a_scenario_base_that_is_not_in_git_is_a_usage_error(capsys, repo):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nbase: deadbeefdeadbeef\n")
+    rc, _, err = run(capsys, "check", repo)
+    assert rc == 2 and "base commit deadbeefdeadbeef not found" in err and err.count("\n") == 1
+
+
+def test_an_unreadable_scenario_file_is_a_usage_error(capsys, repo):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test-a.yaml").write_text("a: [unclosed\n")
+    rc, _, err = run(capsys, "check", repo)
+    assert rc == 2 and "can't read it" in err
+
+
+def test_a_non_scenario_branch_uses_the_merge_base(capsys, repo):
+    git(repo, "checkout", "-q", "-b", "other")
+    _, out, _ = run(capsys, "check", repo)
+    assert "merge base with main" in out.splitlines()[0]
+
+
+def test_no_main_and_no_scenario_file_asks_for_base(capsys, repo):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    git(repo, "branch", "-q", "-m", "main", "trunk")                       # no branch called main
+    rc, _, err = run(capsys, "check", repo)
+    assert rc == 2 and "pass --base" in err and err.count("\n") == 1
+
+
+def test_base_as_a_git_ref(capsys, repo, tmp_path):
+    commit_scenario(capsys, repo, tmp_path, "opt-b")
+    rc, out, _ = run(capsys, "check", repo, "--base", "main")
+    assert rc == 1 and "--base main" in out.splitlines()[0] and "ERROR KIT-" in out
+    rc, out2, _ = run(capsys, "check", repo, "--base", "HEAD")                   # a scenario against itself
+    assert "0 new, 0 gone, 0 changed" in out2.splitlines()[0]
+
+
+def test_base_that_is_neither_folder_nor_ref(capsys, repo):
+    rc, _, err = run(capsys, "check", repo, "--base", "no-such-ref")
+    assert rc == 2 and "not a folder or a git ref" in err
+
+
+def test_base_ref_without_git(capsys, house):
+    rc, _, err = run(capsys, "check", house, "--base", "main")
+    assert rc == 2 and "isn't in a git work tree" in err
+
+
+def test_a_model_in_a_subfolder_of_the_repo(capsys, tmp_path, house):
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    git(tmp_path, "checkout", "-q", "-b", "scenario/x")
+    apply(capsys, house, tmp_path / "..", proposal())
+    rc, out, err = run(capsys, "check", house)
+    assert err == "" and "merge base with main" in out.splitlines()[0] and " 1 new" in out.splitlines()[0]
+
+
+# --------------------------------------------------------------------------- check
+
+def scenario_copy(capsys, house, tmp_path, oid):
+    """(scenario dir, base dir): the sample house, and a copy with one option applied."""
+    scen = tmp_path / "scenario"
+    import shutil
+    shutil.copytree(house, scen)
+    assert apply(capsys, scen, tmp_path, proposal(), oid)[0] == 0
+    return scen, house
+
+
+def test_check_needs_a_base_outside_git(capsys, house):
+    rc, out, err = run(capsys, "check", house)
+    assert rc == 2 and out == "" and "pass --base" in err and err.count("\n") == 1
+
+
+def test_check_missing_model(capsys, tmp_path):
+    rc, _, err = run(capsys, "check", tmp_path / "none", "--base", tmp_path)
+    assert rc == 2 and "model folder not found" in err
+
+
+def test_check_a_scenario_with_a_new_error_exits_1(capsys, house, tmp_path):
+    scen, base = scenario_copy(capsys, house, tmp_path, "opt-b")
+    rc, out, err = run(capsys, "check", scen, "--base", base)
+    assert rc == 1 and err == ""
+    lines = out.splitlines()
+    assert lines[0].startswith("# re-check against base directory") and "the scenario has 3 error(s)" in lines[0]
+    assert lines.index("NEW") < lines.index("GONE") and "CHANGED" not in lines
+    new = lines[lines.index("NEW") + 1: lines.index("GONE")]
+    assert [l.split()[0] for l in new] == ["ERROR", "ERROR", "ERROR", "WARN"]                # worst first
+    assert all(l.endswith("(planned)") for l in new[:3]) and not new[3].endswith("(planned)")
+    assert lines[-1] == "# Left and right mean as you face the wall from inside the room."
+    assert out.count("Left and right mean") == 1
+
+
+def test_check_a_scenario_without_errors_exits_0(capsys, house, tmp_path):
+    scen, base = scenario_copy(capsys, house, tmp_path, "opt-a")
+    rc, out, _ = run(capsys, "check", scen, "--base", base)
+    assert rc == 0 and "the scenario has 0 error(s)" in out.splitlines()[0]
+
+
+def test_check_an_unchanged_model_reports_only_the_summary(capsys, house):
+    rc, out, _ = run(capsys, "check", house, "--base", SAMPLE)
+    assert rc == 0 and "0 new, 0 gone, 0 changed" in out and "NEW" not in out.splitlines() and out.count("\n") == 2
+
+
+def test_check_json_is_a_list_of_room_objects(capsys, house, tmp_path):
+    scen, base = scenario_copy(capsys, house, tmp_path, "opt-b")
+    rc, out, _ = run(capsys, "check", scen, "--base", base, "--format", "json")
+    data = json.loads(out)
+    assert rc == 1 and [r["room"] for r in data] == ["dining", "kitchen"]
+    k = data[1]
+    assert set(k) == {"room", "new", "gone", "changed", "unchanged"}
+    errors = [f for f in k["new"] if f["severity"] == "ERROR"]
+    assert errors and all(f["planned"] and "kitchen-base-aisle" in f["entities"] for f in errors if f["rule"] == "KIT-01")
+    assert any(not f["planned"] for f in k["new"])
+    assert data[0]["new"] == [] and data[0]["unchanged"] == 0
+
+
+def test_check_one_room_only(capsys, house, tmp_path):
+    scen, base = scenario_copy(capsys, house, tmp_path, "opt-b")
+    rc, out, _ = run(capsys, "check", scen, "--base", base, "--room", "dining", "--format", "json")
+    assert rc == 0 and [r["room"] for r in json.loads(out)] == ["dining"]
+    rc, _, err = run(capsys, "check", scen, "--base", base, "--room", "garage")
+    assert rc == 2 and "garage" in err
+
+
+def test_check_with_several_rooms_labels_them_in_text(capsys, house, tmp_path):
+    scen, base = scenario_copy(capsys, house, tmp_path, "opt-b")
+    _, out, _ = run(capsys, "check", scen, "--base", base)
+    assert "# room: kitchen" in out and "# room: dining" not in out                       # no changes in dining
+
+
+def test_check_refuses_a_scenario_that_does_not_validate(capsys, house, tmp_path):
+    scen, base = scenario_copy(capsys, house, tmp_path, "opt-a")
+    edit_yaml(scen / "rooms/kitchen.yaml", lambda d: d["walls"].pop())
+    rc, _, err = run(capsys, "check", scen, "--base", base)
+    assert rc == 2 and "the scenario model has" in err and err.count("\n") == 1
+
+
+def test_check_refuses_a_base_that_does_not_validate(capsys, house, tmp_path):
+    scen, base = scenario_copy(capsys, house, tmp_path, "opt-a")
+    bad = tmp_path / "badbase"
+    import shutil
+    shutil.copytree(base, bad)
+    edit_yaml(bad / "rooms/kitchen.yaml", lambda d: d["walls"].pop())
+    rc, _, err = run(capsys, "check", scen, "--base", bad)
+    assert rc == 2 and "the base model has" in err
+
+
+def test_a_planned_move_changes_the_confidence_of_an_unchanged_aisle(capsys, house, tmp_path):
+    """Moving the island 1 in north leaves the east aisle at 40 in, but its geometry is now a proposal (confidence L)."""
+    ch = [{"id": "kitchen-island", "set": {"position": [72, 61]}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    _, out, _ = run(capsys, "check", house, "--base", SAMPLE, "--format", "json")
+    k = json.loads(out)[1]
+    assert len(k["changed"]) == 1 and k["new"] == [] and k["gone"] == []
+    c = k["changed"][0]
+    assert c["before"]["values"]["confidence"] == "M" and c["after"]["values"]["confidence"] == "L" and c["after"]["planned"]
+    _, text, _ = run(capsys, "check", house, "--base", SAMPLE)
+    assert "[confidence M -> L]" in text and "(planned)" in text
+
+
+# --------------------------------------------------------------------------- matching and pairing (no checker involved)
+
+def f(sev="WARN", rule="KIT-01", detail="d", entities=("a", "b"), **values):
+    return {"severity": sev, "rule": rule, "detail": detail, "entities": list(entities), "values": values, "source": ""}
+
+
+def snap(findings, planned=()):
+    return sc.Snapshot({"kitchen": {"room": "kitchen", "findings": findings, "summary": {"errors": sum(x["severity"] == "ERROR" for x in findings)}}},
+                       {"kitchen": set(planned)})
+
+
+def diff(base, scen, planned=()):
+    return sc.compare(snap(base), snap(scen, planned))[0]
+
+
+def test_same_key_same_text_is_unchanged():
+    d = diff([f()], [f()])
+    assert (d["new"], d["gone"], d["changed"], d["unchanged"]) == ([], [], [], 1)
+
+
+def test_key_ignores_entity_order():
+    d = diff([f(entities=("a", "b"))], [f(entities=("b", "a"))])
+    assert d["unchanged"] == 1 and not d["new"]
+
+
+def test_different_rule_or_entities_or_target_do_not_match():
+    for other in (f(rule="KIT-02"), f(entities=("a", "c")), f(target="x")):
+        d = diff([f()], [other])
+        assert len(d["new"]) == 1 and len(d["gone"]) == 1 and d["unchanged"] == 0
+
+
+def test_severity_change_is_a_change():
+    d = diff([f("WARN")], [f("ERROR")])
+    assert len(d["changed"]) == 1 and d["changed"][0]["before"]["severity"] == "WARN" and d["changed"][0]["after"]["severity"] == "ERROR"
+
+
+def test_value_change_is_a_change_even_with_the_same_severity():
+    d = diff([f(width=40.0)], [f(width=39.0, detail="d2")])
+    assert len(d["changed"]) == 1 and d["unchanged"] == 0
+
+
+def test_text_only_difference_with_equal_values_is_unchanged():
+    d = diff([f(detail="x", width=40.0)], [f(detail="y", width=40.0)])
+    assert d["unchanged"] == 1 and not d["changed"]
+
+
+def test_identical_text_pairs_first_then_the_rest_in_order():
+    base = [f(detail="one", n=1), f(detail="two", n=2), f(detail="three", n=3)]
+    scen = [f(detail="three", n=3), f(detail="zzz", n=9), f(detail="one", n=1)]
+    d = diff(base, scen)
+    assert d["unchanged"] == 2                                  # one and three paired by text
+    assert [(c["before"]["detail"], c["after"]["detail"]) for c in d["changed"]] == [("two", "zzz")]
+
+
+def test_more_findings_on_a_key_are_new_and_fewer_are_gone():
+    d = diff([f(detail="a")], [f(detail="a"), f(detail="b")])
+    assert [x["detail"] for x in d["new"]] == ["b"] and d["unchanged"] == 1
+    d = diff([f(detail="a"), f(detail="b")], [f(detail="a")])
+    assert [x["detail"] for x in d["gone"]] == ["b"]
+
+
+def test_new_findings_are_worst_first_then_by_rule():
+    d = diff([], [f("INFO", "GEOM-01"), f("ERROR", "KIT-13", entities=("x",)), f("WARN", "KIT-01", entities=("y",)), f("ERROR", "KIT-01", entities=("z",))])
+    assert [(x["severity"], x["rule"]) for x in d["new"]] == [("ERROR", "KIT-01"), ("ERROR", "KIT-13"), ("WARN", "KIT-01"), ("INFO", "GEOM-01")]
+
+
+def test_planned_flag_comes_from_the_scenarios_planned_items():
+    d = diff([], [f(entities=("p", "q")), f(entities=("q", "r"))], planned={"p"})
+    assert [x["planned"] for x in d["new"]] == [True, False]
+
+
+def test_a_room_missing_from_the_base_is_all_new():
+    base = sc.Snapshot({}, {})
+    d = sc.compare(base, snap([f()]))[0]
+    assert len(d["new"]) == 1 and d["gone"] == []
+
+
+def test_text_for_changed_and_gone_groups():
+    d = sc.compare(snap([f("WARN", detail="old"), f("INFO", "GEOM-01", entities=("g",), detail="bye")]),
+                   snap([f("ERROR", detail="new")], planned={"a"}))
+    text = sc.render_text(d, "abc1234, scenario file", 1)
+    lines = text.splitlines()
+    assert lines[0] == "# re-check against base abc1234, scenario file: 0 new, 1 gone, 1 changed, 0 unchanged; the scenario has 1 error(s)"
+    assert lines[1:5] == ["GONE", "INFO GEOM-01: bye", "CHANGED", "WARN KIT-01: old"]
+    assert lines[5] == "  -> ERROR KIT-01: new (planned)"

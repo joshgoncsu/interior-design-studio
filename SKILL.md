@@ -60,7 +60,7 @@ After every scan import, run the scan review (CAP-52, SPEC §6.2): `scripts/scan
 
 ## Changing the model
 
-1. Helper models return JSON proposals (see `agents/`). Validate each against its output schema in `schema/agents/`. The layout-drafter's schema arrives in Phase 3 with the rules checker.
+1. Helper models return JSON proposals (see `agents/`). Validate each against its output schema in `schema/agents/`. The layout-drafter's is `schema/agents/layout-drafter.output.schema.json`; lint it with `scripts/scenario.py apply ... --dry-run`.
 2. Merge by precedence: **tape (H) > scan > dated document > photo estimate (L) > assumed** (SPEC §4.4). Scans start at M and are promoted to H only for a scanning app that the bake-off shows is within ±1 in. Owner statements rank with dated documents. A derived value takes the lowest confidence of its inputs.
 3. A conflict larger than ±1 in goes to the owner as a question card. Never overwrite it silently.
 4. Run `scripts/validate.py` on the data repo. **Never commit with an ERROR.**
@@ -105,6 +105,12 @@ As-built policy: only a planned item (`src: proposal` anywhere inside it: its pr
 
 Missing door swings and appliance door data come up in the capture checklist (after scan-review items). The owner's answer goes in the room file, in the opening's `swing` block or the fixture's `door` block, never in a tape session; `validate.py` rejects a measurement targeting `.swing` or `.door`. `--format json` is always a list of room objects. Findings name things by structured, unique names (no IDs or scanner labels, no commas inside a name, landmarks on the item's own wall); a GEOM-01 double count ("probably counted one unit twice", or "N times" for three or more) asks the owner to check whether one unit stands there, not to tape; left and right in any name are as you face the wall from inside the room (the text output says so once); a CIRC-01 line states the width against what the doors on the strictest route allow and counts the other routes.
 
+## Scenarios (Phase 3 part 2, SPEC §8.4)
+
+A scenario is a data-repo branch `scenario/<id>` cut from `main` (one branch per option: `scenario/<id>-<option suffix>`); its brief is `scenarios/<id>.yaml` (`{id, room, title, brief, status, date}`, plus `option`, `base`, `applied` on the branch). `main` never holds planned items. You write the scenario file; the script never does.
+- `python scripts/scenario.py apply <model> --proposal <json> --option <id> [--date D] [--dry-run]`: all or nothing (one line and exit 2 on any problem, file restored byte for byte). Added items get `prov: {src: proposal, ..., conf: L, note: <option>}`; changed numbers become measured values with that provenance; a changed position, rotation, wall or zone moves the item's `prov` to `proposal` with the old one in its `note`. Refuses a checkout on `main`. Ends with the re-check report.
+- `python scripts/scenario.py check <model> [--base <dir or git ref>] [--room <id>] [--format text|json]`: new, gone and changed findings against the base (default: the `base:` commit in the branch's `scenarios/<id>.yaml`, else the merge base with `main`; the summary line says which). Items planned by the option are marked "(planned)". Exit 0 with no ERROR in the scenario, 1 with one, 2 for a usage or data problem. Present an option with its new findings worst first, each citing its rule ID, and judge it with `docs/rubrics/layout-review.md`.
+
 ## Running tests (SPEC §11.2)
 Run only what a change needs; CI runs the rest.
 - **Every commit:** the pre-commit hook runs the privacy guard, `python scripts/validate.py sample-house`, and `python scripts/test_select.py --level commit --base HEAD --run` (the tests mapped to the files in that commit; docs-only commits select none). `IDS_SKIP_TESTS=1 git commit ...` skips the tests (only the value `1` does), never the guard or the validator. The hook tests the working tree, not the staged snapshot, and later hooks don't re-test a commit made with `IDS_SKIP_TESTS=1` or `--no-verify`; CI runs everything.
@@ -121,8 +127,8 @@ Run only what a change needs; CI runs the rest.
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
 | `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review [--mesh <evidence-id>]` | Phase 1 |
-| `check [<scenario>]` | Run `scripts/validate.py <model>`, then `scripts/check_rules.py <model> [--room <id>]` on the data repo's model, or on a scenario's checkout of it, and report the findings grouped by severity (ERROR, WARN, INFO, SKIP), each with its rule ID. See "Checking the rules" below | Phase 3 |
-| `propose <room>` | Draft layout options, run checks, send to the reviewer, then present | Phase 3 |
+| `check [<scenario>]` | Run `scripts/validate.py <model>`, then `scripts/check_rules.py <model> [--room <id>]` on the data repo's model and report the findings grouped by severity (ERROR, WARN, INFO, SKIP), each with its rule ID (see "Checking the rules"). With a scenario, check out its branch and run `scripts/scenario.py check <model>` instead: new, gone and changed findings against its base | Phase 3 |
+| `propose <room>` | Write the brief, have the `layout-drafter` return 2–3 options, lint (`--dry-run`), apply each on its own branch, re-check, send each to the reviewer, then present, worst new findings first, each with its rule ID (see "Scenarios") | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |
 | `sync` | Pull viewer feedback into the decision log | Phase 4 |
 

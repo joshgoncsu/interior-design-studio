@@ -43,6 +43,8 @@ def test_gt16_cabinet_in_the_island_aisle_gives_a_new_error_naming_it(capsys, ho
     assert rc == 1 and errors
     assert all(f["planned"] for f in errors)
     assert any("kitchen-base-aisle" in f["entities"] and f["rule"] == "KIT-01" for f in errors)
+    # the oven-door aisle line is the same finding as before (its tape target comes and goes): it is not new
+    assert len(kitchen["new"]) == 3 and kitchen["gone"] == [] and kitchen["changed"] == [] and kitchen["unchanged"] == 5
 
 
 def test_gt16_counter_along_a_free_wall_gives_no_new_error(capsys, house, tmp_path):

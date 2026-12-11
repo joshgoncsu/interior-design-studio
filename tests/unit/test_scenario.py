@@ -512,10 +512,9 @@ def test_check_a_scenario_with_a_new_error_exits_1(capsys, house, tmp_path):
     assert rc == 1 and err == ""
     lines = out.splitlines()
     assert lines[0].startswith("# re-check against base directory") and "the scenario has 3 error(s)" in lines[0]
-    assert lines.index("NEW") < lines.index("GONE") and "CHANGED" not in lines
-    new = lines[lines.index("NEW") + 1: lines.index("GONE")]
-    assert [l.split()[0] for l in new] == ["ERROR", "ERROR", "ERROR", "WARN"]                # worst first
-    assert all(l.endswith("(planned)") for l in new[:3]) and not new[3].endswith("(planned)")
+    assert "GONE" not in lines and "CHANGED" not in lines and "3 new, 0 gone, 0 changed, 5 unchanged" in lines[0]
+    new = lines[lines.index("NEW") + 1: -1]
+    assert [l.split()[0] for l in new] == ["ERROR", "ERROR", "ERROR"] and all(l.endswith("(planned)") for l in new)
     assert lines[-1] == "# Left and right mean as you face the wall from inside the room."
     assert out.count("Left and right mean") == 1
 
@@ -540,7 +539,7 @@ def test_check_json_is_a_list_of_room_objects(capsys, house, tmp_path):
     assert set(k) == {"room", "new", "gone", "changed", "unchanged"}
     errors = [f for f in k["new"] if f["severity"] == "ERROR"]
     assert errors and all(f["planned"] and "kitchen-base-aisle" in f["entities"] for f in errors if f["rule"] == "KIT-01")
-    assert any(not f["planned"] for f in k["new"])
+    assert len(k["new"]) == 3 and k["gone"] == [] and k["unchanged"] == 5
     assert data[0]["new"] == [] and data[0]["unchanged"] == 0
 
 
@@ -614,7 +613,7 @@ def test_key_ignores_entity_order():
 
 
 def test_different_rule_or_entities_or_target_do_not_match():
-    for other in (f(rule="KIT-02"), f(entities=("a", "c")), f(target="x")):
+    for other in (f(rule="KIT-02"), f(entities=("a", "c"))):
         d = diff([f()], [other])
         assert len(d["new"]) == 1 and len(d["gone"]) == 1 and d["unchanged"] == 0
 
@@ -865,3 +864,30 @@ def test_offset_can_be_changed_and_becomes_a_measured_value(capsys, house, tmp_p
     cab = item(house, "kitchen-base-n1")
     assert rc == 0 and cab["offset"]["v"] == 25 and cab["offset"]["src"] == "proposal"
     refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"offset": 3}}]), option("opt-b", add=[WEST_CABINET])), "has no field offset")
+
+
+def test_a_target_that_comes_or_goes_does_not_make_a_finding_new_and_gone():
+    d = diff([f(detail="x")], [f(detail="x", target="kitchen:island-east-aisle")])
+    assert (d["new"], d["gone"], d["changed"], d["unchanged"]) == ([], [], [], 1)
+    d = diff([f(detail="x", target="t")], [f(detail="y")])
+    assert d["unchanged"] == 1 and not d["new"] and not d["gone"]
+
+
+def test_leftovers_pair_by_rule_and_items_with_identical_text_first():
+    base = [f(detail="a", target="t1"), f(detail="b", target="t2")]
+    scen = [f(detail="b"), f(detail="a", n=1)]
+    d = diff(base, scen)
+    assert d["unchanged"] == 1 and len(d["changed"]) == 1 and d["changed"][0]["before"]["detail"] == "a"
+
+
+def test_a_leftover_with_a_different_severity_is_changed_not_new():
+    d = diff([f("WARN", target="t")], [f("ERROR")])
+    assert len(d["changed"]) == 1 and d["new"] == [] and d["gone"] == []
+
+
+def test_gone_and_changed_before_carry_the_base_models_planned_flag():
+    base = sc.Snapshot({"kitchen": {"room": "kitchen", "findings": [f(entities=("p",), detail="a"), f(rule="KIT-02", entities=("p",), detail="g")],
+                                    "summary": {"errors": 0}}}, {"kitchen": {"p"}})
+    scen = sc.Snapshot({"kitchen": {"room": "kitchen", "findings": [f("ERROR", entities=("p",), detail="a")], "summary": {"errors": 1}}}, {"kitchen": set()})
+    d = sc.compare(base, scen)[0]
+    assert d["gone"][0]["planned"] is True and d["changed"][0]["before"]["planned"] is True and d["changed"][0]["after"]["planned"] is False

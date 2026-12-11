@@ -173,6 +173,24 @@ def sev_order(f: dict) -> tuple:
     return (SEVERITIES.index(f["severity"]), f["rule"], f["detail"])
 
 
+def pair_up(bl: list[dict], sl: list[dict]) -> tuple[list[tuple[dict, dict]], list[dict], list[dict]]:
+    """Pair base and scenario findings: identical text first, then the rest in order. Returns (pairs, base left over,
+    scenario left over)."""
+    bl, sl = list(bl), list(sl)
+    pairs = []
+    for s in list(sl):
+        match = next((b for b in bl if b["detail"] == s["detail"]), None)
+        if match is not None:
+            bl.remove(match)
+            sl.remove(s)
+            pairs.append((match, s))
+    for b, s in zip(list(bl), list(sl)):
+        bl.remove(b)
+        sl.remove(s)
+        pairs.append((b, s))
+    return pairs, bl, sl
+
+
 def compare(base: Snapshot, scen: Snapshot, rooms: list[str] | None = None) -> list[dict]:
     out = []
     for rid in rooms or list(scen.results):
@@ -187,27 +205,31 @@ def compare(base: Snapshot, scen: Snapshot, rooms: list[str] | None = None) -> l
 
         def mark(f: dict, planned: set[str]) -> dict:
             return {**f, "planned": bool(planned & set(f["entities"]))}
-        new, gone, changed, same = [], [], [], 0
+        pairs, left_b, left_s = [], [], []
         for bl, sl in groups.values():
-            bl, sl = list(bl), list(sl)
-            pairs = []
-            for s in list(sl):                                  # identical text first
-                match = next((b for b in bl if b["detail"] == s["detail"]), None)
-                if match is not None:
-                    bl.remove(match)
-                    sl.remove(s)
-                    pairs.append((match, s))
-            for b, s in zip(list(bl), list(sl)):                # then the rest, in order
-                bl.remove(b)
-                sl.remove(s)
-                pairs.append((b, s))
-            new += [mark(s, s_planned) for s in sl]
-            gone += [mark(b, b_planned) for b in bl]
-            for b, s in pairs:
-                if b["severity"] != s["severity"] or b["values"] != s["values"]:
-                    changed.append({"before": mark(b, b_planned), "after": mark(s, s_planned)})
-                else:
-                    same += 1
+            p, lb, ls = pair_up(bl, sl)
+            pairs += p
+            left_b += lb
+            left_s += ls
+        # a `target` can come and go with the tape facing rule: pair what is left by rule and items alone
+        loose: dict[tuple, tuple[list, list]] = {}
+        for f in left_b:
+            loose.setdefault((f["rule"], tuple(sorted(f["entities"]))), ([], []))[0].append(f)
+        for f in left_s:
+            loose.setdefault((f["rule"], tuple(sorted(f["entities"]))), ([], []))[1].append(f)
+        new, gone = [], []
+        for bl, sl in loose.values():
+            p, lb, ls = pair_up(bl, sl)
+            pairs += p
+            gone += [mark(b, b_planned) for b in lb]
+            new += [mark(s, s_planned) for s in ls]
+        changed, same = [], 0
+        for b, s in pairs:
+            if b["severity"] != s["severity"] or {k: v for k, v in b["values"].items() if k != "target"} != \
+                    {k: v for k, v in s["values"].items() if k != "target"}:
+                changed.append({"before": mark(b, b_planned), "after": mark(s, s_planned)})
+            else:
+                same += 1
         new.sort(key=sev_order)
         gone.sort(key=sev_order)
         changed.sort(key=lambda c: sev_order(c["after"]))

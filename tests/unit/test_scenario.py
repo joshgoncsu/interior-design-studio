@@ -847,3 +847,21 @@ def test_adding_one_fixture_to_a_700_line_room_adds_only_that_item(tmp_path):
     diff = [ln for ln in difflib.unified_diff(text.splitlines(True), new.splitlines(True), n=0) if not ln.startswith(("---", "+++", "@@"))]
     assert all(ln.startswith("+") for ln in diff) and len(diff) <= 14       # one block item, nothing else
     assert yamlio.load(new) == edited and new.startswith("# Generated synthetic room\n")
+
+
+# --------------------------------------------------------------------------- round 2: overhang merge and offset
+
+def test_a_partial_overhang_change_keeps_the_sides_it_does_not_name(capsys, house, tmp_path):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-island").update(overhang={"s": 12, "n": 6}))
+    ch = [{"id": "kitchen-island", "set": {"overhang": {"s": 10}}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    ovh = item(house, "kitchen-island")["overhang"]
+    assert ovh["n"] == 6 and ovh["s"]["v"] == 10 and ovh["s"]["src"] == "proposal"
+
+
+def test_offset_can_be_changed_and_becomes_a_measured_value(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"offset": 25}}]
+    rc, out, err = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))
+    cab = item(house, "kitchen-base-n1")
+    assert rc == 0 and cab["offset"]["v"] == 25 and cab["offset"]["src"] == "proposal"
+    refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"offset": 3}}]), option("opt-b", add=[WEST_CABINET])), "has no field offset")

@@ -344,6 +344,10 @@
                   "minimum": 0
                 }
               }
+            },
+            "offset": {
+              "type": "number",
+              "minimum": 0
             }
           }
         }

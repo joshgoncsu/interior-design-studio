@@ -58,7 +58,7 @@ Two or three options. The example below is synthetic.
 ## Patch format
 - `add`: new fixtures or objects: `list` (`fixtures` or `objects`) plus the room schema's fields for that list, **without `prov`** (apply stamps `src: proposal`). IDs must be new in the whole house. A fixture needs `wall` + `offset`, or `position`.
 - `remove`: IDs of fixtures or objects in this room.
-- `change`: `{id, set}`, where `set` holds only `position`, `rotation`, `wall`, `zone`, `width`, `depth`, `height`, `mount_height` or `overhang` (objects have no `wall`, `mount_height` or `overhang`). An item can't be both removed and changed, or changed twice. Walls, openings and zones are not patched.
+- `change`: `{id, set}`, where `set` holds only `position`, `offset`, `rotation`, `wall`, `zone`, `width`, `depth`, `height`, `mount_height` or `overhang` (objects have no `wall`, `offset`, `mount_height` or `overhang`; an `overhang` names only the sides it changes, the others keep their values). An item can't be both removed and changed, or changed twice. Walls, openings and zones are not patched.
 - At least one operation overall. Each option has a unique `id`; an empty `decisions_considered` needs a `decisions_note`; `structural` lists every change touching a bearing wall, plumbing, gas or a new circuit (empty when none).
 - The orchestrator lints each option with `python scripts/scenario.py apply <model> --proposal <json> --option <id> --dry-run` (a failure is one line, which you get back for one retry), then applies it on its own branch and re-checks.
 

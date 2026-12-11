@@ -42,7 +42,7 @@ from check_rules import LEGEND, SEVERITIES, DataError, has_proposal
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
 PROPOSAL_SCHEMA = ENGINE_ROOT / "schema" / "agents" / "layout-drafter.output.schema.json"
 LISTS = ("fixtures", "objects")
-NUMBER_FIELDS = ("width", "depth", "height", "mount_height")     # plain or measured lengths in the room schema
+NUMBER_FIELDS = ("width", "depth", "height", "mount_height", "offset")     # plain or measured lengths in the room schema
 LENGTH_SIDES = "nesw"
 GIT_ENV_DROP = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_PREFIX")
 
@@ -357,8 +357,8 @@ def plan_edits_data(room: dict, patch: dict, option_id: str, date: dt.date, ids:
         for k, v in c["set"].items():
             if k in NUMBER_FIELDS:
                 item[k] = {"v": v, **stamp}
-            elif k == "overhang":
-                item[k] = {s: {"v": x, **stamp} for s, x in v.items()}
+            elif k == "overhang":                     # merged side by side: sides not named keep their values
+                item[k] = {**(item.get(k) or {}), **{side: {"v": x, **stamp} for side, x in v.items()}}
             else:
                 item[k] = v
                 plain = True

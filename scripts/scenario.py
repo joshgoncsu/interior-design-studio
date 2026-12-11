@@ -96,16 +96,19 @@ def scenario_base(model: Path, branch: str) -> tuple[str, str] | None:
         path = model / "scenarios" / f"{name}.yaml"
         if path.is_file():
             try:
-                data = yamlio.load(path)
-            except (OSError, yaml.YAMLError) as exc:
+                text = path.read_text(encoding="utf-8")
+                yamlio.load(text)
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
                 raise DataError(f"scenarios/{name}.yaml: can't read it ({exc.__class__.__name__})") from exc
-            base = data.get("base") if isinstance(data, dict) else None
-            if base:
-                commit = resolve_commit(model, str(base))
+            # read as written: YAML would turn a base like 0123456 into an octal number
+            m = re.search(r"^base:[ \t]*(?:\"([^\"]*)\"|'([^']*)'|([^\s#]+))", text, re.M)
+            base = next((g for g in m.groups() if g is not None), "") if m else ""
+            if base and base not in ("null", "~"):
+                commit = resolve_commit(model, base)
                 if not commit:
-                    raise DataError(f"scenarios/{name}.yaml: base commit {base} not found in git; pass --base")
+                    raise DataError(f"scenarios/{name}.yaml: base commit '{base}' not found in git (write it as a quoted string); pass --base")
                 return commit, f"{name}.yaml"
-            return None
+            # no base here: a shorter name may still have one
         if "-" not in name:
             break
         name = name.rsplit("-", 1)[0]

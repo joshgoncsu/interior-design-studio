@@ -433,7 +433,7 @@ def test_a_scenario_base_that_is_not_in_git_is_a_usage_error(capsys, repo):
     (repo / "scenarios").mkdir()
     (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nbase: deadbeefdeadbeef\n")
     rc, _, err = run(capsys, "check", repo)
-    assert rc == 2 and "base commit deadbeefdeadbeef not found" in err and err.count("\n") == 1
+    assert rc == 2 and "base commit 'deadbeefdeadbeef' not found" in err and err.count("\n") == 1
 
 
 def test_an_unreadable_scenario_file_is_a_usage_error(capsys, repo):
@@ -938,3 +938,49 @@ def test_a_failed_write_leaves_no_temp_file(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         sc.write_atomic(path, b"b: 2\n")
     assert path.read_text() == "a: 1\n" and [p.name for p in tmp_path.iterdir()] == ["r.yaml"]
+
+
+# --------------------------------------------------------------------------- round 2: base resolution corners, planned objects
+
+def test_a_scenario_file_without_a_base_does_not_stop_the_search(repo):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nroom: kitchen\nbase: null\n")
+    (repo / "scenarios/sc-test.yaml").write_text(f"id: sc-test\nbase: '{base}'\n")
+    assert sc.scenario_base(repo, "scenario/sc-test-a") == (base, "sc-test.yaml")
+
+
+def test_a_branch_that_is_not_a_scenario_branch_ignores_a_scenario_file_of_its_name(capsys, repo):
+    git(repo, "checkout", "-q", "-b", "other")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/other.yaml").write_text("id: other\nbase: 0000000000000000000000000000000000000000\n")
+    assert sc.scenario_base(repo, "other") is None
+    _, out, err = run(capsys, "check", repo)
+    assert err == "" and "merge base with main" in out.splitlines()[0]
+
+
+def test_a_numeric_looking_base_is_read_as_written(repo):
+    git(repo, "checkout", "-q", "-b", "scenario/num")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/num.yaml").write_text("id: num\nbase: 0123456\n")        # YAML reads this as an octal number
+    with pytest.raises(sc.DataError) as e:
+        sc.scenario_base(repo, "scenario/num")
+    assert "base commit '0123456' not found" in str(e.value)
+
+
+def test_a_quoted_base_and_a_trailing_comment(repo):
+    git(repo, "checkout", "-q", "-b", "scenario/q")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/q.yaml").write_text(f'id: q\nbase: "{base}"  # the commit\n')
+    assert sc.scenario_base(repo, "scenario/q") == (base, "q.yaml")
+    (repo / "scenarios/q.yaml").write_text(f"id: q\nbase: {base[:10]} # short\n")
+    assert sc.scenario_base(repo, "scenario/q")[0] == base
+
+
+def test_a_planned_object_is_flagged_as_planned(capsys, house, tmp_path):
+    stool = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16}
+    assert apply(capsys, house, tmp_path, proposal(option(add=[stool]), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    assert "kitchen-stool-3" in sc.snapshot(house).planned["kitchen"]
+    assert "kitchen-stool-1" not in sc.snapshot(house).planned["kitchen"]

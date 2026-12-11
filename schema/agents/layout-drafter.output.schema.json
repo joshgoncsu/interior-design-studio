@@ -100,12 +100,48 @@
         "add": {
           "type": "array",
           "items": {
-            "oneOf": [
+            "type": "object",
+            "required": [
+              "list"
+            ],
+            "properties": {
+              "list": {
+                "enum": [
+                  "fixtures",
+                  "objects"
+                ]
+              }
+            },
+            "allOf": [
               {
-                "$ref": "#/$defs/add_fixture"
+                "if": {
+                  "properties": {
+                    "list": {
+                      "const": "fixtures"
+                    }
+                  },
+                  "required": [
+                    "list"
+                  ]
+                },
+                "then": {
+                  "$ref": "#/$defs/add_fixture"
+                }
               },
               {
-                "$ref": "#/$defs/add_object"
+                "if": {
+                  "properties": {
+                    "list": {
+                      "const": "objects"
+                    }
+                  },
+                  "required": [
+                    "list"
+                  ]
+                },
+                "then": {
+                  "$ref": "#/$defs/add_object"
+                }
               }
             ]
           }

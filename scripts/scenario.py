@@ -546,6 +546,11 @@ def patched_room_text(path: Path, edited: dict, option_patch: dict) -> str:
     return text
 
 
+def _text_only(folder: str, names: list[str]) -> list[str]:
+    """copytree ignore: the validator and the checker read only YAML (and JSON); skip .git, scans, photos and other binaries."""
+    return [n for n in names if n == ".git" or (not os.path.isdir(os.path.join(folder, n)) and not n.endswith((".yaml", ".yml", ".json")))]
+
+
 def cmd_apply(args: argparse.Namespace) -> int:
     model = args.model_dir
     if not model.is_dir():
@@ -578,7 +583,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         work = model
         if args.dry_run:                                # every check, on a copy: the real folder is never written
             work = Path(t) / "model"
-            shutil.copytree(model, work, ignore=shutil.ignore_patterns(".git"))
+            shutil.copytree(model, work, ignore=_text_only)
         path, room = find_room_file(work, proposal["room"])
         edited = plan_edits(work, room, option, option["id"], date)
         base = snapshot(work)

@@ -22,6 +22,7 @@ map:
     - tests/unit/test_agent_contracts.py
   agents/layout-drafter.md:
     - tests/unit/test_agent_contracts.py
+    - tests/unit/test_scenario.py
   agents/photo-extractor.md:
     - tests/unit/test_agent_contracts.py
   agents/reviewer.md:

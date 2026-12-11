@@ -984,3 +984,41 @@ def test_a_planned_object_is_flagged_as_planned(capsys, house, tmp_path):
     assert apply(capsys, house, tmp_path, proposal(option(add=[stool]), option("opt-b", add=[WEST_CABINET])))[0] == 0
     assert "kitchen-stool-3" in sc.snapshot(house).planned["kitchen"]
     assert "kitchen-stool-1" not in sc.snapshot(house).planned["kitchen"]
+
+
+# --------------------------------------------------------------------------- round 2: dry-run copy, schema errors, the documented example
+
+def test_dry_run_copies_only_text_files(tmp_path, monkeypatch, house, capsys):
+    (house / "evidence/scan.usdz").write_bytes(b"\0" * 10)
+    (house / "evidence/photos").mkdir()
+    (house / "evidence/photos/a.jpg").write_bytes(b"\0")
+    seen = []
+    real = sc.shutil.copytree
+
+    def spy(src, dst, *a, **kw):          # copytree calls itself for each folder: the last, outermost call lists everything
+        out = real(src, dst, *a, **kw)
+        seen[:] = [str(p.relative_to(dst)) for p in __import__("pathlib").Path(dst).rglob("*") if p.is_file()]
+        return out
+    monkeypatch.setattr(sc.shutil, "copytree", spy)
+    rc, _, err = apply(capsys, house, tmp_path, proposal(), "opt-a", "--dry-run")
+    assert rc == 0, err
+    assert "rooms/kitchen.yaml" in seen and not any(n.endswith((".usdz", ".jpg")) for n in seen)
+
+
+def test_an_invalid_add_item_gets_an_error_naming_its_own_field(capsys, house, tmp_path):
+    bad = dict(WEST_CABINET, kind="sofa")
+    refused(capsys, house, tmp_path, proposal(option(add=[bad]), option("opt-b", add=[WEST_CABINET])), "add/0/kind: 'sofa' is not one of")
+    obj = {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [1, 2], "width": 16}
+    refused(capsys, house, tmp_path, proposal(option(add=[obj]), option("opt-b", add=[WEST_CABINET])), "'depth' is a required property")
+    refused(capsys, house, tmp_path, proposal(option(add=[dict(WEST_CABINET, list="walls")]), option("opt-b", add=[WEST_CABINET])), "'walls' is not one of")
+
+
+def test_the_drafter_doc_example_applies_cleanly_to_the_sample_house(capsys, house, tmp_path):
+    import re
+    text = (SAMPLE.parent / "agents/layout-drafter.md").read_text()
+    prop = json.loads(re.search(r"```json\n(.*?)\n```", text, re.DOTALL).group(1))
+    p = tmp_path / "example.json"
+    p.write_text(json.dumps(prop))
+    for o in prop["options"]:
+        rc, out, err = run(capsys, "apply", house, "--proposal", p, "--option", o["id"], "--dry-run")
+        assert rc == 0 and err == "", (o["id"], err)

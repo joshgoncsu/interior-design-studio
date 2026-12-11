@@ -12,40 +12,40 @@ description: Draft 2–3 alternative layouts for one room as scenario patches, c
 - The room YAML (as-built), the rules table (`rules/`), the brief (what the owner wants and why), and the decision log (past thumbs and chips).
 
 ## Output (JSON only; schema: `schema/agents/layout-drafter.output.schema.json`, SPEC §8.4)
-Two or three options. The example below is synthetic.
+Two or three options. The example below is synthetic and applies cleanly to the sample house (a test dry-runs it).
 ```json
 {
   "room": "kitchen",
-  "scenario": "kitchen-wine-storage",
+  "scenario": "kitchen-island-shift",
   "options": [
     {
-      "id": "kitchen-wine-a",
-      "title": "16 in wine fridge on wall W2",
-      "rationale": "Adds beverage storage at the end of the east run and leaves the island aisle alone.",
+      "id": "kitchen-shift-a",
+      "title": "Island 4 in north, plus a west-wall cabinet",
+      "rationale": "Moves the island north to open the seating side, and adds a 12 in base cabinet on the free stretch of the west wall.",
       "decisions_considered": ["dec-2026-12-10-03"],
-      "expected_findings": ["KIT-05 may report a shorter shared counter stretch next to the fridge"],
+      "expected_findings": ["KIT-01 for the north aisle may fall toward its minimum", "KIT-09 may report standing space at the new cabinet"],
       "structural": [],
       "patch": {
         "add": [
-          {"list": "fixtures", "id": "kitchen-wine-cooler", "kind": "wine-cooler", "wall": "kitchen-w2", "offset": 144, "width": 16, "depth": 24, "height": 34.5}
+          {"list": "fixtures", "id": "kitchen-base-west", "kind": "base-cabinet", "wall": "kitchen-w4", "offset": 24, "width": 12, "depth": 24, "height": 36}
         ],
-        "remove": ["kitchen-base-e3"],
+        "remove": [],
         "change": [
-          {"id": "kitchen-island", "set": {"position": [72, 62]}}
+          {"id": "kitchen-island", "set": {"position": [72, 64]}}
         ]
       }
     },
     {
-      "id": "kitchen-wine-b",
-      "title": "Beverage bar on the south wall",
-      "rationale": "Keeps the east run intact; uses the free stretch of the south wall.",
+      "id": "kitchen-shift-b",
+      "title": "Bar stool added at the island, island left where it is",
+      "rationale": "Keeps every aisle as built and adds a third stool at the island's seating side.",
       "decisions_considered": [],
-      "decisions_note": "No past decision concerns beverage storage.",
-      "expected_findings": ["CIRC-01 may narrow the route to the south door"],
-      "structural": ["Needs a new circuit for the bar fridge: licensed electrician"],
+      "decisions_note": "No past decision concerns seating.",
+      "expected_findings": ["KIT-12 may report seat width along the island"],
+      "structural": ["A new outlet at the island for a countertop appliance needs a new circuit: licensed electrician"],
       "patch": {
         "add": [
-          {"list": "fixtures", "id": "kitchen-bar-base", "kind": "base-cabinet", "wall": "kitchen-w1", "offset": 60, "width": 36, "depth": 24, "height": 36}
+          {"list": "objects", "id": "kitchen-stool-3", "kind": "stool", "position": [72, 33], "width": 16, "depth": 16, "height": 26}
         ],
         "remove": [],
         "change": []

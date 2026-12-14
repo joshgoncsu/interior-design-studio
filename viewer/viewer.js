@@ -1,0 +1,684 @@
+// Interior Design Studio viewer (SPEC §7.3). Draws the snapshot that scripts/build_viewer.py embeds.
+// Plan: SVG, drawn at real pixel size. 3D: three.js r147, loaded the first time the 3D tab opens.
+{
+'use strict';
+const SNAP = JSON.parse(document.getElementById('snapshot').textContent);
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const f1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const CONF_WORD = {H: 'High', M: 'Medium', L: 'Low'};
+const SRC_WORD = {tape: 'Tape measure', scan: 'Scan', photo: 'Photo', doc: 'Document', owner: 'You (owner)', assumed: 'Assumed', derived: 'Computed'};
+const APPLIANCES = new Set(['range', 'refrigerator', 'dishwasher', 'wine-cooler', 'microwave', 'wall-oven', 'cooktop', 'freezer', 'washer', 'dryer']);
+const LABELS = {range: 'R', refrigerator: 'F', dishwasher: 'DW', sink: 'S', fireplace: 'FP', 'wine-cooler': 'WC'};
+const ZONE_KINDS = new Set(['kitchen', 'dining', 'living']);
+const THREE_SRC = [
+  ['https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js', 'sha384-vV17nr/rMaJqmeZkFUzXLpHdQ+ME5QHKdydaqqN+3Ga39RJlNrTatJxHwGV4ml2C'],
+  ['https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js', 'sha384-I0DMsfimAPIqWT8lF+oA997gRgdUi3jhidoTq3fN0zmn35smXZukD01FLnsPRU9i'],
+];
+const CUT_IN = 30;   // cutaway wall height
+
+function fmtDate(d) {
+  if (!d) return 'no date';
+  const [y, m, dd] = d.split('-').map(Number);
+  return `${MONTHS[m - 1]} ${dd}, ${y}`;
+}
+function ftin(inches, half) {
+  const step = half ? 0.5 : 1;
+  const t = Math.round(inches / step) * step;
+  const ft = Math.floor(t / 12);
+  const i = t - ft * 12;
+  const whole = Math.floor(i);
+  const frac = i - whole >= 0.5 ? '½' : '';
+  return `${ft}′ ${whole}${frac}″`;
+}
+const hasConflict = (vals) => vals.some((v) => v && v.conflict);
+const itemConflict = (it) => hasConflict(Object.values(it.dims)) || hasConflict((it.clearances || []).map((c) => c.value));
+const box = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+const overlaps = (a, c) => { const A = box(a), C = box(c); return A[0] < C[2] - 1 && C[0] < A[2] - 1 && A[1] < C[3] - 1 && C[1] < A[3] - 1; };
+const zoneClass = (kind) => 'z-' + (ZONE_KINDS.has(kind) ? kind : 'other');
+const area = (pts) => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+const centroid = (pts) => [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+
+// ------------------------------------------------------------------ index
+const byId = new Map();
+for (const fl of SNAP.floors) for (const r of fl.rooms) {
+  byId.set(r.id, {type: 'room', room: r, obj: r});
+  for (const z of r.zones) byId.set(z.id, {type: 'zone', room: r, obj: z});
+  for (const w of r.walls) byId.set(w.id, {type: 'wall', room: r, obj: w});
+  for (const o of r.openings) byId.set(o.id, {type: 'opening', room: r, obj: o});
+  for (const it of r.items) byId.set(it.id, {type: 'item', room: r, obj: it});
+}
+const checklistFor = (id) => {
+  const found = [];
+  for (const [rid, cl] of Object.entries(SNAP.checklists)) for (const it of cl.items) if (it.entities.includes(id)) found.push({rid, it});
+  return found;
+};
+
+const state = {floor: SNAP.floors[0]?.id, mode: 'zones', dims: true, sel: null, tab: 'plan', walls: 'cut'};
+const floor = () => SNAP.floors.find((f) => f.id === state.floor) || SNAP.floors[0];
+const three = {started: false, ready: false, needs: true};   // 3D state, filled in when the tab first opens
+let flash = null;                                            // checklist item to highlight after a jump
+
+// ------------------------------------------------------------------ header and floors
+function renderHeader() {
+  const fl = floor();
+  if (!fl) { $('#eyebrow').textContent = 'No rooms yet'; return; }
+  const tb = $('#title');
+  if (fl.rooms.length === 1) {
+    const r = fl.rooms[0];
+    $('#eyebrow').textContent = fl.name; tb.textContent = r.name; tb.disabled = false;
+    tb.setAttribute('data-id', r.id); tb.setAttribute('aria-label', `${r.name}: room details`);
+  } else {
+    $('#eyebrow').textContent = SNAP.house.name; tb.textContent = fl.name; tb.disabled = true;
+    tb.removeAttribute('data-id'); tb.removeAttribute('aria-label');
+  }
+  document.title = `${$('#title').textContent} · viewer`;
+  for (const box of ['#plan-floors', '#three-floors']) {
+    $(box).innerHTML = SNAP.floors.length < 2 ? '' : SNAP.floors.map((f) =>
+      `<button type="button" class="chip" data-floor="${esc(f.id)}" aria-pressed="${f.id === state.floor}">${esc(f.name)}</button>`).join('');
+  }
+}
+
+// ------------------------------------------------------------------ plan
+const svg = $('#plan');
+const view = {k: 1, x: 0, y: 0};
+function applyView() {
+  const g = $('#pz', svg);
+  if (g) g.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
+  $('#plan-fit').hidden = view.k === 1 && view.x === 0 && view.y === 0;
+}
+
+function drawPlan() {
+  const W = svg.clientWidth, H = svg.clientHeight, fl = floor();
+  if (!W || !H || !fl || !fl.rooms.length) { svg.innerHTML = ''; return; }
+  const b = fl.rooms.reduce((a, r) => [Math.min(a[0], r.bounds[0]), Math.min(a[1], r.bounds[1]), Math.max(a[2], r.bounds[2]), Math.max(a[3], r.bounds[3])],
+    [Infinity, Infinity, -Infinity, -Infinity]);
+  const pad = state.dims ? 36 : 14;
+  const s = Math.min((W - 2 * pad) / (b[2] - b[0]), (H - 2 * pad) / (b[3] - b[1]));
+  const ox = (W - (b[2] - b[0]) * s) / 2, oy = (H - (b[3] - b[1]) * s) / 2;
+  const P = (x, y) => [ox + (x - b[0]) * s, oy + (b[3] - y) * s];
+  const pt = (p) => P(p[0], p[1]).map((v) => v.toFixed(1)).join(',');
+  const path = (pts) => 'M' + pts.map(pt).join('L') + 'Z';
+  const out = [];
+  for (const r of fl.rooms) {
+    if (r.zones.length) {
+      for (const z of r.zones) out.push(`<path class="zone ${zoneClass(z.kind)}" data-id="${esc(z.id)}" data-v="${esc(z.id)}" d="${path(z.polygon)}"/>`);
+      for (const z of r.zones) out.push(`<path class="zline" d="${path(z.polygon)}"/>`);
+    } else out.push(`<path class="zone z-other" data-id="${esc(r.id)}" data-v="${esc(r.id)}" d="${path(r.outline)}"/>`);
+  }
+  for (const r of fl.rooms) {
+    const items = [...r.items].sort((a, c) => (a.z0 >= 40) - (c.z0 >= 40) || (a.cls === 'fixture') - (c.cls === 'fixture'));
+    for (const it of items) {
+      const cls = it.z0 >= 40 ? 'upper' : it.cls === 'object' ? 'object' : APPLIANCES.has(it.kind) ? 'appl' : 'fixture';
+      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+    }
+    for (const it of r.items) {
+      const lab = LABELS[it.kind];
+      const fp = it.footprint.map((p) => P(p[0], p[1]));
+      const span = Math.min(Math.hypot(fp[1][0] - fp[0][0], fp[1][1] - fp[0][1]), Math.hypot(fp[2][0] - fp[1][0], fp[2][1] - fp[1][1]));
+      if (!lab || span < 14 || it.z0 >= 40) continue;
+      const [cx, cy] = centroid(fp);
+      const dark = APPLIANCES.has(it.kind) && state.mode === 'zones' ? ' on-dark' : '';
+      out.push(`<text class="lab${dark}" x="${cx.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="middle">${lab}</text>`);
+    }
+    for (const w of r.walls) out.push(`<line class="wall c${w.length.conflict ? 'X' : w.conf}" data-v="${esc(w.id)}" x1="${P(...w.a)[0].toFixed(1)}" y1="${P(...w.a)[1].toFixed(1)}" x2="${P(...w.b)[0].toFixed(1)}" y2="${P(...w.b)[1].toFixed(1)}"/>`);
+    const openHits = [];
+    for (const o of r.openings) {
+      const [x1, y1] = P(...o.a), [x2, y2] = P(...o.b);
+      const L = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / L * 5, ny = (x2 - x1) / L * 5;
+      const ln = (cls, a, c, d, e, extra = '') => `<line class="${cls}"${extra} x1="${a.toFixed(1)}" y1="${c.toFixed(1)}" x2="${d.toFixed(1)}" y2="${e.toFixed(1)}"/>`;
+      out.push(ln('gap', x1, y1, x2, y2));
+      if (o.kind === 'window') out.push(ln('glass', x1 + nx * 0.4, y1 + ny * 0.4, x2 + nx * 0.4, y2 + ny * 0.4) + ln('glass', x1 - nx * 0.4, y1 - ny * 0.4, x2 - nx * 0.4, y2 - ny * 0.4));
+      out.push(ln('jamb', x1 - nx, y1 - ny, x1 + nx, y1 + ny) + ln('jamb', x2 - nx, y2 - ny, x2 + nx, y2 + ny));
+      openHits.push(ln('hit', x1, y1, x2, y2, ` data-id="${esc(o.id)}" data-v="${esc(o.id)}"`));
+    }
+    for (const w of r.walls) {
+      const [x1, y1] = P(...w.a), [x2, y2] = P(...w.b);
+      out.push(`<line class="hit" data-id="${esc(w.id)}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`);
+    }
+    const uppers = r.items.filter((it) => it.z0 >= 40);
+    for (const it of uppers) out.push(`<path class="hitpoly" data-id="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+    for (const it of r.items) {   // a cabinet or appliance under a wall cabinet keeps its own taps
+      if (it.z0 < 40 && uppers.some((u) => overlaps(u.footprint, it.footprint))) out.push(`<path class="hitpoly" data-id="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+    }
+    out.push(...openHits);
+    if (state.dims) for (const w of r.walls) {
+      if (w.length.v < 30 || Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) * s < 48) continue;
+      const [x1, y1] = P(...w.a), [x2, y2] = P(...w.b);
+      const nx = w.out[0], ny = -w.out[1], off = 15;
+      const ax = x1 + nx * off, ay = y1 + ny * off, bx = x2 + nx * off, by = y2 + ny * off;
+      let ang = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
+      if (ang > 90) ang -= 180; else if (ang <= -90) ang += 180;
+      const mx = (ax + bx) / 2, my = (ay + by) / 2, tx = nx * 4, ty = ny * 4;
+      out.push(`<g class="dim"><line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}"/>` +
+        `<line x1="${(ax - tx).toFixed(1)}" y1="${(ay - ty).toFixed(1)}" x2="${(ax + tx).toFixed(1)}" y2="${(ay + ty).toFixed(1)}"/>` +
+        `<line x1="${(bx - tx).toFixed(1)}" y1="${(by - ty).toFixed(1)}" x2="${(bx + tx).toFixed(1)}" y2="${(by + ty).toFixed(1)}"/>` +
+        `<g transform="translate(${mx.toFixed(1)} ${my.toFixed(1)}) rotate(${ang.toFixed(1)})"><rect x="-22" y="-7" width="44" height="14" rx="3"/>` +
+        `<text y="3.5" text-anchor="middle">${w.length.conflict ? '≠ ' : ''}${ftin(w.length.v)}</text></g></g>`);
+    }
+  }
+  const north = `<g class="north" aria-hidden="true" transform="translate(${W - 20} 18)"><path d="M0,-10 L6,6 L0,2 L-6,6 Z"/><text y="18" text-anchor="middle">N</text></g>`;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = `<g id="pz" class="${state.mode === 'conf' ? 'conf' : ''}">${out.join('')}</g>${north}`;
+  applyView();
+  markSelected();
+}
+
+function renderLegend() {
+  const fl = floor();
+  if (!fl) return;
+  const parts = [];
+  if (state.mode === 'zones') {
+    const seen = new Map();
+    for (const r of fl.rooms) for (const z of r.zones) if (!seen.has(z.name)) seen.set(z.name, zoneClass(z.kind));
+    for (const [name, cls] of seen) parts.push(`<span><i class="sw" style="background:var(--${cls})"></i>${esc(name)}</span>`);
+  } else {
+    parts.push(`<span class="cb H">High · taped</span><span class="cb M">Medium · scan</span><span class="cb L">Low · assumed</span>`);
+    const clashes = fl.rooms.reduce((n, r) => n + r.walls.filter((w) => w.length.conflict).length + r.items.filter(itemConflict).length, 0);
+    if (clashes) parts.push(`<span class="cb X">${clashes === 1 ? '1 taped value doesn’t' : `${clashes} taped values don’t`} match the model</span>`);
+  }
+  // where most sizes come from
+  const tally = new Map();
+  for (const r of fl.rooms) {
+    for (const w of r.walls) { const k = `${w.length.src}|${w.length.ref}|${w.length.date}`; tally.set(k, (tally.get(k) || 0) + 1); }
+    for (const it of r.items) for (const d of Object.values(it.dims)) if (d) { const k = `${d.src}|${d.ref}|${d.date}`; tally.set(k, (tally.get(k) || 0) + 1); }
+  }
+  const top = [...tally.entries()].sort((a, c) => c[1] - a[1])[0];
+  if (top) {
+    const [src, ref, date] = top[0].split('|');
+    parts.push(`<span>Most sizes: ${esc(sourceName({src, ref: ref === 'null' ? null : ref}))}, ${esc(fmtDate(date === 'null' ? null : date))}</span>`);
+  }
+  const t = SNAP.tape.checks;
+  parts.push(`<span>${t ? `${t} tape check${t === 1 ? '' : 's'} on file` : 'No tape checks yet'}</span>`);
+  $('#plan-legend').innerHTML = parts.join('');
+}
+
+// pan, pinch and tap on the plan
+const pointers = new Map();
+let gesture = null;
+const local = (e) => { const r = svg.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+svg.addEventListener('pointerdown', (e) => {
+  svg.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, local(e));
+  const pts = [...pointers.values()];
+  if (pts.length === 1) gesture = {type: 'pan', start: pts[0], v: {...view}, moved: false, target: e.target};
+  else if (pts.length === 2) {
+    const m = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
+    gesture = {type: 'pinch', d0: Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) || 1, m0: m, v: {...view}, moved: true};
+  }
+});
+svg.addEventListener('pointermove', (e) => {
+  if (!pointers.has(e.pointerId) || !gesture) return;
+  pointers.set(e.pointerId, local(e));
+  const pts = [...pointers.values()];
+  if (gesture.type === 'pan' && pts.length === 1) {
+    const dx = pts[0][0] - gesture.start[0], dy = pts[0][1] - gesture.start[1];
+    if (!gesture.moved && Math.hypot(dx, dy) < 6) return;
+    gesture.moved = true;
+    view.x = gesture.v.x + dx; view.y = gesture.v.y + dy; applyView();
+  } else if (gesture.type === 'pinch' && pts.length === 2) {
+    const m = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
+    const d = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
+    const k = Math.min(8, Math.max(1, gesture.v.k * d / gesture.d0));
+    const cx = (gesture.m0[0] - gesture.v.x) / gesture.v.k, cy = (gesture.m0[1] - gesture.v.y) / gesture.v.k;
+    view.k = k; view.x = m[0] - cx * k; view.y = m[1] - cy * k; applyView();
+  }
+});
+function endPointer(e) {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+  if (gesture && gesture.type === 'pan' && !gesture.moved && pointers.size === 0) {
+    const hit = gesture.target.closest && gesture.target.closest('[data-id]');
+    if (hit) openSheet(hit.getAttribute('data-id')); else closeSheet();
+  }
+  if (pointers.size === 0) gesture = null;
+  else if (pointers.size === 1) { const p = [...pointers.values()][0]; gesture = {type: 'pan', start: p, v: {...view}, moved: true}; }
+}
+svg.addEventListener('pointerup', endPointer);
+svg.addEventListener('pointercancel', (e) => {
+  pointers.delete(e.pointerId);
+  if (!pointers.size) gesture = null;
+  else if (pointers.size === 1) { const q = [...pointers.values()][0]; gesture = {type: 'pan', start: q, v: {...view}, moved: true}; }
+});
+svg.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const k = Math.min(8, Math.max(1, view.k * Math.exp(-e.deltaY * 0.002)));
+  const [ex, ey] = local(e);
+  const cx = (ex - view.x) / view.k, cy = (ey - view.y) / view.k;
+  view.k = k; view.x = ex - cx * k; view.y = ey - cy * k; applyView();
+}, {passive: false});
+$('#plan-fit').addEventListener('click', () => { view.k = 1; view.x = 0; view.y = 0; applyView(); });
+const planObserver = new ResizeObserver(() => drawPlan());
+planObserver.observe(svg);
+
+function markSelected() {
+  $$('.selected', svg).forEach((el) => el.classList.remove('selected'));
+  if (state.sel) $$(`[data-v="${CSS.escape(state.sel)}"]`, svg).filter((el) => !el.classList.contains('hit')).forEach((el) => el.classList.add('selected'));
+  if (state.sel) $$(`[data-v="${CSS.escape(state.sel)}"].hit`, svg).forEach((el) => { el.style.stroke = 'var(--accent)'; el.style.strokeWidth = '6'; });
+  $$('.hit', svg).filter((el) => el.getAttribute('data-v') !== state.sel).forEach((el) => { el.style.stroke = ''; el.style.strokeWidth = ''; });
+  three.highlight && three.highlight(state.sel);
+}
+
+// ------------------------------------------------------------------ detail sheet
+function sourceName(p) {
+  if (!p) return 'Unknown';
+  const ev = p.ref && SNAP.evidence[p.ref];
+  if (p.src === 'scan' && ev) return `${ev.app || 'Scanner'} scan`;
+  if (p.src === 'tape') return 'Tape measure';
+  if (ev && (p.src === 'doc' || p.src === 'photo')) return ev.title;
+  return SRC_WORD[p.src] || p.src;
+}
+function confBadge(p, long) {
+  if (!p) return '<span class="cb miss">Missing</span>';
+  let text = CONF_WORD[p.conf];
+  if (long && p.src === 'scan' && p.conf !== 'H') text += ' · not tape-checked';
+  if (long && p.src === 'tape') text += ' · taped';
+  if (long && p.src === 'assumed') text += ' · assumed';
+  return `<span class="cb ${p.conf}">${esc(text)}</span>`;
+}
+const sameProv = (a, c) => a && c && a.src === c.src && a.ref === c.ref && a.date === c.date && a.conf === c.conf;
+function dimCell(label, v, base) {
+  if (!v) return `<div class="dim-cell none"><span class="k">${esc(label)}</span><span class="v">Not recorded</span></div>`;
+  const extra = sameProv(v, base) ? '' : ` ${confBadge(v)} <span>${esc(sourceName(v))}</span>`;
+  const c = v.conflict;
+  const clash = c ? `<span class="x">Doesn’t match: ${esc(sourceName(c))} says ${f1(c.v)} in (${c.delta > 0 ? '+' : '−'}${f1(Math.abs(c.delta))})</span>` : '';
+  return `<div class="dim-cell"><span class="k">${esc(label)}</span><span class="v num">${f1(v.v)} in</span>` +
+    `<span class="f"><span>${ftin(v.v, true)}</span>${extra}</span>${clash}</div>`;
+}
+function provBlock(p) {
+  const ev = p.ref && SNAP.evidence[p.ref];
+  return `<dl class="prov"><dt>Source</dt><dd>${esc(sourceName(p))}</dd><dt>Date</dt><dd>${esc(fmtDate(p.date))}</dd>` +
+    `<dt>Confidence</dt><dd>${confBadge(p, true)}</dd>` +
+    (p.ref ? `<dt>Evidence</dt><dd class="num" style="font-size:12px">${esc(p.ref)}</dd>` : '') +
+    (ev && p.src !== 'tape' && ev.title ? `<dt>Record</dt><dd>${esc(ev.title)}</dd>` : '') +
+    (p.note ? `<dt>Note</dt><dd>${esc(p.note)}</dd>` : '') + '</dl>';
+}
+function zoneName(room, zid) { const z = room.zones.find((x) => x.id === zid); return z ? z.name : null; }
+
+function openSheet(id) {
+  const e = byId.get(id);
+  if (!e) return;
+  state.sel = id;
+  markSelected();
+  const {type, room, obj} = e;
+  let title = '', sub = '', body = '';
+  if (type === 'item') {
+    const it = obj;
+    title = it.name;
+    sub = [zoneName(room, it.zone) && `${zoneName(room, it.zone)} zone`, it.cls === 'fixture' ? 'built-in' : 'movable'].filter(Boolean).join(' · ');
+    const [l1, l2] = it.kind === 'island' || it.kind === 'peninsula' ? ['Length', 'Width'] : ['Width', 'Depth'];
+    body += `<div class="dims">${dimCell(l1, it.dims.width, it.prov)}${dimCell(l2, it.dims.depth, it.prov)}${dimCell('Height', it.dims.height, it.prov)}` +
+      (it.dims.mount_height ? dimCell('Off the floor', it.dims.mount_height, it.prov)
+        : it.mount_known === false ? `<div class="dim-cell none"><span class="k">Off the floor</span><span class="v">Not recorded</span><span class="f">Drawn at ${f1(it.z0)} in</span></div>` : '') + '</div>';
+    body += provBlock(it.prov);
+    if (it.label && !it.label.startsWith('RoomPlan') && it.label !== it.name) body += `<p class="note">${esc(it.label)}</p>`;
+    if (it.notes) body += `<p class="note">${esc(it.notes)}</p>`;
+    if (it.clearances && it.clearances.length) {
+      body += '<div class="block"><h3>Clearances</h3><div class="rows">' + it.clearances.map((c) =>
+        `<div><span>${esc(c.label)}</span><span><span class="num">${f1(c.value.v)} in</span> ${confBadge(c.value)}</span></div>` +
+        (c.value.conflict ? `<div><span class="x">Doesn’t match: computed ${f1(c.value.conflict.v)} in (${c.value.conflict.delta > 0 ? '+' : '−'}${f1(Math.abs(c.value.conflict.delta))})</span></div>` : '')).join('') +
+        '</div><p class="note" style="margin-top:6px">Gaps are computed from the two items’ positions until they’re taped.</p></div>';
+    }
+  } else if (type === 'wall') {
+    const w = obj;
+    title = `Wall ${w.id.split('-').pop().toUpperCase()}`;
+    sub = room.name;
+    body += `<div class="dims">${dimCell('Length', w.length, room.prov)}${dimCell('Height', w.height || room.ceiling, room.prov)}${w.thickness ? dimCell('Thickness', w.thickness, room.prov) : ''}</div>`;
+    body += provBlock(w.length);
+    if (w.notes) body += `<p class="note">${esc(w.notes)}</p>`;
+  } else if (type === 'opening') {
+    const o = obj;
+    title = {door: 'Door', window: 'Window', passage: 'Open passage'}[o.kind];
+    sub = `On wall ${o.wall.split('-').pop().toUpperCase()}${o.to ? ` · to ${o.to}` : ''}`;
+    body += `<div class="dims">${dimCell('Width', o.width, room.prov)}${o.height ? dimCell('Height', o.height, room.prov) : ''}` +
+      `${o.sill ? dimCell('Sill', o.sill, room.prov) : ''}${o.head ? dimCell('Head', o.head, room.prov) : ''}</div>`;
+    body += provBlock(o.width);
+    if (o.notes) body += `<p class="note">${esc(o.notes)}</p>`;
+  } else if (type === 'zone') {
+    const z = obj;
+    title = z.name;
+    sub = `Zone of ${room.name}`;
+    body += `<div class="dims"><div class="dim-cell"><span class="k">Area</span><span class="v num">${f1(area(z.polygon) / 144)} sq ft</span><span class="f">Computed from the outline</span></div></div>`;
+    body += provBlock(z.prov);
+    if (z.notes) body += `<p class="note">${esc(z.notes)}</p>`;
+  } else {
+    title = room.name; sub = 'Room';
+    body += `<div class="dims"><div class="dim-cell"><span class="k">Area</span><span class="v num">${f1(room.area_sqft)} sq ft</span></div>${dimCell('Ceiling', room.ceiling, room.prov)}</div>`;
+    body += provBlock(room.prov);
+  }
+  const links = checklistFor(id).slice(0, 3).map(({rid, it}) =>
+    `<a class="cta" href="#capture" data-flash="${it.n}" data-room="${esc(rid)}">Tape-check it · checklist item ${it.n}</a>`);
+  if (type === 'item' && obj.z0 < 40) {
+    for (const u of room.items.filter((x) => x.z0 >= 40 && overlaps(x.footprint, obj.footprint))) {
+      links.push(`<button type="button" class="cta alt" data-open="${esc(u.id)}">Above it: ${esc(u.name)}</button>`);
+    }
+  }
+  if (type === 'zone') links.push(`<button type="button" class="cta alt" data-open="${esc(room.id)}">Whole room: ceiling, area, checklist</button>`);
+  if (links.length) body += `<div class="links">${links.join('')}</div>`;
+  body += `<p class="note">ID for chat: <span class="num">${esc(id)}</span></p>`;
+  $('#sheet-title').textContent = title;
+  $('#sheet-sub').textContent = sub;
+  $('#sheet-body').innerHTML = body;
+  if ($('#sheet').hidden) returnFocus = document.activeElement;
+  $('#sheet').hidden = false;
+  $('#sheet-close').focus({preventScroll: true});
+}
+let returnFocus = null;
+function closeSheet() {
+  const wasOpen = !$('#sheet').hidden;
+  $('#sheet').hidden = true;
+  state.sel = null;
+  markSelected();
+  if (wasOpen && returnFocus && document.contains(returnFocus) && returnFocus !== document.body) returnFocus.focus({preventScroll: true});
+  returnFocus = null;
+}
+$('#sheet-close').addEventListener('click', closeSheet);
+$('#title').addEventListener('click', (e) => { const id = e.currentTarget.getAttribute('data-id'); if (id) openSheet(id); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+$('#sheet-body').addEventListener('click', (e) => {
+  const open = e.target.closest('[data-open]');
+  if (open) { openSheet(open.getAttribute('data-open')); return; }
+  const a = e.target.closest('a[data-flash]');
+  if (!a) return;
+  flash = {room: a.getAttribute('data-room'), n: Number(a.getAttribute('data-flash'))};
+  closeSheet();
+});
+
+// ------------------------------------------------------------------ capture checklist
+const tickKey = (rid, it) => `ids-capture:${SNAP.source?.model || 'model'}:${rid}:${it.targets.join(',')}`;
+const ticks = new Map();   // works without storage; storage only carries ticks across visits
+function getTick(k) {
+  if (ticks.has(k)) return ticks.get(k);
+  let on = false;
+  try { on = localStorage.getItem(k) === '1'; } catch (err) { /* storage unavailable */ }
+  ticks.set(k, on);
+  return on;
+}
+function setTick(k, on) {
+  ticks.set(k, on);
+  try { on ? localStorage.setItem(k, '1') : localStorage.removeItem(k); } catch (err) { /* storage unavailable */ }
+}
+function renderCapture() {
+  const lists = Object.entries(SNAP.checklists);
+  let open = 0;
+  if (!lists.length) { $('#capture').innerHTML = '<p class="empty">No capture checklist right now. Claude adds one when the model needs tape checks.</p>'; }
+  else {
+    $('#capture').innerHTML = lists.map(([rid, cl]) => {
+      const room = byId.get(rid)?.obj;
+      const zones = (cl.zone || []).map((z) => room && zoneName(room, z)).filter(Boolean).join(', ');
+      const done = cl.items.filter((it) => getTick(tickKey(rid, it))).length;
+      open += cl.items.length - done;
+      return `<div class="cap-head"><h2>${esc(room ? room.name : rid)}${zones ? ` · ${esc(zones.toLowerCase())}` : ''}</h2>` +
+        `<div class="bar" aria-hidden="true"><i style="width:${cl.items.length ? 100 * done / cl.items.length : 0}%"></i></div>` +
+        `<span class="note">${done} of ${cl.items.length} done · about ${Math.round(cl.minutes)} min. Tick items as you go and send the numbers to Claude in chat. Ticks stay on this phone.</span></div>` +
+        `<ol class="cap-list">` + cl.items.map((it) => {
+          const k = tickKey(rid, it), on = getTick(k);
+          const vals = Object.values(it.current).filter((v) => v !== null && v !== undefined);
+          const now = vals.length ? `<span class="num">${vals.map((v) => `${f1(v)} in`).join(' · ')}</span> ${confBadge(it.conf ? {conf: it.conf} : null)}` : confBadge(null);
+          return `<li id="cap-${esc(rid)}-${it.n}" class="${on ? 'done' : ''}"><input type="checkbox" id="cb-${esc(rid)}-${it.n}" data-key="${esc(k)}"${on ? ' checked' : ''}>` +
+            `<div><label for="cb-${esc(rid)}-${it.n}">${it.n}. ${esc(it.what)}</label><p class="where">${esc(it.where)}</p>` +
+            `<div class="now">Model now: ${now}</div></div></li>`;
+        }).join('') + '</ol>';
+    }).join('');
+  }
+  const badge = $('#capture-badge');
+  badge.hidden = !open; badge.textContent = open;
+}
+$('#capture').addEventListener('change', (e) => {
+  const cb = e.target.closest('input[data-key]');
+  if (!cb) return;
+  setTick(cb.getAttribute('data-key'), cb.checked);
+  renderCapture();
+});
+function flashItem() {
+  if (!flash) return;
+  const li = document.getElementById(`cap-${flash.room}-${flash.n}`);
+  flash = null;
+  if (!li) return;
+  li.scrollIntoView({block: 'center'});
+  li.classList.add('flash');
+  setTimeout(() => li.classList.remove('flash'), 1800);
+}
+
+// ------------------------------------------------------------------ 3D
+function loadScript(src, integrity) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous';
+    s.onload = resolve; s.onerror = () => reject(new Error(src));
+    document.head.appendChild(s);
+  });
+}
+function cssColor(varName) {
+  const probe = document.createElement('span');
+  probe.style.color = `var(${varName})`;
+  document.body.appendChild(probe);
+  const c = getComputedStyle(probe).color;
+  probe.remove();
+  return c;
+}
+async function startThree() {
+  if (three.started) return;
+  three.started = true;
+  try {
+    for (const [src, sri] of THREE_SRC) await loadScript(src, sri);
+  } catch (err) {
+    $('#three-status').textContent = 'The 3D library didn’t load. Check the connection, then reload the page.';
+    return;
+  }
+  const T = window.THREE, fig = $('#three-fig');
+  let renderer;
+  try {
+    renderer = new T.WebGLRenderer({antialias: true, alpha: true});
+  } catch (err) {
+    $('#three-status').textContent = 'This browser can’t show 3D right now (WebGL is off or unavailable). The plan still works.';
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  fig.appendChild(renderer.domElement);
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(40, 1, 1, 10000);
+  const controls = new T.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.dampingFactor = 0.12;
+  controls.maxPolarAngle = Math.PI * 0.495; controls.screenSpacePanning = true;
+  scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 0.95));
+  const sun = new T.DirectionalLight(0xffffff, 0.55); sun.position.set(-400, 900, 600); scene.add(sun);
+  Object.assign(three, {T, renderer, scene, camera, controls, group: null, walls: [], picks: [], home: null});
+  controls.addEventListener('change', () => { three.needs = true; });
+  const ro = new ResizeObserver(() => {
+    const w = fig.clientWidth, h = fig.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); three.needs = true;
+    three.sized = true;
+    if (!three.fitted) { setCamera('home'); three.fitted = true; }   // first real size: frame the floor
+  });
+  ro.observe(fig);
+  three.ro = ro;
+  buildThree();
+  $('#three-status').hidden = true;
+  three.ready = true;
+  let down = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ray = new T.Raycaster();
+    ray.setFromCamera(new T.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1), camera);
+    const hit = ray.intersectObjects(three.picks.filter((m) => m.visible), false)[0];
+    if (hit) openSheet(hit.object.userData.id); else closeSheet();
+  });
+  const tick = () => {
+    requestAnimationFrame(tick);
+    if (state.tab !== '3d') return;
+    const moved = controls.update();
+    if (moved || three.needs) { updateCutaway(); renderer.render(scene, camera); three.needs = false; }
+  };
+  tick();
+}
+function buildThree(keepView) {
+  const {T, scene} = three, fl = floor();
+  if (three.group) { scene.remove(three.group); three.group.traverse((o) => { o.geometry && o.geometry.dispose(); }); }
+  const g = new T.Group();
+  three.group = g; three.walls = []; three.picks = []; three.mats = new Map();
+  if (!fl || !fl.rooms.length) { scene.add(g); return; }
+  const mat = (key, color, opts = {}) => {
+    if (!three.mats.has(key)) three.mats.set(key, new T.MeshLambertMaterial({color: new T.Color(color), ...opts}));
+    return three.mats.get(key);
+  };
+  const edgeMat = new T.LineBasicMaterial({color: new T.Color(cssColor('--objline'))});
+  const shapeOf = (pts) => { const s = new T.Shape(); pts.forEach((p, i) => (i ? s.lineTo(p[0], p[1]) : s.moveTo(p[0], p[1]))); return s; };
+  for (const r of fl.rooms) {
+    const floors = r.zones.length ? r.zones.map((z) => [z.polygon, `--${zoneClass(z.kind)}`, z.id]) : [[r.outline, '--z-other', r.id]];
+    for (const [poly, v, id] of floors) {
+      const geo = new T.ShapeGeometry(shapeOf(poly)); geo.rotateX(-Math.PI / 2);
+      if (!three.mats.has(v)) three.mats.set(v, new T.MeshBasicMaterial({color: new T.Color(cssColor(v)), side: T.DoubleSide}));
+      const m = new T.Mesh(geo, three.mats.get(v));
+      m.userData.id = id; g.add(m); three.picks.push(m);
+    }
+    const ceiling = r.ceiling ? r.ceiling.v : 96;
+    const unit = new T.BoxGeometry(1, 1, 1); unit.translate(0, 0.5, 0);
+    for (const w of r.walls) {
+      const L = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
+      const ux = (w.b[0] - w.a[0]) / L, uy = (w.b[1] - w.a[1]) / L;
+      const t = w.thickness ? w.thickness.v : 4.5, h = w.height ? w.height.v : ceiling;
+      const ops = r.openings.filter((o) => o.wall === w.id).map((o) => {
+        const s0 = (o.a[0] - w.a[0]) * ux + (o.a[1] - w.a[1]) * uy, s1 = (o.b[0] - w.a[0]) * ux + (o.b[1] - w.a[1]) * uy;
+        return {o, s0: Math.min(s0, s1), s1: Math.max(s0, s1)};
+      }).sort((a, c) => a.s0 - c.s0);
+      const parts = [];
+      let at = 0;
+      for (const {o, s0, s1} of ops) {
+        if (s0 > at) parts.push([at, s0, 0, h]);
+        if (o.kind === 'window') { parts.push([s0, s1, 0, o.sill ? o.sill.v : 36]); parts.push([s0, s1, o.head ? o.head.v : 80, h]); }
+        else parts.push([s0, s1, o.height ? o.height.v : 80, h]);
+        at = Math.max(at, s1);
+      }
+      if (at < L) parts.push([at, L, 0, h]);
+      const segs = [];
+      for (const [s0, s1, y0, y1] of parts) {
+        if (s1 - s0 < 0.1 || y1 - y0 < 0.1) continue;
+        const m = new T.Mesh(unit, mat('wall', cssColor('--line')));
+        const sm = (s0 + s1) / 2;
+        const cx = w.a[0] + ux * sm + w.out[0] * t / 2, cy = w.a[1] + uy * sm + w.out[1] * t / 2;
+        m.position.set(cx, y0, -cy); m.rotation.y = Math.atan2(uy, ux);
+        m.scale.set(s1 - s0, y1 - y0, t);
+        m.userData.id = w.id; g.add(m); three.picks.push(m);
+        segs.push({m, y0, y1});
+      }
+      const mid = [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2];
+      three.walls.push({segs, mid, out: w.out});
+    }
+    for (const it of r.items) {
+      const geo = new T.ExtrudeGeometry(shapeOf(it.footprint), {depth: Math.max(0.5, it.z1 - it.z0), bevelEnabled: false});
+      geo.rotateX(-Math.PI / 2);
+      const upper = it.z0 >= 40, kind = it.cls === 'object' ? 'obj' : APPLIANCES.has(it.kind) ? 'app' : upper ? 'up' : 'fix';
+      const color = {obj: cssColor('--obj'), app: cssColor('--app'), up: cssColor('--card'), fix: cssColor('--fix')}[kind];
+      const m = new T.Mesh(geo, mat(kind, color));
+      m.position.y = it.z0; m.userData.id = it.id;
+      m.add(new T.LineSegments(new T.EdgesGeometry(geo), edgeMat));
+      g.add(m); three.picks.push(m);
+    }
+  }
+  scene.add(g);
+  const b = fl.rooms.reduce((a, r) => [Math.min(a[0], r.bounds[0]), Math.min(a[1], r.bounds[1]), Math.max(a[2], r.bounds[2]), Math.max(a[3], r.bounds[3])],
+    [Infinity, Infinity, -Infinity, -Infinity]);
+  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, D = Math.max(b[2] - b[0], b[3] - b[1]);
+  const R = Math.hypot(b[2] - b[0], b[3] - b[1]) / 2;
+  const top = Math.max(...fl.rooms.map((r) => (r.ceiling ? r.ceiling.v : 96)));
+  const corners = [];
+  for (const x of [b[0], b[2]]) for (const y of [b[1], b[3]]) for (const z of [0, top]) corners.push(new T.Vector3(x, z, -y));
+  three.home = {target: [cx, 24, -cy], dir: [-0.45, 0.78, 0.62], R, D, corners};
+  if (!keepView) {
+    three.fitted = false;
+    if (three.sized) { setCamera('home'); three.fitted = true; }
+  }
+  three.needs = true;
+  three.highlight && three.highlight(state.sel);
+}
+function setCamera(which) {
+  const {camera, controls, home} = three;
+  if (!home) return;
+  // back off far enough that the whole floor fits the narrower of the two fields of view
+  const half = Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.min(1, camera.aspect));
+  const d = which === 'top' ? [0, 1, 0.001] : home.dir, n = Math.hypot(...d);
+  let dist = home.R / Math.sin(half);
+  const place = () => {
+    camera.position.set(home.target[0] + d[0] / n * dist, home.target[1] + d[1] / n * dist, home.target[2] + d[2] / n * dist);
+    camera.lookAt(...home.target); camera.far = dist * 4; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  };
+  for (let i = 0; i < 4; i++) {   // pull in until the floor's bounding box just fits the screen
+    place();
+    const reach = Math.max(...home.corners.map((c) => { const v = c.clone().project(camera); return Math.max(Math.abs(v.x), Math.abs(v.y)); }));
+    dist *= reach / 0.96;
+  }
+  place();
+  controls.target.set(...home.target);
+  controls.update(); three.needs = true;
+}
+function updateCutaway() {
+  const cam = three.camera.position;
+  for (const w of three.walls) {
+    const near = state.walls === 'cut' && ((cam.x - w.mid[0]) * w.out[0] + (-cam.z - w.mid[1]) * w.out[1]) > 0;
+    for (const s of w.segs) {
+      const top = near ? Math.min(s.y1, CUT_IN) : s.y1;
+      s.m.visible = top - s.y0 > 0.1;
+      if (s.m.visible) s.m.scale.y = top - s.y0;
+    }
+  }
+}
+three.highlight = (id) => {
+  if (!three.ready) return;
+  const sel = three.mats.get('sel') || new three.T.MeshLambertMaterial({color: new three.T.Color(cssColor('--accent'))});
+  three.mats.set('sel', sel);
+  for (const m of three.picks) {
+    if (m.userData.base === undefined) m.userData.base = m.material;
+    m.material = m.userData.id === id ? sel : m.userData.base;
+  }
+  three.needs = true;
+};
+$('#three-reset').addEventListener('click', () => setCamera('home'));
+$('#three-top').addEventListener('click', () => setCamera('top'));
+$$('[data-walls]').forEach((b) => b.addEventListener('click', () => {
+  state.walls = b.getAttribute('data-walls');
+  $$('[data-walls]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  three.needs = true;
+}));
+
+// ------------------------------------------------------------------ controls and tabs
+$$('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+  state.mode = b.getAttribute('data-mode');
+  $$('[data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  drawPlan(); renderLegend();
+}));
+$('#dims-toggle').addEventListener('click', (e) => {
+  state.dims = !state.dims; e.currentTarget.setAttribute('aria-pressed', String(state.dims)); drawPlan();
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-floor]');
+  if (!b) return;
+  state.floor = b.getAttribute('data-floor');
+  closeSheet(); renderHeader(); view.k = 1; view.x = 0; view.y = 0; drawPlan(); renderLegend();
+  if (three.ready) buildThree();
+});
+function route() {
+  const want = location.hash.slice(1);
+  state.tab = ['plan', '3d', 'capture'].includes(want) ? want : 'plan';
+  for (const t of ['plan', '3d', 'capture']) $(`#view-${t}`).hidden = t !== state.tab;
+  $$('.tabs a').forEach((a) => (a.getAttribute('data-tab') === state.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  if (state.tab === '3d') { startThree(); three.needs = true; }
+  if (state.tab === 'plan') drawPlan();
+  if (state.tab === 'capture') { closeSheet(); renderCapture(); flashItem(); }
+}
+window.addEventListener('hashchange', route);
+const retheme = () => { if (three.ready) buildThree(true); };
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
+const themeObserver = new MutationObserver(retheme);
+themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+
+renderHeader();
+renderLegend();
+renderCapture();
+route();
+}

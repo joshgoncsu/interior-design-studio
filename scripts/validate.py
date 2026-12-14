@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 import yaml
+import yamlio
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 from shapely.geometry import Point, Polygon
@@ -52,6 +53,7 @@ FILE_KINDS: list[tuple[str, str, str]] = [
     ("systems/*.yaml", "system.schema.json", "system"),
     ("evidence/index.yaml", "evidence.schema.json", "evidence"),
     ("measurements/*.yaml", "measurement.schema.json", "measurement"),
+    ("scenarios/*.yaml", "scenario.schema.json", "scenario"),    # briefs (SPEC §8.4): checked, but hold no facts or entities
 ]
 
 # Numeric fields that are bookkeeping, not facts about the house.
@@ -123,7 +125,7 @@ def _stringify_dates(value: Any) -> Any:
 
 
 def load_yaml(path: Path) -> Any:
-    return _stringify_dates(yaml.safe_load(path.read_text(encoding="utf-8")))
+    return _stringify_dates(yamlio.load(path))
 
 
 def load_schemas() -> dict[str, dict]:
@@ -252,7 +254,7 @@ def check_provenance(docs: list[Doc], report: Report) -> int:
     """Every numeric fact must resolve to a provenance with src, date and conf. Safe on any input."""
     checked = 0
     for doc in docs:
-        if doc.kind in ("measurement", "evidence"):
+        if doc.kind in ("measurement", "evidence", "scenario"):
             continue  # a measurement session is itself the evidence; the index has no facts
         for leaf_path, prov in iter_numeric_leaves(doc.data, None, ""):
             checked += 1
@@ -298,6 +300,8 @@ def collect_ids(docs: list[Doc], report: Report) -> dict[str, Entity]:
             for i, ev in enumerate(items if isinstance(items, list) else []):
                 claim(ev, "evidence", f"{doc.path}#evidence[{i}]")
             continue
+        if doc.kind == "scenario":
+            continue  # a brief's id names a branch, not something in the house
         claim(d, doc.kind, doc.path)
         if doc.kind == "room":
             for coll, kind in ROOM_COLLECTIONS.items():
@@ -318,7 +322,12 @@ def check_references(docs: list[Doc], ids: dict[str, Entity], report: Report) ->
         for where, ref in iter_refs(d):
             if ref not in evidence:
                 report.add("ERROR", "VAL-REF", f"{doc.path}#{where}", f"evidence '{ref}' is not in evidence/index.yaml")
-        if doc.kind == "house":
+        if doc.kind == "scenario":
+            if d["room"] not in rooms:
+                report.add("ERROR", "VAL-REF", doc.path, f"room '{d['room']}' does not exist")
+            if Path(doc.path).stem != d["id"]:
+                report.add("ERROR", "VAL-REF", doc.path, f"id '{d['id']}' doesn't match the file name")
+        elif doc.kind == "house":
             for f_id in d.get("floors", []):
                 if f_id not in floors:
                     report.add("ERROR", "VAL-REF", doc.path, f"floor '{f_id}' has no floors/{f_id}.yaml")
@@ -351,11 +360,24 @@ def check_references(docs: list[Doc], ids: dict[str, Entity], report: Report) ->
                 entity_id, _, field_name = target.partition(".")
                 entity_id = entity_id.split(":")[0]
                 where = f"{doc.path}#checks[{i}]"
-                if entity_id not in ids:
+                if target.endswith((".swing", ".door")):
+                    report.add("ERROR", "VAL-TARGET", where,
+                               f"'{target}' is an answer, not a measurement: record it in the room file "
+                               "(the opening's `swing` block or the fixture's `door` block)")
+                    continue
+                field_name, _, side = field_name.partition(".")
+                if field_name == "overhang" and not side:
+                    report.add("ERROR", "VAL-TARGET", where,
+                               f"'{target}' is four lengths, not one measurement: name the side, "
+                               f"'{entity_id}.overhang.<n|e|s|w>'")
+                elif entity_id not in ids:
                     report.add("ERROR", "VAL-REF", where, f"target '{target}' names unknown id '{entity_id}'")
                 elif field_name and field_name not in fields.get(ids[entity_id].kind, set()):
                     report.add("ERROR", "VAL-REF", where,
                                f"target '{target}': a {ids[entity_id].kind} has no field '{field_name}'")
+                elif side and (ids[entity_id].kind != "fixture" or field_name != "overhang"):
+                    report.add("ERROR", "VAL-REF", where,
+                               f"target '{target}': only a fixture's overhang takes a side ('<fixture-id>.overhang.<n|e|s|w>')")
 
 
 def check_room_geometry(doc: Doc, tolerance: float, report: Report) -> dict[str, Any]:

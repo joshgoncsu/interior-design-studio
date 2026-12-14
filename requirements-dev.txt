@@ -1,2 +1,7 @@
 -r requirements.txt
 pytest>=8.0
+pytest-xdist>=3.5
+pytest-cov>=5.0
+coverage>=7.10
+diff-cover>=9.0
+playwright>=1.40   # viewer smoke test; uses the CI runner's Google Chrome

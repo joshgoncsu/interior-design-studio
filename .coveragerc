@@ -1,0 +1,15 @@
+# Coverage for CI (SPEC §11.2). Used by: pytest --cov=scripts --cov-branch
+# `patch = subprocess` measures scripts that tests run as subprocesses (the privacy guard in GT-08).
+[run]
+branch = true
+parallel = true
+patch = subprocess
+omit =
+    */tests/*
+
+[report]
+show_missing = true
+skip_empty = true
+
+[xml]
+output = coverage.xml

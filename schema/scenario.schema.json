@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/scenario.schema.json",
+  "title": "scenarios/<id>.yaml: a scenario brief (SPEC §8.4)",
+  "description": "The brief lives on main; on a scenario branch the same file also records the applied option, its base commit and the date. Other keys (proposal and review paths, branch maps, owner answers) are allowed.",
+  "type": "object",
+  "required": ["id", "room", "title", "brief", "status", "date"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "room": { "$ref": "common.schema.json#/$defs/id" },
+    "title": { "type": "string", "minLength": 1 },
+    "brief": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["draft", "reviewed", "presented", "accepted", "declined"] },
+    "date": { "$ref": "common.schema.json#/$defs/date" },
+    "option": { "type": "string", "minLength": 1 },
+    "base": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "applied": { "$ref": "common.schema.json#/$defs/date" }
+  },
+  "dependentRequired": { "option": ["base", "applied"] },
+  "additionalProperties": true
+}

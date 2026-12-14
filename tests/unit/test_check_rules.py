@@ -314,6 +314,18 @@ def test_corner_of_two_runs_is_not_a_walkway():
     assert not hits(run(SAMPLE), "KIT-03")
 
 
+def test_sink_set_into_a_base_cabinet_is_not_furniture_in_front_of_it(house):
+    # the scan's way: one long base cabinet with the sink set into it (nested), not a separate sink base. The sink
+    # stands a hair proud of the cabinet front (an apron front, or a scan's slight rotation): still not a walkway.
+    def edit(d):
+        fx(d, "kitchen-base-n1").update(width=78)
+        fx(d, "kitchen-sink").update(offset=24, depth=24.5)     # past the island's end: a stretch nobody faces
+    edit_yaml(house / KITCHEN, edit)
+    res = run(house)
+    assert not hits(res, "KIT-03")
+    assert not [f for f in hits(res, "GEOM-01") if "kitchen-sink" in f["entities"]]
+
+
 # --------------------------------------------------------------------------- KIT-04
 
 def set_passage_width(house, width):

@@ -347,3 +347,52 @@ def test_an_overhang_target_must_name_a_side_and_a_fixture(house):
         assert any(f.code == "VAL-REF" for f in rep.errors), target
     edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].__delitem__(slice(6, None)))
     assert "VAL-SCHEMA" in tape_target(house, "kitchen-island.overhang.x").codes("ERROR")      # not a compass side
+
+
+# --------------------------------------------------------------------------- scenario briefs (SPEC §8.4)
+
+BRIEF = """id: island-seating
+room: kitchen
+title: More seats at the island
+brief: Try a longer island with a third stool.
+status: draft
+date: 2026-01-12
+"""
+
+
+def codes(report, path):
+    return {(f.code, f.where.split("#")[0]) for f in report.findings if f.where.startswith(path)}
+
+
+def test_a_good_brief_is_clean_and_adds_no_entity(house):
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(BRIEF, encoding="utf-8")
+    before = validate(SAMPLE).summary
+    r = validate(house)
+    assert not r.errors and r.summary["files"] == before["files"] + 1 and r.summary["ids"] == before["ids"]
+
+
+def test_a_brief_that_is_not_yaml_is_an_error(house):
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(BRIEF + "notes: a standard machine (class: small)\n", encoding="utf-8")
+    assert ("VAL-YAML", "scenarios/island-seating.yaml") in codes(validate(house), "scenarios/")
+
+
+@pytest.mark.parametrize("change, code", [
+    ("status: maybe", "VAL-SCHEMA"),                       # not a known status
+    ("room: garage", "VAL-REF"),                           # no such room
+    ("id: other-name", "VAL-REF"),                         # id and file name differ
+    ("option: opt-a", "VAL-SCHEMA"),                       # an applied option needs its base and date
+])
+def test_brief_problems(house, change, code):
+    key = change.split(":")[0]
+    text = "\n".join(l for l in BRIEF.splitlines() if not l.startswith(key + ":")) + "\n" + change + "\n"
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(text, encoding="utf-8")
+    assert (code, "scenarios/island-seating.yaml") in codes(validate(house), "scenarios/")
+
+
+def test_an_applied_brief_with_base_and_date_is_clean(house):
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(BRIEF + "option: opt-a\nbase: '0123abc'\napplied: 2026-01-13\n", encoding="utf-8")
+    assert not validate(house).errors

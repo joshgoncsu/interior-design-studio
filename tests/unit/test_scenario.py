@@ -402,7 +402,7 @@ def test_scenario_file_base_wins_over_the_merge_base(capsys, repo, tmp_path):
     git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
     base = git(repo, "rev-parse", "HEAD")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/sc-test.yaml").write_text(f"id: sc-test\nroom: kitchen\nbase: {base}\n")
+    (repo / "scenarios/sc-test.yaml").write_text(f"id: sc-test\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\noption: a\napplied: 2026-01-12\nbase: {base}\n")
     apply(capsys, repo, tmp_path, proposal())
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "scenario")
@@ -423,7 +423,7 @@ def test_longest_scenario_file_name_wins(repo, tmp_path):
 def test_a_scenario_file_without_a_base_falls_through_to_the_merge_base(capsys, repo):
     git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nroom: kitchen\n")
+    (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\n")
     _, out, _ = run(capsys, "check", repo)
     assert "merge base with main" in out.splitlines()[0]
 
@@ -982,7 +982,8 @@ def test_a_scenario_file_without_a_base_does_not_stop_the_search(repo):
 def test_a_branch_that_is_not_a_scenario_branch_ignores_a_scenario_file_of_its_name(capsys, repo):
     git(repo, "checkout", "-q", "-b", "other")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/other.yaml").write_text("id: other\nbase: 0000000000000000000000000000000000000000\n")
+    (repo / "scenarios/other.yaml").write_text("id: other\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\n"
+                                             "option: a\napplied: 2026-01-12\nbase: '0000000000000000000000000000000000000000'\n")
     assert sc.scenario_base(repo, "other") is None
     _, out, err = run(capsys, "check", repo)
     assert err == "" and "merge base with main" in out.splitlines()[0]

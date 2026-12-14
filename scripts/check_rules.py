@@ -8,8 +8,9 @@ Output, one line per finding: ``SEVERITY RULE-ID: detail``.
   WARN   below a rule's ideal value
   INFO   worth knowing (for example, an overlap that is within the scan tolerance)
   SKIP   the model lacks the data the rule needs (never an ERROR)
-A rule whose checker isn't built yet gives nothing at all (no SKIP). Part 1a of Phase 3 builds KIT-01 to KIT-04,
-KIT-13, DOOR-01, GEOM-01, CIRC-01 and WIN-01; part 1b builds the rest of the kitchen rules.
+A rule whose checker isn't built gives nothing at all (no SKIP); every rule in the tables has one now. Part 1a of Phase 3
+builds KIT-01 to KIT-04, KIT-13, DOOR-01, GEOM-01, CIRC-01 and WIN-01; part 1b(1) builds the landing-area rules KIT-05 to
+KIT-08, KIT-14 and KIT-15 on the counter model in scripts/counters.py; part 1b(2) builds KIT-09 to KIT-12.
 
 Exit status: 0 when there is no ERROR, 1 when there is any, 2 for a usage or data problem (one line on stderr).
 JSON: always a list with one object per room, ``{room, findings: [{severity, rule, detail, entities, values, source}],
@@ -30,6 +31,28 @@ microwave over a range overlap in plan but not in space, so z ranges (mount_heig
 decide whether two items can collide. An item with no height is assumed to collide with anything standing on the
 floor, and not with anything hung on a wall.
 
+Landing areas (KIT-05 to KIT-08, KIT-14, KIT-15) are best practice: WARN or nothing, never ERROR, and missing data is a
+SKIP. Counter frontage comes from counters.py (runs of landing surfaces along the walls, round inside corners, and along
+islands). Two items that share a stretch of counter are checked together: the stretch must be the larger of their two
+needs plus shared_extra_in, and one WARN names both.
+
+Dishwasher, work triangle, tall towers and seating (KIT-09 to KIT-12) are best practice too: WARN or nothing, never ERROR, a
+missing piece of data is a SKIP, and a length within the scan tolerance of its line that isn't taped gets the tape note.
+  KIT-09  the dishwasher's nearest edge within max_distance_to_sink_in of the nearest sink's (along the frontage on one run or
+          one chain of runs round inside corners, else the plan distance), and min_standing_space_in between each side of a
+          dishwasher on a wall and a floor-standing fixture at a right angle to it (the return run at an inside corner, or
+          anything reaching into the strip beside the open door; never a neighbour in its own run, or one joined to it at a
+          straight joint). No sink is KIT-07's one SKIP, which names KIT-09 and KIT-10.
+  KIT-10  legs between the centre-front points of the sink, the cooking surface and the refrigerator (smallest total when there
+          are several): each leg within min_leg_in and max_leg_in, the three within max_sum_in, no leg through an island or
+          peninsula by more than max_island_intrusion_in. Straight lines; the traffic guideline isn't checked.
+  KIT-11  no tall (tall_min_in), full-depth (full_depth_min_in) unit strictly between two work centers of different kinds on
+          one run or a chain of runs joined at inside corners; a unit lying inside the corner square is fine; a refrigerator counts as
+          tall when it stands between two other centers; abutting units are one bank.
+  KIT-12  seats (SEATING kinds) within seat_reach_in of an island, peninsula, counter, table or desk edge: width per seat, knee
+          space (the fixture's `overhang` on that side, or a tape check of `<fixture-id>.overhang.<n|e|s|w>`), and the clear
+          distance behind the seats against the behind_default line of behind_seat_in.
+
 Adapted ideas: the rule table format and the swing-arc check come from planhaus (MIT); no planhaus code is used
 (see THIRD_PARTY_NOTICES.md).
 """
@@ -37,6 +60,7 @@ Adapted ideas: the rule table format and the swing-arc check come from planhaus 
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import re
@@ -52,10 +76,15 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from names import Namer, kind_word, number_word, plural
+from names import Namer, kind_word, number_word, once_each_hint, plural
+import counters
+from roomfacts import (COUNTER_TOP_IN, DEFAULTS, EITHER_SIDE, FRONT_SRC, LATCH_SIDE, LEN_EPS, NO_SIDE, SEAT_SURFACE_KINDS, SEATING, SIDE_KEY, RoomFacts,
+                       Surface, coords_of, knee_boxes, kitchen_items, microwave_status, overhang_have, overhang_instruction,
+                       appliance_front, best_across, fridge_status, read_fridge, read_microwave, runs_of, seat_groups, seat_surfaces, seat_word_of, seating_sides, touching_groups,
+                       tower_hits, union_shape, z_range)
 from facing import Edge, dot, facing_between, front_edges_of, poly_edges
 from capture_checklist import (APPLIANCE_DOOR_KINDS, FACE, FLOOR_KINDS, PLAIN, compass, conf_of, conf_of_geometry, footprint,
-                               in_kitchen_scope, island_aisle_pairs, island_aisle_target, kitchen_scope, lowest, wall_hint, wall_label, windows_word)
+                               in_kitchen_scope, island_aisle_pairs, island_aisle_target, kitchen_fixtures, kitchen_scope, lowest, wall_hint, wall_label, windows_word)
 import yamlio
 from validate import DEFAULT_TOLERANCE_IN, build_validators, load_yaml, num
 
@@ -64,15 +93,11 @@ DEFAULT_RULES_DIR = ENGINE_ROOT / "rules"
 RULE_FILES = ("kitchen.yaml", "general.yaml")   # the rule tables; other files in rules/ (scan.yaml) have other formats
 
 SEVERITIES = ("ERROR", "WARN", "INFO", "SKIP")
-# Defaults for studio values that normally come from the rules files (a rules folder without them still works).
-DEFAULTS = {"ignore_in": 0.25, "as_built_margin_in": 2.0, "facing_cutoff_deg": 10.0, "min_facing_overlap_in": 6.0,
-            "lookahead_in": 72.0, "min_span_in": 12.0, "doorway_strip_in": 3.0, "nested_fraction": 0.9, "low_z_in": 30.0,
-            "mouth_in": 60.0, "seed_in": 30.0, "pinch_group_in": 12.0, "reach_over_width_in": 12.0}
+
 DEFAULT_DOOR_HEIGHT_IN = 80.0
+DEFAULT_SWING_IN = 24.0       # KIT-09: how far an open dishwasher door reaches when its swing depth isn't recorded
 SEARCH_SLACK_IN = 0.02        # CIRC-01's width search is exact to about 0.01 in; a width within this of a line is on it
 LEGEND = "Left and right mean as you face the wall from inside the room."
-SEATING = {"stool", "barstool", "bar-stool", "chair", "bench"}      # tucked under counters and tables: not obstacles
-TABLES = ("table", "desk", "counter")                               # object kinds seating tucks under
 NESTED = {("cooktop", "base-cabinet"), ("cooktop", "counter"), ("cooktop", "island"), ("cooktop", "peninsula"),
           ("sink", "counter")}                                      # set into another fixture: they overlap on purpose
 HOSTS = {"island", "peninsula", "base-cabinet", "counter"}          # appliances set inside one of these are nested
@@ -81,7 +106,6 @@ APPLIANCE_DOORS = APPLIANCE_DOOR_KINDS
 # Planned items are proposals (and, later, scenario edits, which use `proposal`); everything else, including
 # assumed and missing, describes the house as built. See Ctx.conflict_severity for how that decides severity.
 PLANNED_SRC = {"proposal"}
-FRONT_SRC = {"owner", "proposal"}      # who may say which way a freestanding appliance faces
 AS_BUILT_SRC = {"scan", "tape", "photo", "doc", "owner", "derived"}
 
 
@@ -113,10 +137,34 @@ def fmt(v: float) -> str:
 
 
 def rounded(values: dict[str, Any]) -> dict[str, Any]:
-    return {k: round(v, 2) if isinstance(v, float) else v for k, v in values.items()}
+    return {k: float(round(v, 2)) if isinstance(v, float) else v for k, v in values.items()}
 
 
 # --------------------------------------------------------------------------- rules
+
+BEHIND_LINES = ("no_traffic", "edge_past", "walk_past")
+
+
+def check_seating_values(file: str, rule: dict) -> None:
+    """KIT-12's values must make sense as written: the knee table's heights are numbers, behind_seat_in has only the lines
+    no_traffic, edge_past and walk_past, behind_default is one of them and seat_reach_in isn't negative. Anything else is a
+    rules-file error here, not an internal error while checking a room."""
+    if rule["id"] != "KIT-12":
+        return
+    knee = rule.get("knee_depth_by_surface_height_in")
+    if knee is not None and (not isinstance(knee, dict) or not knee
+                             or any(isinstance(k, bool) or not isinstance(k, (int, float)) for k in knee)):
+        raise DataError(f"{file}: KIT-12.knee_depth_by_surface_height_in must map table heights (numbers of inches) to depths")
+    lines = rule.get("behind_seat_in")
+    if lines is not None and (not isinstance(lines, dict) or not lines or any(k not in BEHIND_LINES for k in lines)):
+        raise DataError(f"{file}: KIT-12.behind_seat_in may only have the lines {', '.join(BEHIND_LINES)}")
+    default = rule.get("behind_default", DEFAULTS["KIT-12.behind_default"])
+    if default not in BEHIND_LINES or default not in (lines if lines is not None else DEFAULTS["KIT-12.behind_seat_in"]):
+        raise DataError(f"{file}: KIT-12.behind_default must be one of the behind_seat_in lines ({', '.join(BEHIND_LINES)})")
+    reach = rule.get("seat_reach_in")
+    if reach is not None and reach < 0:
+        raise DataError(f"{file}: KIT-12.seat_reach_in must not be negative")
+
 
 def load_rules(rules_dir: Path) -> dict[str, dict]:
     """The rules by ID, from kitchen.yaml and general.yaml (plus any other file in the folder with a `rules` list)."""
@@ -144,6 +192,7 @@ def load_rules(rules_dir: Path) -> dict[str, dict]:
                 numbers = list(value.values()) if isinstance(value, dict) else [value]
                 if key.endswith("_in") and any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in numbers):
                     raise DataError(f"{path.name}: {rule['id']}.{key} must be a number of inches")
+            check_seating_values(path.name, rule)
             if rule["id"] in rules:
                 raise DataError(f"{path.name}: rule {rule['id']} is defined twice")
             rules[rule["id"]] = rule
@@ -186,16 +235,6 @@ def tolerance_note(rule: dict, value: float, conf: str | None, tol: float) -> tu
 
 # --------------------------------------------------------------------------- model context
 
-def coords_of(geom) -> list[tuple[float, float]]:
-    return [tuple(p) for p in shapely.get_coordinates(geom)]
-
-
-def z_range(item: dict) -> tuple[float, float | None]:
-    """Floor-to-top of an item: mount_height up to mount_height + height (None when the height isn't known)."""
-    z0 = num(item.get("mount_height")) or 0.0
-    h = num(item.get("height"))
-    return z0, (z0 + h if h is not None else None)
-
 
 def z_overlap(a: dict, b: dict) -> bool:
     (a0, a1), (b0, b1) = z_range(a), z_range(b)
@@ -224,47 +263,25 @@ def sector(center: tuple[float, float], radius: float, v_from: tuple[float, floa
     return Polygon(pts)
 
 
-class Ctx:
-    """One room, ready for the checks: shapes, walls, the kitchen area, the rules and the house facts."""
+class Ctx(RoomFacts):
+    """One room, ready for the checks: the room's facts (roomfacts.RoomFacts: shapes, walls, the kitchen area, the rule
+    values) plus the other rooms, the house facts, the tape and the tolerance."""
 
     def __init__(self, room: dict, rooms: dict[str, dict], rules: dict[str, dict], house: dict,
                  taped: dict[str, float], tol: float):
-        self.room, self.rooms, self.rules, self.house, self.taped, self.tol = room, rooms, rules, house, taped, tol
-        self.id = room["id"]
-        self.poly = Polygon(room["polygon"])
-        self.walls = {w["id"]: w for w in room.get("walls", [])}
-        self.openings = room.get("openings", [])
-        self.fixtures = room.get("fixtures", [])
-        self.objects = room.get("objects", [])
-        self.shapes: dict[str, Polygon | None] = {
-            it["id"]: footprint(it, self.walls, self.poly) for it in self.fixtures + self.objects}
-        self.items = {it["id"]: it for it in self.fixtures + self.objects}
+        super().__init__(room, rules, taped)
+        self.rooms, self.house, self.tol = rooms, house, tol
         cooks = num(house.get("household", {}).get("cooks"))
         self.cooks = int(cooks) if cooks is not None else None
-        self.kitchen, self.kitchen_zone_ids = kitchen_scope(room, self.poly)
-
-    def rule(self, rule_id: str) -> dict | None:
-        return self.rules.get(rule_id)
 
     # -- names the owner can find (the capture checklist's wall labels and hints)
     def wall_ref(self, wall_id: str) -> str:
         return f"wall {wall_label(wall_id)}{wall_hint(wall_id, self.fixtures, self.openings, self.walls)}"
 
-    def src_of(self, item: dict) -> str | None:
-        return (item.get("prov") or self.room["prov"]).get("src")
-
     def planned(self, item: dict) -> bool:
         """True for a planned item (PLANNED_SRC): its own prov, its room's, or any field of it, at any depth,
         says `proposal`."""
         return self.src_of(item) in PLANNED_SRC or has_proposal(item)
-
-    def value(self, rule_id: str, key: str) -> float:
-        rule = self.rules.get(rule_id) or {}
-        return rule.get(key, DEFAULTS[key])
-
-    @property
-    def noise(self) -> float:
-        return self.value("GEOM-01", "ignore_in")
 
     def conflict_severity(self, items: list[dict], overlap_in: float, kind: str, rule_id: str = "",
                           ctxs: "list[Ctx] | None" = None) -> str | None:
@@ -339,9 +356,6 @@ class Ctx:
             return f"the {name} edge"
         window = any(o["wall"] == item["wall"] and o["kind"] == "window" for o in self.openings)
         return f"the {name} edge along wall {wall_label(item['wall'])}" + (f" (the wall with the {windows_word(item['wall'], self.openings)})" if window else "")
-
-    def in_kitchen(self, item: dict) -> bool:
-        return in_kitchen_scope(item, self.shapes.get(item["id"]), self.kitchen, self.kitchen_zone_ids)
 
     def work_fixtures(self) -> list[dict]:
         return [f for f in self.fixtures if f["kind"] in FLOOR_KINDS and self.shapes.get(f["id"]) is not None
@@ -590,7 +604,7 @@ def walkway_findings(ctx: Ctx, rule: dict, work: list[dict], pairs: list[Facing]
             covered = [(f.lo, f.hi) for f in pairs if f.a is a and f.ea == ea]
             # an item touching a (the other run at a corner) isn't across from it: that stretch isn't a passage either
             for oid, it, shape in obstacles:
-                if it is not a and shape.distance(ctx.shapes[a["id"]]) < 0.5:
+                if it is not a and not nested(ctx, a, it) and shape.distance(ctx.shapes[a["id"]]) < 0.5:
                     along = [dot((p[0] - ea.a[0], p[1] - ea.a[1]), ea.t) for p in coords_of(shape)]
                     ahead = [dot((p[0] - ea.a[0], p[1] - ea.a[1]), ea.n) for p in coords_of(shape)]
                     if min(ahead) < 1.0 and max(ahead) > 1.0:
@@ -612,7 +626,7 @@ def walkway_findings(ctx: Ctx, rule: dict, work: list[dict], pairs: list[Facing]
                 if not wall_hit.is_empty and (m := min_forward(wall_hit, ea.a, ea.n)):
                     hits.append((m[0], "wall", None, m[1]))
                 for oid, it, shape in obstacles:
-                    if it is a:
+                    if it is a or nested(ctx, a, it):      # a sink set into this cabinet isn't in front of it
                         continue
                     inter = strip.intersection(shape)
                     if inter.is_empty or inter.area < 1e-6:
@@ -694,23 +708,6 @@ def check_doorway_width(ctx: Ctx) -> list[Finding]:
 
 
 # --------------------------------------------------------------------------- KIT-13
-
-def appliance_front(ctx: Ctx, item: dict) -> Edge | None:
-    """The edge an appliance's door opens from: its front along a wall, else (freestanding) the edge facing
-    where `rotation` points it (at rotation 0 the front faces plan south, -y; rotation is counterclockwise).
-    None when it stands free and no rotation is recorded by the owner or a proposal (not by a scan)."""
-    edges = poly_edges(ctx.shapes[item["id"]])
-    if item.get("wall") in ctx.walls:
-        return front_edges(ctx, item)[0]
-    rot = item.get("rotation")
-    if not isinstance(rot, (int, float)) or isinstance(rot, bool):
-        return None
-    if ctx.src_of(item) not in FRONT_SRC:        # a scanner folds rotations into (-90, 90], so it can't tell front from back
-        return None
-    r = math.radians(rot)
-    face = (math.sin(r), -math.cos(r))
-    return max(edges, key=lambda e: dot(e.n, face))
-
 
 def door_region(ctx: Ctx, item: dict, edge: Edge) -> Polygon | None:
     """The floor an appliance door covers when open, from its `door` block, or None when it has no door."""
@@ -932,7 +929,7 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
                 continue
             seat = lambda x: x in ctx.objects and x["kind"] in SEATING
             tucks = lambda x, y: seat(x) and (y in ctx.fixtures and y["kind"] in ("island", "peninsula", "counter", "base-cabinet")
-                                              or y in ctx.objects and any(t in y["kind"] for t in TABLES))
+                                              or y in ctx.objects and y["kind"] in SEAT_SURFACE_KINDS)
             if tucks(a, b) or tucks(b, a):
                 continue                       # a stool or chair pulled in under a counter or table
             depth = overlap(ctx.shapes[a["id"]], ctx.shapes[b["id"]])
@@ -969,18 +966,6 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
 
 
 # --------------------------------------------------------------------------- CIRC-01
-
-def once_each_hint(text: str) -> str:
-    """A wall hint in brackets, such as (next to the wall behind the sink), is given once per finding at most."""
-    seen: set[str] = set()
-
-    def keep(m: re.Match) -> str:
-        if m.group(0) in seen:
-            return ""
-        seen.add(m.group(0))
-        return m.group(0)
-    return re.sub(r" [(](?:next to |behind |the )[^()]*[)]", keep, text)
-
 
 def half(v: float) -> str:
     """A width or threshold as shown to the owner: to the nearest half inch."""
@@ -1239,6 +1224,876 @@ def check_windows(ctx: Ctx) -> list[Finding]:
     return out
 
 
+# --------------------------------------------------------------------------- KIT-05 to KIT-08, KIT-14, KIT-15
+
+LANDING_RULE = {"sink": "KIT-07", "range": "KIT-06", "cooktop": "KIT-06", "refrigerator": "KIT-05",
+                "wall-oven": "KIT-14", "microwave": "KIT-15"}
+
+
+@dataclass
+class Landing:
+    """One item's landing-area result: pass, warn or skip, the sides measured and what it needs on each side (0 when
+    the item is satisfied without that side), kept so two items that share a stretch can be combined. `assume` lists the
+    needs under each reading of an unrecorded handle side (one entry when the handle side is known)."""
+    item: dict
+    rule: dict
+    status: str
+    sides: dict
+    need: dict = field(default_factory=dict)
+    findings: list = field(default_factory=list)
+    assume: list = field(default_factory=list)
+
+
+
+def where(side: counters.Side) -> str:
+    return f"on its {side.name}" if side.name in ("left", "right") else f"at its {side.name}"
+
+
+def side_word(side: counters.Side) -> str:
+    return f"{side.name} side" if side.name in ("left", "right") else side.name
+
+
+def phrase(side: counters.Side, lead: bool) -> str:
+    """'10 in of counter on its right' (lead) or '30 in on its left'; round a corner when the frontage went."""
+    around = " (counting round the corner)" if side.corner else ""
+    if side.length < 0.005:
+        body = "no counter" if lead else "none"
+    else:
+        body = f"{fmt(side.length)} of counter" if lead else fmt(side.length)
+    return f"{body} {where(side)}{around}"
+
+
+def counter_text(side: counters.Side) -> str:
+    """'no counter' or '30 in of counter' (round the corner: said so)."""
+    around = " (counting round the corner)" if side.corner else ""
+    return ("no counter" if side.length < 0.005 else f"{fmt(side.length)} of counter") + around
+
+
+def used_pieces(*sides: counters.Side) -> list[str]:
+    return list(dict.fromkeys(i for s in sides for i in s.pieces))
+
+
+def side_values(sides: dict) -> dict[str, float]:
+    return {f"{s.name.replace(' ', '_')}_in": s.length for s in sides.values()}
+
+
+def failed(m: tuple) -> bool:
+    mode = m[2] if len(m) > 2 else False
+    if mode == "fired":
+        return True
+    return m[0] > m[1] + LEN_EPS if mode else m[0] < m[1] - LEN_EPS
+
+
+def landing_warn(ctx: Ctx, rule: dict, item: dict, detail: str, ids: list[str], values: dict,
+                 measures: list[tuple], every: bool = False, conf: str | None = None, tape: str | None = None,
+                 conf_ids: list[str] | None = None) -> Finding:
+    """A WARN (a landing area, and KIT-09 to KIT-12 which share it). The confidence is the lowest of the item and the pieces
+    used (or `conf`, when the measured value has a confidence of its own). The tape note goes only to a measure that fails
+    its line and is within the tolerance of it, nothing taped; a measure is (value, line), failing below the line,
+    (value, line, True) for an upper limit, failing above it, or (value, line, "fired") when the caller has already found it
+    failing (a tall unit's height, which is at or above its line). With `every` (a rule that needs two measures) the note goes
+    only when every failing measure is that close. `tape` is a note of the caller's own (a counter left out for a height
+    within the scan tolerance of the cutoff), added when nothing is taped and the confidence, with that of `conf_ids`, isn't H."""
+    conf = conf or lowest(ctx.conf(item), *(ctx.conf(ctx.items[i]) for i in ids if i in ctx.items))
+    tape_conf = lowest(conf, *(ctx.conf(ctx.items[i]) for i in conf_ids or [] if i in ctx.items))
+    notes = []
+    failing = [(m[0], m[1]) for m in measures if failed(m)]
+    for value, line in failing:
+        note = tolerance_note({"ideal_in": line}, value, conf, ctx.tol)
+        notes.append((abs(value - line), note) if note else None)
+    chosen = [n for n in notes if n]
+    best = min(chosen, key=lambda t: t[0]) if chosen and (not every or len(chosen) == len(failing)) else None
+    values = {**values, "confidence": conf}
+    if best:
+        detail += " " + best[1][0]
+        values["near_line_in"] = best[1][1]["near_line_in"]
+    if tape and tape_conf != "H":
+        detail += " " + tape
+    entities = [item["id"], *sorted(i for i in set(ids) if i != item["id"])]     # the same whichever way a wall is drawn
+    return Finding("WARN", rule["id"], detail, entities, rounded(values), rule["source"])
+
+
+def landing_skip(rule: dict, item: dict, detail: str, missing: str) -> Finding:
+    return Finding("SKIP", rule["id"], detail, [item["id"]], {"missing": missing}, rule["source"])
+
+
+def not_in_run(ctx: Ctx, rule: dict, item: dict) -> Landing:
+    return Landing(item, rule, "skip", {}, {}, [landing_skip(
+        rule, item, f"{up(ctx.nice(item))} isn't in a run of counter the checker can read, so its landing area can't be judged.", "geometry")])
+
+
+def door_phrase(door: str | None, sides: dict) -> str:
+    """Why the handle side can't be used: not recorded, or recorded but not a side of this run."""
+    if door is None:
+        return "isn't recorded (its door type)"
+    if door in LATCH_SIDE:
+        return f"can't be placed on a side of its counter run (its door type is {door})"
+    return f"can't be told from its door type ({door})"
+
+
+def surface_top(item: dict) -> float | None:
+    """The top of a cooking surface, or None when it isn't known: a cooktop recorded by its thickness only (no mount
+    height, under 20 in tall) says nothing about where its surface is."""
+    z0, top = z_range(item)
+    if item["kind"] == "cooktop" and num(item.get("mount_height")) is None and (top is None or top < 20):
+        return None
+    return top
+
+
+def level_of(ctx: Ctx, item: dict, rule: dict) -> tuple[float, float, float] | None:
+    """KIT-06: only counter at the cooking surface's own height is its landing area. The recorded top of a range or cooktop
+    is an upper bound (backguards, scan noise): a counter more than same_level_in above it is out, and one below it by more
+    than same_level_in plus the scan tolerance. A range's box top says nothing about where its cooking surface is beyond
+    being an upper bound, so for a range counter below it is never out. Unknown or odd tops (a surface that isn't at counter height) aren't
+    filtered."""
+    if rule["id"] != "KIT-06":
+        return None
+    top = surface_top(item)
+    if top is None or not (ctx.value("KIT-07", "landing_height_min_in") <= top <= ctx.value("KIT-07", "landing_height_max_in")):
+        return None
+    same = ctx.value("KIT-06", "same_level_in")
+    return top, same, (math.inf if item["kind"] == "range" else same + ctx.tol)
+
+
+def behind_finding(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict) -> Finding | None:
+    """KIT-06: a cooking surface in an island or peninsula needs island_behind_in of countertop behind it when the
+    island top is within same_level_in of the cooking surface's top."""
+    res = runs.behind(item, appliance_front(ctx, item))
+    if res is None:
+        return None
+    behind, host = res
+    need = ctx.value("KIT-06", "island_behind_in")
+    top = surface_top(item)
+    if host.top is not None and top is not None and abs(host.top - top) > ctx.value("KIT-06", "same_level_in"):
+        return None
+    if behind >= need - LEN_EPS:
+        return None
+    detail = (f"{up(ctx.nice(item))} has {fmt(max(behind, 0.0))} of countertop behind it in {ctx.nice(host.item)}; a cooking "
+              f"surface in an island or peninsula needs {fmt(need)} behind it.")
+    return landing_warn(ctx, rule, item, detail, [host.id], {"behind_in": max(behind, 0.0), "needs_behind_in": need},
+                        [(behind, need)])
+
+
+def landing_two_sided(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict, what: str) -> Landing:
+    """KIT-06 and KIT-07: the longer side has the larger value and the shorter the smaller."""
+    one, other = ctx.value(rule["id"], "landing_one_side_in"), ctx.value(rule["id"], "landing_other_side_in")
+    big, small = max(one, other), min(one, other)
+    sides = runs.sides(item, level_of(ctx, item, rule))
+    if sides is None:
+        return not_in_run(ctx, rule, item)
+    short, long = sorted(sides.values(), key=lambda s: (s.length, s.name))
+    ok = long.length >= big - LEN_EPS and short.length >= small - LEN_EPS
+    need = {s.name: (small if o.length >= big - LEN_EPS else big) for s, o in ((short, long), (long, short))}
+    ev = Landing(item, rule, "pass" if ok else "warn", sides, need, assume=[need])
+    if not ok:
+        dropped, close = {}, []
+        if level_of(ctx, item, rule) is not None:        # a side with counter only at another height says so
+            for name, plain in runs.sides(item).items():
+                gone = [i for i in plain.pieces if i not in sides[name].pieces and runs.pieces[i].kind not in counters.BODY_ONLY
+                        and runs.pieces[i].top is not None]
+                if sides[name].length < 0.005 and gone:        # the first piece left out that has a countertop of its own
+                    top = runs.pieces[gone[0]].top
+                    dropped[name] = top
+                    surf, same = surface_top(item), ctx.value("KIT-06", "same_level_in")
+                    past = top - surf - same if top > surf else (surf - same - ctx.tol) - top      # how far beyond the cutoff
+                    if past < ctx.tol - LEN_EPS:
+                        close.append((top, gone[0]))
+
+        def ph(side: counters.Side, lead: bool) -> str:
+            if side.name in dropped:
+                return (f"no counter at its height {where(side)} (the {fmt(dropped[side.name])} high counter there isn't at "
+                        f"the cooking surface's height)")
+            return phrase(side, lead)
+        detail = (f"{up(ctx.nice(item))} has {ph(short, True)} and {ph(long, False)}; {what} needs {fmt(one)} on "
+                  f"one side and {fmt(other)} on the other.")
+        measures = [(long.length, big), (short.length, small)]
+        ev.findings.append(landing_warn(ctx, rule, item, detail, used_pieces(short, long),
+                                        {**side_values(sides), "needs_one_side_in": one, "needs_other_side_in": other},
+                                        measures, every=True, conf_ids=[i for _, i in close],
+                                        tape=(f"The {fmt(min(close)[0])} high counter is within {fmt(ctx.tol)} of the cooking surface's "
+                                              f"height cutoff and the heights aren't taped, so a tape check of both would settle it."
+                                              if close else None)))
+    if rule["id"] == "KIT-06":
+        behind = behind_finding(ctx, runs, item, rule)
+        if behind:
+            ev.status = "warn"
+            ev.findings.append(behind)
+    return ev
+
+
+def undecided(ctx: Ctx, rule: dict, item: dict, sides: dict, line: float, door: str | None) -> Finding:
+    good = [s for s in sides.values() if s.length >= line - LEN_EPS]
+    return landing_skip(rule, item, f"Which side of {ctx.nice(item)} the handle is on {door_phrase(door, sides)}, and only "
+                        f"its {side_word(good[0])} has {fmt(line)} of counter, so its landing area can't be judged.", "door.type")
+
+
+def no_front(ctx: Ctx, rule: dict, item: dict, sides: dict, need: dict) -> Landing:
+    return Landing(item, rule, "skip", sides, need, [landing_skip(
+        rule, item, f"Which way {ctx.nice(item)} faces isn't recorded (a scan can't tell front from back), so counter across "
+        f"from it can't be judged and its landing area can't be settled.", "rotation")])
+
+
+def landing_fridge(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict) -> Landing:
+    """KIT-05: 15 in on the latch side (either side for a french or drawer door, or an undercounter fridge), or 15 in
+    across within 48 in, or counter over an undercounter fridge."""
+    rid = rule["id"]
+    line, across_in, reach = (ctx.value(rid, k) for k in ("landing_latch_side_in", "landing_across_in", "across_max_distance_in"))
+    sides = runs.sides(item)
+    if sides is None:
+        return not_in_run(ctx, rule, item)
+    rd = read_fridge(ctx, runs, item, rule)
+    door, latch, mode, status, need, assume = rd.door, rd.latch, rd.mode, rd.status, rd.need, rd.assume
+    across, longest, front_known, low = rd.across, rd.longest, rd.front_known, rd.low
+    if status == "mixed":
+        return Landing(item, rule, "skip", sides, need, [undecided(ctx, rule, item, sides, line, door)])
+    if status == "warn" and not front_known:
+        return no_front(ctx, rule, item, sides, need)
+    ev = Landing(item, rule, status, sides, need, assume=assume)
+    if status == "warn":
+        a, b = sorted(sides.values(), key=lambda s: (s.length, s.name))
+        no_across = f"no counter within {fmt(reach)} across has {fmt(across_in)}"
+        if mode == "latch":
+            ls = sides[latch]
+            detail = (f"The latch side of {ctx.nice(item)} (its {side_word(ls)}) has {counter_text(ls)} "
+                      f"and {no_across}; a fridge needs {fmt(line)} on its "
+                      f"latch side or {fmt(across_in)} of counter within {fmt(reach)} across.")
+            measures, ids = [(ls.length, line)], used_pieces(ls)
+        elif mode == "either":
+            over = f"counter over it, {fmt(line)} on either side, or " if low else f"{fmt(line)} on either side or "
+            what = "an undercounter fridge" if low else f"a fridge with a {door} door"
+            detail = (f"{up(ctx.nice(item))} has {phrase(a, True)} and {phrase(b, False)}, and {no_across}; {what} needs "
+                      f"{over}{fmt(across_in)} of counter within {fmt(reach)} across.")
+            measures, ids = [(b.length, line)], used_pieces(a, b)
+        else:
+            detail = (f"{up(ctx.nice(item))} has {phrase(a, True)} and {phrase(b, False)}, and {no_across}, so whichever side its "
+                      f"handle is on it falls short of the {fmt(line)} a fridge needs.")
+            measures, ids = [(b.length, line)], used_pieces(a, b)
+        if longest > 0:
+            measures.append((longest, across_in))
+        ev.findings.append(landing_warn(ctx, rule, item, detail, ids,
+                                        {**side_values(sides), "door_type": door, "latch_side": latch, "across_in": longest,
+                                         "needs_in": line}, measures))
+    return ev
+
+
+def landing_oven(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict) -> Landing:
+    """KIT-14 (a wall oven; a range's oven is KIT-06): 15 in next to it on either side, above it, or across."""
+    rid = rule["id"]
+    line, reach = ctx.value(rid, "landing_in"), ctx.value(rid, "across_max_distance_in")
+    sides = runs.sides(item)
+    if sides is None:
+        return not_in_run(ctx, rule, item)
+    under = runs.under(item)
+    across, longest, front_known = best_across(ctx, runs, item, rule, line)
+    elsewhere = under.length >= line - LEN_EPS or across is not None
+    lengths = {s.name: s.length for s in sides.values()}
+    side_ok = any(v >= line - LEN_EPS for v in lengths.values())
+    need = {n: 0.0 if (elsewhere or any(v >= line - LEN_EPS for m, v in lengths.items() if m != n)) else line for n in lengths}
+    status = "pass" if (elsewhere or side_ok) else "warn"
+    if status == "warn" and not front_known:
+        return no_front(ctx, rule, item, sides, need)
+    ev = Landing(item, rule, status, sides, need, assume=[need])
+    if status == "warn":
+        a, b = sorted(sides.values(), key=lambda s: (s.length, s.name))
+        over = "no counter above it" if under.length < 0.005 else f"{fmt(under.length)} of counter above it"
+        detail = (f"{up(ctx.nice(item))} has {phrase(a, True)} and {phrase(b, False)}, {over}, and no counter within {fmt(reach)} "
+                  f"across has {fmt(line)}; an oven needs {fmt(line)} next to it, above it, or across within {fmt(reach)}.")
+        measures = [(b.length, line), (under.length, line), (longest, line)]
+        ev.findings.append(landing_warn(ctx, rule, item, detail, used_pieces(a, b),
+                                        {**side_values(sides), "above_in": under.length, "across_in": longest, "needs_in": line},
+                                        [m for m in measures if m[0] > 0 or m is measures[0]]))
+    return ev
+
+
+
+def landing_microwave(ctx: Ctx, runs: counters.Runs, item: dict, rule: dict) -> Landing:
+    """KIT-15: 15 in above or below the microwave, or beside its handle side."""
+    line = ctx.value(rule["id"], "landing_in")
+    rd = read_microwave(ctx, runs, item)
+    sides = rd.sides
+    if sides is None:
+        return not_in_run(ctx, rule, item)
+    if rd.missing:
+        return Landing(item, rule, "skip", sides, {}, [landing_skip(
+            rule, item, f"{up(ctx.nice(item))} has no mounting height recorded, so whether counter is above or below it can't be "
+            f"judged and its landing area can't be settled.", "mount_height")])
+    under, door, handle, mode, status, need, assume = rd.under, rd.door, rd.handle, rd.mode, rd.status, rd.need, rd.assume
+    if rd.undecided:
+        return Landing(item, rule, "skip", sides, need, [undecided(ctx, rule, item, sides, line, door)])
+    ev = Landing(item, rule, status, sides, need, assume=assume)
+    if status == "warn":
+        a, b = sorted(sides.values(), key=lambda s: (s.length, s.name))
+        around = "no counter above or below it" if under.length < 0.005 else f"{fmt(under.length)} of counter above or below it"
+        if mode == "latch":
+            hs = sides[handle]
+            detail = (f"{up(ctx.nice(item))} has {around} and {counter_text(hs)} beside its handle side (its "
+                      f"{side_word(hs)}); a microwave needs {fmt(line)} above "
+                      f"it, below it, or beside its handle side.")
+            measures, ids = [(hs.length, line)], used_pieces(hs)
+        elif mode == "none":
+            detail = (f"{up(ctx.nice(item))} has {around}, {phrase(a, False)} and {phrase(b, False)}; with a {door} door a "
+                      f"microwave needs {fmt(line)} above it, below it, or beside it on either side.")
+            measures, ids = [(b.length, line)], used_pieces(a, b)
+        else:
+            detail = (f"{up(ctx.nice(item))} has {around}, {phrase(a, False)} and {phrase(b, False)}, so whichever side its handle "
+                      f"is on it falls short of the {fmt(line)} a microwave needs.")
+            measures, ids = [(b.length, line)], used_pieces(a, b)
+        if under.length > 0:
+            measures.append((under.length, line))
+        ev.findings.append(landing_warn(ctx, rule, item, detail, ids + under.pieces,
+                                        {**side_values(sides), "above_or_below_in": under.length, "door_type": door,
+                                         "needs_in": line}, measures))
+    return ev
+
+
+def shared_stretches(ctx: Ctx, passing: dict, need_of: dict, extra: float) -> dict:
+    """The WARNs for stretches that two passing items share, one per stretch: key -> (finding, the items, shared length)."""
+    out: dict = {}
+    for e in passing.values():
+        needs_e = need_of.get(e.item["id"], e.need)
+        for side in e.sides.values():
+            other = passing.get(side.next_item or "")
+            need_x = needs_e.get(side.name, 0.0)
+            if other is None or need_x <= 0:
+                continue
+            back = next((t for t in other.sides.values() if t.next_item == e.item["id"]), None) or next(
+                (t for t in other.sides.values() if set(t.pieces) & set(side.pieces)), None)
+            needs_o = need_of.get(other.item["id"], other.need)
+            if back is None or needs_o.get(back.name, 0.0) <= 0:
+                continue
+            need_y = needs_o[back.name]
+            span = frozenset(side.span) & frozenset(back.span) or frozenset(side.pieces)
+            key = (frozenset((e.item["id"], other.item["id"])), span)
+            if key in out:
+                continue
+            required = max(need_x, need_y) + extra
+            length = min(side.length, back.length)
+            if length >= required - LEN_EPS:
+                continue
+            first, second = sorted(((e, need_x), (other, need_y)), key=lambda t: (-t[1], t[0].rule["id"], t[0].item["id"]))
+            (owner, big), (partner, _) = first, second
+            a, b = sorted((e.item, other.item), key=lambda i: (LANDING_RULE[i["kind"]], i["id"]))
+            word = PLAIN.get(owner.item["kind"], owner.item["kind"].replace("-", " "))
+            detail = (f"The {fmt(length)} of counter between {ctx.nice(a)} and {ctx.nice(b)} is shared by both landing areas; it "
+                      f"should be at least {fmt(required)} (the {word}'s {fmt(big)} plus {fmt(extra)}).")
+            out[key] = (landing_warn(ctx, owner.rule, owner.item, detail, [partner.item["id"], *side.pieces],
+                                     {"shared_in": length, "needs_in": required, "larger_need_in": big, "extra_in": extra,
+                                      "other_rule": partner.rule["id"]}, [(length, required)]), (e.item, other.item), length,
+                        {e.item["id"]: side.name, other.item["id"]: back.name})
+    return out
+
+
+def combine_landings(ctx: Ctx, evals: list[Landing]) -> list[Finding]:
+    """NKBA's combining landing areas: a stretch two items share must be at least the larger of their two needs plus
+    shared_extra_in. Only items that pass alone are combined (an item that already WARNs says what it lacks). An item
+    whose handle side isn't known is read both ways: a shared stretch that is short on every reading is a WARN, one that
+    is short on only some is a SKIP on the door type."""
+    extra = ctx.value("KIT-07", "shared_extra_in")
+    passing = {e.item["id"]: e for e in evals if e.status == "pass"}
+    unsure = [e for e in passing.values() if len(e.assume) > 1]
+    picks = list(itertools.product(*(range(len(e.assume)) for e in unsure)))
+    readings = [shared_stretches(ctx, passing, {e.item["id"]: e.assume[i] for e, i in zip(unsure, pick)}, extra)
+                for pick in picks]
+    common = [k for k in readings[0] if all(k in r for r in readings)]
+    clear = next((n for n, r in enumerate(readings) if not r), None)       # a reading in which nothing falls short
+    if clear is None:                                    # every reading falls short: a WARN, whichever way the door opens
+        if common:
+            return [readings[0][k][0] for k in common]
+        shortfalls, who = [], ", ".join(ctx.nice(e.item) for e in unsure)
+        for pick, r in zip(picks, readings):
+            hands = []
+            for e, i in zip(unsure, pick):
+                side = [n for n, v in e.assume[i].items() if v > 0]
+                hands.append(f"{ctx.nice(e.item)}'s handle is on its {side_word(e.sides[side[0]])}" if len(side) == 1
+                             else f"{ctx.nice(e.item)}'s handle is on the side that needs the counter")
+            for finding, pair, length, names in r.values():
+                shortfalls.append((" and ".join(hands), finding))
+        shortfalls = list({(h, f.detail): (h, f) for h, f in shortfalls}.values())
+        base = max((f for _, f in shortfalls), key=lambda f: (f.values.get("larger_need_in", 0.0), f.detail))
+        words = " ".join(f"If {h}: {f.detail}" for h, f in shortfalls)
+        ids = list(dict.fromkeys(i for _, f in shortfalls for i in f.entities))
+        listed = [{"handle": h, "shared_in": round(f.values["shared_in"], 2), "needs_in": round(f.values["needs_in"], 2)}
+                  for h, f in shortfalls]
+        return [Finding("WARN", base.rule, f"Whichever side the handle of {who} is on (its door type doesn't say), a shared "
+                        f"landing area falls short. {words}", ids, {**base.values, "shortfalls": listed}, base.source)]
+    out = []
+    seen = set()
+    for r in readings:
+        for key, (_, pair, length, names) in r.items():
+            if key in seen:
+                continue
+            seen.add(key)
+            for it in sorted(pair, key=lambda i: i["id"]):
+                if passing[it["id"]] in unsure:
+                    door = (it.get("door") or {}).get("type")
+                    mate = next(p for p in pair if p is not it)
+                    sides = passing[it["id"]].sides
+                    short = sides[names[it["id"]]]
+                    k = unsure.index(passing[it["id"]])
+                    ok_need = picks[clear][k]          # the reading that passes: the side its handle is on
+                    handled = [n for n, v in passing[it["id"]].assume[ok_need].items() if v > 0]
+                    rest = sides.get(handled[0]) if len(handled) == 1 and handled[0] != short.name else None
+                    pass_side = f", and it is enough if the handle is on its {side_word(rest)}" if rest else ""
+                    out.append(landing_skip(passing[it["id"]].rule, it,
+                                            f"Which side of {ctx.nice(it)} the handle is on {door_phrase(door, sides)}; the "
+                                            f"{fmt(length)} of counter it shares with {ctx.nice(mate)} falls short if the handle is on "
+                                            f"its {side_word(short)}{pass_side}, so the shared landing area can't be judged.", "door.type"))
+    return out
+
+
+
+def check_landings(ctx: Ctx) -> list[Finding]:
+    """KIT-05, KIT-06, KIT-07, KIT-14 and KIT-15, with the combining of shared stretches."""
+    runs = runs_of(ctx)
+    out: list[Finding] = []
+    evals: list[Landing] = []
+    items = kitchen_items(ctx)
+    if not any(i["kind"] == "sink" for i in items) and ctx.rule("KIT-07"):
+        scan = (ctx.room.get("prov") or {}).get("src") == "scan"
+        out.append(Finding("SKIP", "KIT-07", "No sink is recorded in the kitchen" + (" (the scan didn't find one)" if scan else "")
+                           + ", so the sink landing area (KIT-07), the prep area (KIT-08), the dishwasher's distance to the sink "
+                           "(KIT-09) and the work triangle (KIT-10) weren't checked.", [],
+                           {"rules": ["KIT-07", "KIT-08", "KIT-09", "KIT-10"]}, ctx.rule("KIT-07")["source"]))
+    for it in items:
+        rule = ctx.rule(LANDING_RULE.get(it["kind"], ""))
+        if rule is None:
+            continue
+        kind = it["kind"]
+        if kind == "sink":
+            ev = landing_two_sided(ctx, runs, it, rule, "a sink")
+        elif kind in ("range", "cooktop"):
+            ev = landing_two_sided(ctx, runs, it, rule, "a cooking surface")
+        elif kind == "refrigerator":
+            ev = landing_fridge(ctx, runs, it, rule)
+        elif kind == "wall-oven":
+            ev = landing_oven(ctx, runs, it, rule)
+        else:
+            ev = landing_microwave(ctx, runs, it, rule)
+        evals.append(ev)
+        out += ev.findings
+    return out + combine_landings(ctx, evals)
+
+
+def check_prep(ctx: Ctx) -> list[Finding]:
+    """KIT-08: next to each sink, 36 in of straight counter (no corner) with every piece in it at least 24 in deep."""
+    rule = ctx.rule("KIT-08")
+    runs = runs_of(ctx)
+    width, depth = ctx.value("KIT-08", "min_width_in"), ctx.value("KIT-08", "min_depth_in")
+    out: list[Finding] = []
+    for sink in kitchen_items(ctx, "sink"):
+        sides = runs.sides(sink)
+        if sides is None:
+            continue                       # KIT-07 says so
+        found = {name: runs.straight(sink, name, width) for name in sides}
+        if any(r.length >= width - LEN_EPS and r.min_depth >= depth - LEN_EPS for r in found.values()):
+            continue
+        name, best = max(found.items(), key=lambda kv: (round(min(kv[1].length, width), 2), kv[1].min_depth, kv[0]))
+        who = ctx.nice(sink)
+        if best.length < 0.005:
+            detail = (f"There's no counter beside {who} to prep on; a prep area is {fmt(width)} wide and {fmt(depth)} deep, "
+                      f"continuous, next to a sink.")
+        else:
+            where_ = f"on its {name}" if name in ("left", "right") else f"at its {name}"
+            detail = (f"The best prep area next to {who} is {where_}: {fmt(best.length)} of counter running straight, "
+                      f"{fmt(best.min_depth)} deep at its shallowest; a prep area needs {fmt(width)} of it, {fmt(depth)} deep.")
+        measures = [(best.length, width)] + ([(best.min_depth, depth)] if best.length > 0 else [])
+        out.append(landing_warn(ctx, rule, sink, detail, best.pieces,
+                                {"side": name, "length_in": best.length, "depth_in": best.min_depth,
+                                 "needs_width_in": width, "needs_depth_in": depth}, measures, every=True))
+    return out
+
+
+# --------------------------------------------------------------------------- KIT-09 to KIT-12
+
+def ftin(v: float) -> str:
+    """Inches as feet and whole inches for a sentence: 40 -> '3 ft 4 in', 48 -> '4 ft', 6 -> '6 in'; a length that isn't whole
+    is rounded to the nearest inch and says so ('about 9 ft 2 in' for 110.15 in), never fractional inches in the feet form."""
+    whole = int(math.floor(v + 0.5))
+    feet, inches = divmod(whole, 12)
+    text = f"{inches} in" if feet == 0 else f"{feet} ft" + (f" {inches} in" if inches else "")
+    return text if abs(v - whole) <= 0.005 else f"about {text}"
+
+
+
+def check_dishwashers(ctx: Ctx) -> list[Finding]:
+    """KIT-09: each dishwasher within max_distance_to_sink_in of the nearest sink (nearest edges, along the frontage on one
+    run or one chain through corners, else the plan distance), with min_standing_space_in of standing space between its side
+    and anything at a right angle to it. A kitchen with no sink is one SKIP under KIT-07, which also covers the distance."""
+    rule = ctx.rule("KIT-09")
+    runs = runs_of(ctx)
+    sinks = kitchen_items(ctx, "sink")
+    out: list[Finding] = []
+    for dw in kitchen_items(ctx, "dishwasher"):
+        if sinks:
+            best = None
+            for sink in sinks:
+                d = runs.distance(dw, sink)
+                d = ctx.shapes[dw["id"]].distance(ctx.shapes[sink["id"]]) if d is None else d
+                if best is None or d < best[0]:
+                    best = (d, sink)
+            d, sink = best
+            line = ctx.value("KIT-09", "max_distance_to_sink_in")
+            if d > line + LEN_EPS:
+                detail = (f"{up(ctx.nice(dw))} is {fmt(d)} from {ctx.nice(sink)} (nearest edges); it should be within {fmt(line)}.")
+                out.append(landing_warn(ctx, rule, dw, detail, [sink["id"]], {"distance_in": d, "max_in": line}, [(d, line, True)]))
+        out += standing_space(ctx, runs, dw, rule)
+    return out
+
+
+def standing_space(ctx: Ctx, runs: counters.Runs, dw: dict, rule: dict) -> list[Finding]:
+    """KIT-09: on each side of a dishwasher along its wall run, the clear stretch from its side edge to the nearest floor-standing
+    fixture at a right angle to it: the front line of the return run at an inside corner, or a freestanding fixture or
+    peninsula whose face is perpendicular to the dishwasher's front (its footprint reaches into the strip beside the open
+    door: from the dishwasher's front line, plus the scan tolerance, out to the door's swing depth, 24 in when unknown). A
+    neighbour in the dishwasher's own run, beside it along the wall, is not at a right angle, however much deeper than the
+    dishwasher it is: that is decided by where the neighbour stands (the wall it is within attach_in of and runs along
+    longest, as the counter bands decide), never by its wall tag. A fixture that spans the dishwasher's own width is across
+    from it (a work aisle, KIT-01). Nothing at a right angle on a side is nothing to check."""
+    pl = runs.placed(dw)
+    if pl is None or pl.run.kind != "wall":
+        return []
+    run, need = pl.run, ctx.value("KIT-09", "min_standing_space_in")
+    swing = num((dw.get("door") or {}).get("swing_depth")) or DEFAULT_SWING_IN
+    d0, d1 = pl.front + ctx.tol, pl.front + swing
+    if d1 <= d0:
+        return []
+    band = box(-1e5, d0, 1e5, d1)
+    own, todo = {run.key}, [run.key]                  # the dishwasher's own run, and any run joined to it at a straight joint
+    while todo:
+        key = todo.pop()
+        for end in ("low", "high"):
+            for j in runs.corners.get((key, end), []):
+                if j.straight and j.run.key not in own:
+                    own.add(j.run.key)
+                    todo.append(j.run.key)
+    def in_own_run(f: dict) -> bool:
+        """Beside the dishwasher in its own run: placed in one of its runs, or standing along one of their walls. An island or
+        peninsula is never in a wall run, however it touches the wall: it stands at a right angle to the dishwasher."""
+        if f.get("kind") in ("island", "peninsula"):
+            return False
+        along, wall, placed = runs.wall_along(f), runs.wall_of(f), runs.placed(f)
+        if along is not None and f"wall:{along}" in own:
+            return True
+        # in a run of the dishwasher's, and standing against that wall (the tag alone doesn't make a piece part of the run)
+        return placed is not None and placed.run.key in own and wall is not None and f"wall:{wall}" in own
+
+    found: dict[str, tuple[float, dict]] = {}
+    for f in ctx.fixtures:
+        shape = ctx.shapes.get(f["id"])
+        if f is dw or shape is None or not ctx.blocks_floor(f) or in_own_run(f):
+            continue                                   # in the dishwasher's own run (by where it stands): never at a right angle
+        local = Polygon([(dot((x - run.origin[0], y - run.origin[1]), run.u), dot((x - run.origin[0], y - run.origin[1]), run.n))
+                         for x, y in list(shape.exterior.coords)])
+        inter = local.intersection(band)
+        if inter.is_empty or inter.area < 1e-6:
+            continue
+        lo, hi = inter.bounds[0], inter.bounds[2]
+        for going, gap in (("high", lo - pl.s1), ("low", pl.s0 - hi)):
+            gap = max(gap, 0.0) if gap > -ctx.tol else None          # one that overlaps the dishwasher's span is across, not beside
+            if gap is not None and gap < need - LEN_EPS and (going not in found or gap < found[going][0]):
+                found[going] = (gap, f)
+    out: list[Finding] = []
+    for going, (gap, f) in sorted(found.items()):
+        corner = ", round the corner" if f["kind"] not in ("island", "peninsula") and runs.wall_of(f) is not None else ""      # (its own run and straight joints were skipped above)
+        detail = (f"There's {fmt(gap)} of standing space between {ctx.nice(dw)} and {ctx.nice(f)}{corner}; {fmt(need)} is the "
+                  f"guideline.")
+        out.append(landing_warn(ctx, rule, dw, detail, [f["id"]],
+                                {"side": runs.side_name(run, going), "standing_in": gap, "min_in": need}, [(gap, need)]))
+    return out
+
+
+TRIANGLE_KINDS = (("sink", ("sink",)), ("cooking surface", ("range", "cooktop")), ("refrigerator", ("refrigerator",)))
+
+
+def center_front(ctx: Ctx, runs: counters.Runs, item: dict) -> tuple[float, float] | None:
+    """The middle of an item's front edge: the edge facing away from the wall it stands against (found by where it stands, not by
+    its wall tag; a corner fridge gives the same point either way). An item set into an island or peninsula (a sink or cooktop): its centre projected
+    onto the nearest long edge of that host. None when a freestanding item has no front (no rotation from the owner)."""
+    host = runs.host_of(item)
+    if host is not None and host.run is not None:
+        run = host.run
+        v = (-run.u[1], run.u[0])
+        c = counters.rect(ctx.shapes[item["id"]])[0]
+        rel = (c[0] - run.origin[0], c[1] - run.origin[1])
+        t = run.width / 2 if dot(rel, v) >= 0 else -run.width / 2
+        s = dot(rel, run.u)
+        return (run.origin[0] + run.u[0] * s + v[0] * t, run.origin[1] + run.u[1] * s + v[1] * t)
+    wall = runs.wall_of(item)
+    if wall is not None and item.get("wall") != wall:
+        item = {**item, "wall": wall}          # the front faces away from the wall it stands against, whatever its tag says
+    edge = appliance_front(ctx, item)
+    if edge is None:
+        return None
+    return ((edge.a[0] + edge.b[0]) / 2, (edge.a[1] + edge.b[1]) / 2)
+
+
+def through_length(line: LineString, shape, noise: float) -> float:
+    """How much of a line runs through the interior of a shape: the pieces of it inside the shape whose middle is more than
+    `noise` inside the boundary. A leg along an edge (or touching one) cuts 0 in."""
+    interior = shape.buffer(-noise, join_style=2)
+    if interior.is_empty:
+        return 0.0
+    hit = line.intersection(shape)
+    parts = [g for g in getattr(hit, "geoms", [hit]) if isinstance(g, LineString) and g.length > 0]
+    return float(sum(g.length for g in parts if interior.contains(g.interpolate(0.5, normalized=True))))
+
+
+def check_triangle(ctx: Ctx) -> list[Finding]:
+    """KIT-10: the legs between the centre-front points of the sink, the cooking surface and the refrigerator (the
+    combination with the smallest total when there are several): each leg within min_leg_in and max_leg_in, the three
+    within max_sum_in, and no leg through an island or peninsula by more than max_island_intrusion_in. One WARN per broken
+    limit. An island or peninsula scanned as several touching boxes is one (the union's intrusion), and only the part of a
+    leg through its interior counts (a leg along an edge cuts 0 in). Legs are straight lines; the traffic guideline (no major route through the triangle) isn't checked. No sink is the
+    KIT-07 SKIP's business."""
+    rule = ctx.rule("KIT-10")
+    runs = runs_of(ctx)
+    if not kitchen_items(ctx, "sink"):
+        return []
+    groups, missing, unknown = [], [], []
+    for word, kinds in TRIANGLE_KINDS:
+        items = [i for i in kitchen_items(ctx) if i["kind"] in kinds]
+        usable = [(i, p) for i in items if (p := center_front(ctx, runs, i)) is not None]
+        if usable:
+            groups.append((word, usable))
+        elif items:
+            unknown.append((word, items[0]))
+        else:
+            missing.append(word)
+    src = rule["source"]
+    if missing:
+        text = " or ".join(w if w != "cooking surface" else "cooking surface (range or cooktop)" for w in missing)
+        return [Finding("SKIP", "KIT-10", f"No {text} is recorded, so the work triangle (KIT-10) wasn't checked.", [],
+                        {"missing": missing}, src)]
+    if unknown:
+        word, item = unknown[0]
+        return [Finding("SKIP", "KIT-10", f"{up(ctx.nice(item))} stands free with no recorded direction, so its front can't be placed "
+                        f"and the work triangle (KIT-10) wasn't checked.", [item["id"]], {"missing": f"{word} front"}, src)]
+    best = None
+    for trio in itertools.product(*(g[1] for g in groups)):
+        legs = [(trio[i], trio[(i + 1) % 3]) for i in range(3)]
+        total = sum(math.dist(a[1], b[1]) for a, b in legs)
+        if best is None or total < best[0] - LEN_EPS:
+            best = (total, legs)
+    total, legs = best
+    names = [w for w, _ in groups]
+    keys = [f"{names[i]}_to_{names[(i + 1) % 3]}_in".replace(" ", "_") for i in range(3)]
+    lengths = [math.dist(a[1], b[1]) for a, b in legs]
+    base = {k: v for k, v in zip(keys, lengths)} | {"total_in": total}
+    islands = [(grp, union_shape(ctx, grp, real=True)) for grp in touching_groups(ctx, [i for i in kitchen_items(ctx) if i["kind"] in ("island", "peninsula")])]
+    lo, hi, cap, cut = (ctx.value("KIT-10", k) for k in ("min_leg_in", "max_leg_in", "max_sum_in", "max_island_intrusion_in"))
+    out: list[Finding] = []
+
+    def warn(detail: str, items: list[dict], extra: dict, measures: list[tuple[float, float]]) -> None:
+        out.append(landing_warn(ctx, rule, items[0], detail, [i["id"] for i in items[1:]], {**base, **extra}, measures))
+    for (a, b), length in zip(legs, lengths):
+        ia, ib = a[0], b[0]
+        who = f"The leg of the work triangle from {ctx.nice(ia)} to {ctx.nice(ib)}"
+        shown = f"{fmt(length)} ({ftin(length)})"
+        if length < lo - LEN_EPS:
+            warn(f"{who} is {shown}, under the {ftin(lo)} minimum.", [ia, ib], {"leg_in": length, "min_leg_in": lo}, [(length, lo)])
+        elif length > hi + LEN_EPS:
+            warn(f"{who} is {shown}, over the {ftin(hi)} maximum.", [ia, ib], {"leg_in": length, "max_leg_in": hi}, [(length, hi, True)])
+        for grp, shape in islands:
+            inside = through_length(LineString([a[1], b[1]]), shape, ctx.noise)
+            if inside > cut + LEN_EPS:
+                warn(f"{who} cuts {fmt(inside)} through {group_name(ctx, grp, [g for g, _ in islands])}; no leg should cut through an island or peninsula by "
+                     f"more than {fmt(cut)}.", [ia, ib, *grp], {"leg_in": length, "through_in": inside, "max_through_in": cut},
+                     [(inside, cut, True)])
+    if total > cap + LEN_EPS:
+        warn(f"The three legs of the work triangle add up to {fmt(total)} ({ftin(total)}), over the {ftin(cap)} maximum.",
+             [legs[0][0][0], legs[1][0][0], legs[2][0][0]], {"max_sum_in": cap}, [(total, cap, True)])
+    return out
+
+
+def check_towers(ctx: Ctx) -> list[Finding]:
+    """KIT-11: on one run, or a chain of runs joined at inside corners, a tall (top at least tall_min_in), full-depth (at
+    least full_depth_min_in) unit standing strictly between two primary work centers of different kinds (sink, cooking
+    surface, refrigerator). A refrigerator counts as a tall unit when it stands between two other centers and its top is at
+    least tall_min_in or isn't recorded. A unit that lies inside the corner square at an inside corner of the route (give or
+    take join_gap_in) is a recessed corner unit and is fine, whichever wall it is tagged to; one that reaches beyond the
+    square is between. A unit mostly inside another tall unit (a wall oven in its tall cabinet) is part of that tower and
+    isn't reported separately: one WARN per tower. Units that abut within join_gap_in are one bank: one WARN. Centers on different, unjoined runs (an island and a wall) have nothing
+    between them and aren't checked."""
+    rule = ctx.rule("KIT-11")
+    runs = runs_of(ctx)
+    tall_min, deep_min = ctx.value("KIT-11", "tall_min_in"), ctx.value("KIT-11", "full_depth_min_in")
+    out: list[Finding] = []
+    for hit in tower_hits(ctx, runs):
+        piece, unknown, c1, c2, mates = hit.piece, hit.unknown, hit.c1, hit.c2, hit.mates
+        item = piece.item
+        between = f"{ctx.nice(c1)} and {ctx.nice(c2)}"
+        who = up(ctx.nice(item))
+        if unknown:
+            out.append(Finding("SKIP", "KIT-11", f"{who} stands between {between} but its height isn't recorded, so whether it is "
+                               f"full height wasn't checked.", [item["id"], *mates, c1["id"], c2["id"]], {"missing": "height"},
+                               rule["source"]))
+            continue
+        detail = f"{who} stands between {between}; a full-height, full-depth unit shouldn't separate two work centers."
+        measures = ([(piece.top, tall_min, "fired")] if piece.top is not None else []) + [(piece.depth, deep_min, "fired")]
+        out.append(landing_warn(ctx, rule, item, detail, [*mates, c1["id"], c2["id"]],
+                                {**({"top_in": piece.top} if piece.top is not None else {}), "depth_in": piece.depth, "tall_min_in": tall_min,
+                                 "full_depth_min_in": deep_min},
+                                measures))
+    return out
+
+
+
+TABLE_TOP_IN = 30.0            # and a table or desk with none as table height
+BEHIND_LOOKAHEAD_IN = 120.0
+
+
+
+def seat_top(item: dict, fixture: bool) -> float:
+    z0, top = z_range(item)
+    return top if top is not None else (COUNTER_TOP_IN if fixture else TABLE_TOP_IN)
+
+
+def knee_need(table: dict, top: float) -> tuple[float, float]:
+    """(table height, knee depth) from knee_depth_by_surface_height_in: the entry whose height is nearest the top (a tie takes
+    the higher one, which needs less)."""
+    h = min(table, key=lambda k: (abs(k - top), -k))
+    return float(h), float(table[h])
+
+
+def allowance(v: float, lines: dict) -> str:
+    """What a clear distance behind seats allows, line by line: 'enough if no one passes behind (32 in), short of 36 in to
+    edge past and 44 in to walk past'."""
+    use = {"no_traffic": "if no one passes behind", "edge_past": "to edge past", "walk_past": "to walk past"}
+    ok = [(k, lines[k]) for k in use if k in lines and v >= lines[k] - LEN_EPS]
+    short = [(k, lines[k]) for k in use if k in lines and v < lines[k] - LEN_EPS]
+    parts = []
+    if ok:
+        parts.append("enough " + " or ".join(f"{use[k]} ({fmt(x)})" for k, x in ok))
+    if short:
+        parts.append("short of " + " and ".join(f"{fmt(x)} {use[k]}" for k, x in short))
+    return ", ".join(parts)
+
+
+def behind_clear(ctx: Ctx, members: list[dict], edge: Edge, seats: list[dict]) -> tuple[float, dict | None] | None:
+    """(the clear distance, the item that limits it) from a seating edge outward, across the stretch its seats use, to the
+    nearest wall (None for the item), floor-standing fixture or object that isn't a seat or part of the surface. None when
+    nothing is within the look-ahead."""
+    along = [dot((x - edge.a[0], y - edge.a[1]), edge.t) for s in seats for x, y in coords_of(ctx.shapes[s["id"]])]
+    lo, hi = max(0.0, min(along)), min(edge.length, max(along))
+    if hi <= lo:
+        lo, hi = 0.0, edge.length
+
+    def at(s: float, d: float) -> tuple[float, float]:
+        return (edge.a[0] + edge.t[0] * s + edge.n[0] * d, edge.a[1] + edge.t[1] * s + edge.n[1] * d)
+    strip = Polygon([at(lo, 0.0), at(hi, 0.0), at(hi, BEHIND_LOOKAHEAD_IN), at(lo, BEHIND_LOOKAHEAD_IN)])
+    best: list[tuple[float, dict | None]] = []
+    overlap_min = ctx.value("KIT-01", "min_facing_overlap_in")
+    for it in ctx.fixtures + ctx.objects:
+        shape = ctx.shapes.get(it["id"])
+        if it in members or shape is None or not ctx.blocks_floor(it) or (it in ctx.objects and it["kind"] in SEATING):
+            continue
+        inter = strip.intersection(shape)
+        if inter.is_empty or inter.area < 1e-6:
+            continue
+        sides = [dot((x - edge.a[0], y - edge.a[1]), edge.t) for x, y in coords_of(inter)]
+        if max(sides) - min(sides) >= overlap_min and (m := min_forward(inter, edge.a, edge.n)):
+            best.append((m[0], it))
+    wall_hit = strip.intersection(ctx.poly.exterior)
+    if not wall_hit.is_empty and (m := min_forward(wall_hit, edge.a, edge.n)):
+        best.append((m[0], None))                           # last: an item wins a tie with the wall
+    if not best:
+        return None
+    d, obstacle = min(best, key=lambda t: t[0])
+    return float(d), obstacle
+
+
+def group_name(ctx: Ctx, group: list[dict], groups: list[list[dict]]) -> str:
+    """The name of an island, peninsula or table scanned as touching boxes: 'the island' when it is the only one of its kind
+    (among `groups`), else its first box's name. One name for KIT-10 and KIT-12."""
+    first = group[0]
+    if len(group) > 1 and sum(1 for g in groups if g[0]["kind"] == first["kind"]) == 1:
+        return f"the {kind_word(first['kind'])}"
+    return ctx.nice(first)
+
+
+def side_of(name: str, side: str) -> str:
+    """'the island's south side', or, after a name that carries a hint in brackets, 'the south side of the counter on wall W3 (...)'."""
+    return f"the {side} side of {name}" if "(" in name else f"{name}'s {side} side"
+
+
+def check_seating(ctx: Ctx) -> list[Finding]:
+    """KIT-12: seats (SEATING kinds, any zone) within seat_reach_in of an edge are assigned to the nearest edge of the nearest
+    surface among all the surfaces in the room (a chair at a dining table just outside the kitchen is not at a nearby island);
+    only a surface in the kitchen's scope is then checked. A surface is the union of touching boxes (an island scanned as
+    several boxes is one, and a joint between boxes is no edge). Per seating edge: width per seat (the edge's length against
+    the seats times width_per_seat_in); knee space (the fixture's recorded `overhang` on that side, against the depth for its
+    top height; none recorded is a SKIP; a table's legs leave its knee space open and aren't checked); and the clear distance
+    behind the seats against the behind_default line of behind_seat_in, naming what limits it."""
+    rule = ctx.rule("KIT-12")
+    surfaces = seat_surfaces(ctx)
+    groups = seat_groups(ctx, surfaces)
+    out: list[Finding] = []
+    line_key = ctx.value("KIT-12", "behind_default")
+    for (si, ei), seats in sorted(groups.items(), key=lambda kv: (surfaces[kv[0][0]].items[0]["id"], kv[1][0]["id"], kv[0][1])):
+        sf = surfaces[si]
+        e = sf.edges[ei]
+        it = sf.items[0]
+        side = compass(*e.n)
+        name = group_name(ctx, sf.items, [o.items for o in surfaces])
+        place = side_of(name, side)
+        ids = [s["id"] for s in seats]
+        rest = [i["id"] for i in sf.items[1:]]
+        conf = lowest(*(ctx.conf(i) for i in sf.items), *(ctx.conf(s) for s in seats))
+        # (a) width: the edge against all its seats
+        need = ctx.value("KIT-12", "width_per_seat_in")
+        each = e.length / len(seats)
+        total = need * len(seats)
+        if e.length < total - LEN_EPS:
+            detail = f"{up(place)} seats {len(seats)} in {fmt(e.length)}, {fmt(each)} each; allow {fmt(need)} per seat."
+            out.append(landing_warn(ctx, rule, it, detail, [*rest, *ids], {"side": side, "seats": len(seats), "edge_in": e.length,
+                                                                          "each_in": each, "needs_in": need}, [(e.length, total)]))
+        # (b) knee space, from the recorded overhang of the box(es) the edge is on
+        if sf.fixture:
+            key = SIDE_KEY[side]
+            on = knee_boxes(ctx, sf, e, seats)
+            recorded = []
+            for i in on:
+                have, by_tape = overhang_have(ctx, i, key)
+                if have is not None:
+                    recorded.append((have, "H" if by_tape else conf_of((i.get("overhang") or {}).get(key), i.get("prov"), ctx.room["prov"]), i))
+            if not recorded:
+                knee = f"The knee space on the {side} side of {name}" if "(" in name else f"{up(name)}'s knee space on its {side} side"
+                out.append(Finding("SKIP", "KIT-12", f"{knee} isn't recorded (its overhang), so the seating there can't be checked "
+                                   f"for knee room; tape the overhang ({overhang_instruction(side, seat_word_of(seats))}) to settle it.",
+                                   [it["id"], *rest, *ids], {"missing": "overhang", "side": side}, rule["source"]))
+            else:
+                # each box against what its own height needs; the largest shortfall speaks (a low box with a deep overhang is fine
+                # where a high one with a shallow one is not, and the other way round)
+                table = ctx.value("KIT-12", "knee_depth_by_surface_height_in")
+                judged = [(r[0], r[1], *knee_need(table, seat_top(r[2], True))) for r in recorded]
+                have, kconf, height, required = max(judged, key=lambda j: (j[3] - j[0], -j[0]))
+                if have < required - LEN_EPS:
+                    detail = (f"{up(place)} has {fmt(have)} of knee space (its overhang); seating at a {fmt(height)} top needs "
+                              f"{fmt(required)}.")
+                    out.append(landing_warn(ctx, rule, it, detail, [*rest, *ids], {"side": side, "overhang_in": have, "needs_in": required,
+                                                                                  "surface_height_in": height}, [(have, required)], conf=kconf))
+        # (c) behind the seats
+        lines = ctx.value("KIT-12", "behind_seat_in")
+        line = lines[line_key]
+        got = behind_clear(ctx, sf.items, e, seats)
+        if got is not None and got[0] < line - LEN_EPS:
+            clear, obstacle = got
+            kinds = {s["kind"] for s in seats}
+            seat_word = plural(kind_word(next(iter(kinds)))) if len(kinds) == 1 else "seats"
+            to = ctx.nice(obstacle) if obstacle is not None else "the wall"
+            if clear < min(lines.values()) - LEN_EPS:
+                says = f"short of even the {fmt(min(lines.values()))} needed where no one passes behind"
+            else:
+                says = allowance(clear, lines)
+            detail = f"Behind the {seat_word} at {place} there's {fmt(clear)} to {to}: {says}."
+            blocked = [obstacle["id"]] if obstacle is not None else []
+            bconf = lowest(conf, ctx.conf(obstacle)) if obstacle is not None else conf
+            out.append(landing_warn(ctx, rule, it, detail, [*rest, *ids, *blocked],
+                                    {"side": side, "behind_in": clear, "needs_in": line, "behind_default": line_key},
+                                    [(clear, line)], conf=bconf))
+    return out
+
+
 # --------------------------------------------------------------------------- running
 
 @dataclass
@@ -1252,6 +2107,12 @@ CHECKERS = [
     Checker(("KIT-01", "KIT-02", "KIT-03"), True, check_aisles),
     Checker(("KIT-04",), True, check_doorway_width),
     Checker(("KIT-13",), True, check_door_conflicts),
+    Checker(("KIT-05", "KIT-06", "KIT-07", "KIT-14", "KIT-15"), True, check_landings),
+    Checker(("KIT-08",), True, check_prep),
+    Checker(("KIT-09",), True, check_dishwashers),
+    Checker(("KIT-10",), True, check_triangle),
+    Checker(("KIT-11",), True, check_towers),
+    Checker(("KIT-12",), True, check_seating),
     Checker(("DOOR-01",), False, check_door_swings),
     Checker(("GEOM-01",), False, check_geometry),
     Checker(("CIRC-01",), False, check_circulation),

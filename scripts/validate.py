@@ -53,6 +53,7 @@ FILE_KINDS: list[tuple[str, str, str]] = [
     ("systems/*.yaml", "system.schema.json", "system"),
     ("evidence/index.yaml", "evidence.schema.json", "evidence"),
     ("measurements/*.yaml", "measurement.schema.json", "measurement"),
+    ("scenarios/*.yaml", "scenario.schema.json", "scenario"),    # briefs (SPEC §8.4): checked, but hold no facts or entities
 ]
 
 # Numeric fields that are bookkeeping, not facts about the house.
@@ -253,7 +254,7 @@ def check_provenance(docs: list[Doc], report: Report) -> int:
     """Every numeric fact must resolve to a provenance with src, date and conf. Safe on any input."""
     checked = 0
     for doc in docs:
-        if doc.kind in ("measurement", "evidence"):
+        if doc.kind in ("measurement", "evidence", "scenario"):
             continue  # a measurement session is itself the evidence; the index has no facts
         for leaf_path, prov in iter_numeric_leaves(doc.data, None, ""):
             checked += 1
@@ -299,6 +300,8 @@ def collect_ids(docs: list[Doc], report: Report) -> dict[str, Entity]:
             for i, ev in enumerate(items if isinstance(items, list) else []):
                 claim(ev, "evidence", f"{doc.path}#evidence[{i}]")
             continue
+        if doc.kind == "scenario":
+            continue  # a brief's id names a branch, not something in the house
         claim(d, doc.kind, doc.path)
         if doc.kind == "room":
             for coll, kind in ROOM_COLLECTIONS.items():
@@ -319,7 +322,12 @@ def check_references(docs: list[Doc], ids: dict[str, Entity], report: Report) ->
         for where, ref in iter_refs(d):
             if ref not in evidence:
                 report.add("ERROR", "VAL-REF", f"{doc.path}#{where}", f"evidence '{ref}' is not in evidence/index.yaml")
-        if doc.kind == "house":
+        if doc.kind == "scenario":
+            if d["room"] not in rooms:
+                report.add("ERROR", "VAL-REF", doc.path, f"room '{d['room']}' does not exist")
+            if Path(doc.path).stem != d["id"]:
+                report.add("ERROR", "VAL-REF", doc.path, f"id '{d['id']}' doesn't match the file name")
+        elif doc.kind == "house":
             for f_id in d.get("floors", []):
                 if f_id not in floors:
                     report.add("ERROR", "VAL-REF", doc.path, f"floor '{f_id}' has no floors/{f_id}.yaml")

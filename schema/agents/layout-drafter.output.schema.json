@@ -384,6 +384,25 @@
             "offset": {
               "type": "number",
               "minimum": 0
+            },
+            "door": {
+              "description": "Merged field by field: a field not named keeps its value.",
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "$ref": "../room.schema.json#/$defs/fixture/properties/door/properties/type"
+                },
+                "swing_depth": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "notes": {
+              "type": "string",
+              "minLength": 1
             }
           }
         }

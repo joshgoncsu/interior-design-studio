@@ -156,6 +156,12 @@ def test_writes_to_a_file_outside_the_engine(house, tmp_path):
     assert data["tape"] == {"sessions": 1, "checks": 6}
 
 
+def test_island_clearance_labels_name_the_other_item_through_the_namer():
+    isl = next(i for r in bs.build(SAMPLE, built="2026-01-12")["floors"][0]["rooms"] for i in r["items"] if i["id"] == "kitchen-island")
+    labels = {c["target"]: c["label"] for c in isl["clearances"]}
+    assert labels["kitchen:island-east-aisle"] == "East side to the range on wall W2"
+
+
 def test_refuses_to_write_a_snapshot_that_breaks_its_schema(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(bs, "check_snapshot", lambda snap: ["ERROR SNAP-SCHEMA: floors: broken"])
     out = tmp_path / "snap.json"
@@ -177,4 +183,3 @@ def test_other_kind_items_are_named_by_their_label(house):
     edit_yaml(house / "rooms/kitchen.yaml", add)
     tv = item(room(snap(house), "kitchen"), "kitchen-tv")
     assert tv["name"] == "TV" and tv["mount_known"] and (tv["z0"], tv["z1"]) == (60.0, 84.0)
-

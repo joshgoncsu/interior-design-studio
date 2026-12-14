@@ -149,6 +149,17 @@
           },
           "additionalProperties": false
         },
+        "overhang": {
+          "description": "Countertop overhang by compass side of the fixture: the depth of knee space under the top on that side, for seating (KIT-12). A length per side, plain or measured; leave out a side with no seating.",
+          "type": "object",
+          "properties": {
+            "n": { "$ref": "common.schema.json#/$defs/length" },
+            "e": { "$ref": "common.schema.json#/$defs/length" },
+            "s": { "$ref": "common.schema.json#/$defs/length" },
+            "w": { "$ref": "common.schema.json#/$defs/length" }
+          },
+          "additionalProperties": false
+        },
         "zone": { "$ref": "common.schema.json#/$defs/id", "description": "Zone of this room the item belongs to (optional)." },
         "prov": { "$ref": "common.schema.json#/$defs/prov" },
         "notes": { "type": "string" }

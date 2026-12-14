@@ -1,6 +1,6 @@
 """Unit tests for scripts/validate.py against the synthetic sample house."""
 
-from conftest import SAMPLE, edit_yaml
+from conftest import SAMPLE, edit_yaml, measured
 import json
 
 import pytest
@@ -137,6 +137,15 @@ def test_measurement_target_must_exist(house):
     edit_yaml(house / "measurements/tape-sample-1.yaml",
               lambda d: d["checks"].append({"id": "c9", "target": "garage-w1.length", "value": 200}))
     assert "VAL-REF" in validate(house).codes("ERROR")
+
+
+@pytest.mark.parametrize("field", ["swing", "door"])
+def test_door_answers_are_not_measurements(house, field):
+    edit_yaml(house / "measurements/tape-sample-1.yaml",
+              lambda d: d["checks"].append({"id": "c9", "target": f"kitchen-w1-door1.{field}", "value": 1}))
+    rep = validate(house)
+    assert "VAL-TARGET" in rep.codes("ERROR")
+    assert "record it in the room file" in " ".join(f.line() for f in rep.errors)
 
 
 @pytest.mark.parametrize("polygon", [
@@ -289,3 +298,101 @@ def test_wall_mounted_member_outside_its_zone_warns(house):
     edit_yaml(house / "rooms/kitchen.yaml", lambda d: d["fixtures"][0].update(zone="kitchen-eat"))
     warns = [f for f in validate(house).warnings if f.code == "VAL-ZONE"]
     assert any("kitchen-base-n1" in f.detail for f in warns)
+
+
+# --------------------------------------------------------------------------- fixture overhang (KIT-12)
+
+def set_overhang(house, value):
+    edit_yaml(house / "rooms/kitchen.yaml",
+              lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-island").update(overhang=value))
+
+
+def tape_target(house, target):
+    edit_yaml(house / "measurements/tape-sample-1.yaml",
+              lambda d: d["checks"].append({"id": "c9", "target": target, "value": 12}))
+    return validate(house)
+
+
+def test_a_fixture_overhang_by_side_is_accepted_plain_or_measured(house):
+    set_overhang(house, {"s": 12, "n": measured(12)})
+    rep = validate(house)
+    assert not rep.errors and not rep.warnings
+    base = validate(SAMPLE).summary["facts"]
+    assert rep.summary["facts"] == base + 2 and rep.summary["facts_with_provenance"] == base + 2    # both are facts with provenance
+
+
+@pytest.mark.parametrize("bad", [{"up": 12}, {"s": -1}, {"s": "deep"}, [12], 12, {"s": {"v": 12}},
+                                 {"s": {k: v for k, v in measured(12).items() if k != "ref"}},
+                                 {"s": {k: v for k, v in measured(12).items() if k != "conf"}}])    # not a side, negative, text, not an object, no provenance, no ref, no conf
+def test_a_bad_overhang_is_a_schema_error(house, bad):
+    set_overhang(house, bad)
+    assert "VAL-SCHEMA" in validate(house).codes("ERROR")
+
+
+def test_an_overhang_tape_ref_must_be_in_the_evidence_index(house):
+    set_overhang(house, {"s": measured(12, ref="ev-nothing")})
+    assert any("ev-nothing" in f.detail for f in validate(house).errors if f.code == "VAL-REF")
+
+
+def test_a_tape_check_may_target_one_side_of_an_overhang(house):
+    assert not tape_target(house, "kitchen-island.overhang.s").errors
+
+
+def test_an_overhang_target_must_name_a_side_and_a_fixture(house):
+    rep = tape_target(house, "kitchen-island.overhang")
+    assert "VAL-TARGET" in rep.codes("ERROR") and "name the side" in " ".join(f.line() for f in rep.errors)
+    for target in ("kitchen-w1.length.n", "kitchen-w1-door1.overhang.s", "kitchen-island.width.s"):
+        edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].__delitem__(slice(6, None)))
+        rep = tape_target(house, target)
+        assert any(f.code == "VAL-REF" for f in rep.errors), target
+    edit_yaml(house / "measurements/tape-sample-1.yaml", lambda d: d["checks"].__delitem__(slice(6, None)))
+    assert "VAL-SCHEMA" in tape_target(house, "kitchen-island.overhang.x").codes("ERROR")      # not a compass side
+
+
+# --------------------------------------------------------------------------- scenario briefs (SPEC §8.4)
+
+BRIEF = """id: island-seating
+room: kitchen
+title: More seats at the island
+brief: Try a longer island with a third stool.
+status: draft
+date: 2026-01-12
+"""
+
+
+def codes(report, path):
+    return {(f.code, f.where.split("#")[0]) for f in report.findings if f.where.startswith(path)}
+
+
+def test_a_good_brief_is_clean_and_adds_no_entity(house):
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(BRIEF, encoding="utf-8")
+    before = validate(SAMPLE).summary
+    r = validate(house)
+    assert not r.errors and r.summary["files"] == before["files"] + 1 and r.summary["ids"] == before["ids"]
+
+
+def test_a_brief_that_is_not_yaml_is_an_error(house):
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(BRIEF + "notes: a standard machine (class: small)\n", encoding="utf-8")
+    assert ("VAL-YAML", "scenarios/island-seating.yaml") in codes(validate(house), "scenarios/")
+
+
+@pytest.mark.parametrize("change, code", [
+    ("status: maybe", "VAL-SCHEMA"),                       # not a known status
+    ("room: garage", "VAL-REF"),                           # no such room
+    ("id: other-name", "VAL-REF"),                         # id and file name differ
+    ("option: opt-a", "VAL-SCHEMA"),                       # an applied option needs its base and date
+])
+def test_brief_problems(house, change, code):
+    key = change.split(":")[0]
+    text = "\n".join(l for l in BRIEF.splitlines() if not l.startswith(key + ":")) + "\n" + change + "\n"
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(text, encoding="utf-8")
+    assert (code, "scenarios/island-seating.yaml") in codes(validate(house), "scenarios/")
+
+
+def test_an_applied_brief_with_base_and_date_is_clean(house):
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(BRIEF + "option: opt-a\nbase: '0123abc'\napplied: 2026-01-13\n", encoding="utf-8")
+    assert not validate(house).errors

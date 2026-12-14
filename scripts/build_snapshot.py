@@ -252,8 +252,7 @@ def island_clearances(room, fixtures, shapes, walls, room_poly, taped) -> dict[s
         computed = {"v": r2(aisle.current[target]), "src": DERIVED, "ref": rp.get("ref"), "date": rp.get("date"),
                     "conf": aisle.conf or "L", "note": "Computed from the positions and depths of the two items"}
         v = with_tape(target, computed, taped)
-        text = aisle.what.removeprefix("Island ")
-        out.setdefault(island_id, []).append({"label": text[:1].upper() + text[1:], "target": target, "value": v})
+        out.setdefault(island_id, []).append({"label": aisle.label, "target": target, "value": v})
     return out
 
 

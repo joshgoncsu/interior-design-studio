@@ -15,6 +15,9 @@ leak real house data:
   PRIV-GEO   latitude/longitude pairs
   PRIV-ADDR  street addresses, or a state code followed by a ZIP code
   PRIV-DENY  any string from the private denylist (address, names, town, ...)
+  PRIV-PRINT any number from the private fingerprint list (precise values of the real model,
+             such as 29.37), matched only as a whole numeric token: never inside 129.37,
+             29.375 or 29.37.1
 
 The denylist is matched on normalised text (Unicode NFKC, case-folded, whitespace
 collapsed) and on word boundaries, and is also checked in binary files, file paths,
@@ -30,6 +33,14 @@ Denylist lookup, first found wins:
   ~/.config/interior-design-studio/denylist.txt
 With --require-denylist, finding none is a failure.
 
+Fingerprint lookup (one number per line, `#` comments; built by scripts/make_fingerprints.py),
+first found wins:
+  --fingerprints FILE, $IDS_FINGERPRINTS_FILE (an error if it points nowhere),
+  $PRIVACY_FINGERPRINTS (newline-separated text, e.g. a CI secret),
+  ../interior-design-studio-data/privacy/fingerprints.txt next to this repo,
+  ~/.config/interior-design-studio/fingerprints.txt
+With --require-fingerprints, finding none is a failure. Findings never print the number.
+
 Exceptions: `.privacy-allow` at the repo root lists glob patterns for reviewed files
 that may be binary or data files (e.g. viewer icons). It is read from the index when
 checking staged files. Patterns must name a directory (no bare '*'). Denylist,
@@ -38,8 +49,8 @@ address and coordinate checks still apply to allowed files.
 Usage:
   python scripts/privacy_guard.py --staged                  # pre-commit hook
   python scripts/privacy_guard.py --commit-msg FILE         # commit-msg hook
-  python scripts/privacy_guard.py --all [--ci] [--require-denylist]
-  python scripts/privacy_guard.py --history BASE..HEAD [--ci] [--require-denylist]
+  python scripts/privacy_guard.py --all [--ci] [--require-denylist] [--require-fingerprints]
+  python scripts/privacy_guard.py --history BASE..HEAD [--ci] [--require-denylist] [--require-fingerprints]
   python scripts/privacy_guard.py FILE...
 """
 
@@ -172,30 +183,61 @@ def history(root: Path, rng: str) -> tuple[list[tuple[str, bytes]], list[tuple[s
     return files, messages
 
 
-def load_denylist(root: Path, explicit: Path | None) -> tuple[list[str], str]:
-    """Return (entries, where they came from)."""
+def _clean_lines(text: str) -> list[str]:
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
+def _load_list(root: Path, explicit: Path | None, *, flag: str, env_file: str, env_text: str,
+               filename: str) -> tuple[list[str], str]:
+    """Shared lookup for the denylist and the fingerprint list. Returns (entries, where they came from)."""
     candidates: list[tuple[str, str | None]] = []
     if explicit:
         if not explicit.is_file():
-            raise GuardError(f"--denylist {explicit} does not exist")
+            raise GuardError(f"{flag} {explicit} does not exist")
         candidates.append((str(explicit), explicit.read_text(encoding="utf-8")))
-    if os.environ.get("IDS_DENYLIST_FILE"):
-        p = Path(os.environ["IDS_DENYLIST_FILE"]).expanduser()
+    if os.environ.get(env_file):
+        p = Path(os.environ[env_file]).expanduser()
         if not p.is_file():
-            raise GuardError("IDS_DENYLIST_FILE is set but points to a missing file")
-        candidates.append(("$IDS_DENYLIST_FILE", p.read_text(encoding="utf-8")))
-    if os.environ.get("PRIVACY_DENYLIST"):
-        candidates.append(("$PRIVACY_DENYLIST", os.environ["PRIVACY_DENYLIST"]))
-    for p in (root.parent / DATA_REPO_NAME / "privacy" / "denylist.txt",
-              Path.home() / ".config" / "interior-design-studio" / "denylist.txt"):
+            raise GuardError(f"{env_file} is set but points to a missing file")
+        candidates.append((f"${env_file}", p.read_text(encoding="utf-8")))
+    if os.environ.get(env_text):
+        candidates.append((f"${env_text}", os.environ[env_text]))
+    for p in (root.parent / DATA_REPO_NAME / "privacy" / filename,
+              Path.home() / ".config" / "interior-design-studio" / filename):
         candidates.append((str(p), p.read_text(encoding="utf-8") if p.is_file() else None))
     for where, text in candidates:
         if text is None:
             continue
-        entries = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        entries = _clean_lines(text)
         if entries:
             return entries, where
     return [], ""
+
+
+def load_denylist(root: Path, explicit: Path | None) -> tuple[list[str], str]:
+    """Return (entries, where they came from)."""
+    return _load_list(root, explicit, flag="--denylist", env_file="IDS_DENYLIST_FILE",
+                      env_text="PRIVACY_DENYLIST", filename="denylist.txt")
+
+
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+# A whole numeric token: not glued to more digits or dots on the left, and not followed by a digit
+# or by ".digit" on the right. So 29.37 is found in "29.37 in." and "is 29.37." but not in 129.37, 29.375, 29.37.1.
+TOKEN = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?!\d|\.\d)")
+
+
+def load_fingerprints(root: Path, explicit: Path | None) -> tuple[dict[str, int], str, int]:
+    """Return ({number text: entry number}, where they came from, count of lines ignored as not numbers)."""
+    entries, where = _load_list(root, explicit, flag="--fingerprints", env_file="IDS_FINGERPRINTS_FILE",
+                                env_text="PRIVACY_FINGERPRINTS", filename="fingerprints.txt")
+    prints: dict[str, int] = {}
+    ignored = 0
+    for e in entries:
+        if NUMBER.fullmatch(e):
+            prints.setdefault(e.lstrip("-"), len(prints) + 1)
+        else:
+            ignored += 1
+    return prints, where, ignored
 
 
 def load_allow(root: Path, from_index: bool) -> tuple[list[str], list[str]]:
@@ -228,9 +270,21 @@ def _line_of(lines: list[str], pattern: re.Pattern) -> int:
     return next((n for n, ln in enumerate(lines, 1) if pattern.search(normalise(ln))), 0)
 
 
-def check_text(where: str, text: str, deny: list[re.Pattern]) -> list[Block]:
-    """Denylist, address and coordinate checks on any text (file content or a commit message)."""
+def check_prints(where: str, text: str, prints: dict[str, int]) -> list[Block]:
+    """Fingerprint check: one block per line and entry, naming the line and entry number, never the number."""
     blocks: list[Block] = []
+    for n, ln in enumerate(text.splitlines(), 1):
+        for entry in sorted({prints[m.group()] for m in TOKEN.finditer(ln) if m.group() in prints}):
+            blocks.append(Block("PRIV-PRINT", where, f"line {n} contains private fingerprint entry #{entry}",
+                                "contains a private fingerprint"))
+    return blocks
+
+
+def check_text(where: str, text: str, deny: list[re.Pattern], prints: dict[str, int] | None = None) -> list[Block]:
+    """Denylist, fingerprint, address and coordinate checks on any text (file content or a commit message)."""
+    blocks: list[Block] = []
+    if prints:
+        blocks.extend(check_prints(where, text, prints))
     norm = normalise(text)
     lines = text.splitlines()
     for i, pat in enumerate(deny, start=1):
@@ -249,7 +303,8 @@ def check_text(where: str, text: str, deny: list[re.Pattern]) -> list[Block]:
     return blocks
 
 
-def check_file(path: str, content: bytes, deny: list[re.Pattern], allow: list[str]) -> list[Block]:
+def check_file(path: str, content: bytes, deny: list[re.Pattern], allow: list[str],
+               prints: dict[str, int] | None = None) -> list[Block]:
     blocks: list[Block] = []
     plain_path = path.split("@")[0]  # history mode appends @sha
     allowed = matches(plain_path, allow)
@@ -285,7 +340,7 @@ def check_file(path: str, content: bytes, deny: list[re.Pattern], allow: list[st
         return blocks
 
     text = content.decode("utf-8", errors="replace")
-    blocks.extend(check_text(path, text, deny))
+    blocks.extend(check_text(path, text, deny, prints))
     if not matches(plain_path, PROVENANCE_OK):
         for n, ln in enumerate(text.splitlines(), 1):
             if REAL_PROVENANCE.search(ln):
@@ -296,10 +351,11 @@ def check_file(path: str, content: bytes, deny: list[re.Pattern], allow: list[st
     return blocks
 
 
-def scan(files: list[tuple[str, bytes]], deny: list[re.Pattern], allow: list[str]) -> list[Block]:
+def scan(files: list[tuple[str, bytes]], deny: list[re.Pattern], allow: list[str],
+         prints: dict[str, int] | None = None) -> list[Block]:
     out: list[Block] = []
     for path, content in files:
-        out.extend(check_file(path, content, deny, allow))
+        out.extend(check_file(path, content, deny, allow, prints))
     return out
 
 
@@ -314,6 +370,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("files", nargs="*", help="check these files")
     parser.add_argument("--denylist", type=Path, help="denylist file (one private string per line)")
     parser.add_argument("--require-denylist", action="store_true", help="fail when no denylist is found")
+    parser.add_argument("--fingerprints", type=Path, help="fingerprint file (one number per line)")
+    parser.add_argument("--require-fingerprints", action="store_true", help="fail when no fingerprint list is found")
     parser.add_argument("--ci", action="store_true", help="terse output without line or entry numbers")
     args = parser.parse_args(argv)
     modes = [args.staged, args.all, bool(args.history), bool(args.commit_msg), bool(args.files)]
@@ -337,18 +395,32 @@ def main(argv: list[str] | None = None) -> int:
         print("privacy guard: WARN no denylist found; only pattern checks ran (see SPEC §14)", file=sys.stderr)
     deny = compile_denylist(entries)
 
+    try:
+        prints, _where, ignored = load_fingerprints(root, args.fingerprints)
+    except GuardError as exc:
+        print(f"privacy guard: ERROR {exc}", file=sys.stderr)
+        return 2
+    if ignored:
+        print(f"privacy guard: WARN {ignored} fingerprint line(s) are not numbers and were ignored", file=sys.stderr)
+    if prints:
+        print(f"privacy guard: {len(prints)} fingerprints loaded", file=sys.stderr)
+    elif args.require_fingerprints:
+        print("privacy guard: ERROR no fingerprints found and --require-fingerprints is set "
+              "(set the PRIVACY_FINGERPRINTS secret in CI; see SPEC §14)", file=sys.stderr)
+        return 1
+
     allow, rejected = load_allow(root, from_index=args.staged)
     for pat in rejected:
         print(f"privacy guard: WARN ignoring .privacy-allow pattern '{pat}' (too broad; name a directory)", file=sys.stderr)
 
     if args.commit_msg:
-        blocks = check_text("commit message", args.commit_msg.read_text(encoding="utf-8", errors="replace"), deny)
+        blocks = check_text("commit message", args.commit_msg.read_text(encoding="utf-8", errors="replace"), deny, prints)
         checked = 1
     elif args.history:
         files, messages = history(root, args.history)
-        blocks = scan(files, deny, allow)
+        blocks = scan(files, deny, allow, prints)
         for where, msg in messages:
-            blocks.extend(check_text(where, msg, deny))
+            blocks.extend(check_text(where, msg, deny, prints))
         checked = len(files) + len(messages)
     else:
         if args.staged:
@@ -357,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
             files = tracked_files(root)
         else:
             files = [(str(Path(f)), Path(f).read_bytes()) for f in args.files]
-        blocks = scan(files, deny, allow)
+        blocks = scan(files, deny, allow, prints)
         checked = len(files)
 
     for b in blocks:

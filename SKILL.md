@@ -56,9 +56,11 @@ The owner has 1–2 hours a week, mostly on a phone. Every question must be easy
 
 RoomTrace (RoomPlan) scans import with `scripts/import_roomtrace.py SCAN.json --usdz SCAN.usdz --out rooms/<id>.yaml --room-id <id> --room-name "<name>" --evidence <ev-id> --date <scan date>`. It squares the plan to the house frame (plan north = the wall axis nearest the compass), drops RoomPlan stub walls, types cabinets from RoomPlan's boxes, carries zones over from the existing room file (or `--zones-from`), and exits 2 if the outline's area is more than 1% off the scan (GT-01). Re-import instead of hand-editing geometry; tape checks override single values.
 
+After every scan import, run the scan review (CAP-52, SPEC §6.2): `scripts/scan_review.py <data-repo> --room <id>`, adding `--mesh <evidence-id>` when a mesh scan (e.g. Polycam GLB) of the same space is on file: it lines the mesh up with the room (refusing when the fit is poor, ambiguous or mirrored), measures every corner it can, cabinet-run fronts and countertop heights, and lists where the two scans disagree; the doubtful runs, corners and heights become tape items. A bad mesh file exits 2 with a one-line message. If it reports `LESSON` flags, a re-import brought back something the owner corrected; re-run with `--apply-lessons` and commit. Fact questions go to the owner on question cards (`to_cards`, at most 4 questions each) and rescan requests in the same message; tape items join the capture checklist (`scripts/capture_checklist.py ... --scan-review`, add `--mesh <evidence-id>` to include the mesh checks; `scripts/build_snapshot.py ... --mesh <room>=<evidence-id>` (repeatable) feeds the viewer's Capture tab the same way). Log every owner correction of a scan in the data repo's `decisions/lessons.yaml`. To have it re-applied after re-imports, give it `reapply_after_reimport: true`, an `action` (today only `remove-opening`) and a `match` (room, opening_kind, center, width_in, tol_in); anything else is reported for a check by hand. Wrong types in a lesson (a number where text belongs, and the like) are reported the same way, never a crash. When the owner answers a fact question, record it in `decisions/scan-answers.yaml` as `answers: [{about: <model id>, check: SCAN-05, answer: <text>, date: YYYY-MM-DD, source: <evidence id>}]`; the review then stops asking that (about, check), keeps the flag as INFO ("answered <date>: <answer>"), and reports a malformed entry as a WARN (`ANSWER`) instead of failing. Items the review names for the owner (tape items, questions, rescans) tell same-kind built-ins on one wall apart by what they hang over or by width and place in line.
+
 ## Changing the model
 
-1. Helper models return JSON proposals (see `agents/`). Validate each against its output schema in `schema/agents/`. The layout-drafter's schema arrives in Phase 3 with the rules checker.
+1. Helper models return JSON proposals (see `agents/`). Validate each against its output schema in `schema/agents/`. The layout-drafter's is `schema/agents/layout-drafter.output.schema.json`; lint it with `scripts/scenario.py apply ... --dry-run`.
 2. Merge by precedence: **tape (H) > scan > dated document > photo estimate (L) > assumed** (SPEC §4.4). Scans start at M and are promoted to H only for a scanning app that the bake-off shows is within ±1 in. Owner statements rank with dated documents. A derived value takes the lowest confidence of its inputs.
 3. A conflict larger than ±1 in goes to the owner as a question card. Never overwrite it silently.
 4. Run `scripts/validate.py` on the data repo. **Never commit with an ERROR.**
@@ -76,15 +78,57 @@ RoomTrace (RoomPlan) scans import with `scripts/import_roomtrace.py SCAN.json --
 
 If a Haiku result fails its contract or comes back with low confidence, retry it once, then escalate to Sonnet.
 
+**Hand work down (SPEC §4.3, Delegation).** As the orchestrator, keep only what needs your judgment: talking with the owner, question cards, design calls, SPEC.md, briefing helpers and checking their work, data-repo commits, and small follow-ups of about 30 lines or less. Everything else goes to the lowest model that can do it:
+- code for a phase task, and fixes for a reviewer's findings → `builder` (Sonnet), one brief per branch;
+- extraction from photos and documents, lookups, arithmetic checks → Haiku;
+- research and layout drafts → Sonnet;
+- every PR or proposal → a fresh `reviewer` (Opus) that didn't do the work.
+
+A brief names the task, the SPEC sections, the files to touch, what "done" means (pytest, validator, privacy guard) and what not to touch. A brief to a helper who writes to the engine repo carries no house data: restate a real finding with made-up numbers, wall labels and items, because helpers copy examples into code, tests and docs, and the privacy guard can't recognise a measurement. Check what comes back before a reviewer sees it, and say in the PR description which parts a helper built and which rounds of review ran.
+
+## Checking the rules (Phase 3)
+
+`scripts/check_rules.py <model-dir> [--room <id> ...] [--format text|json]` checks each room against `rules/kitchen.yaml` and `rules/general.yaml` and prints `SEVERITY RULE-ID: detail`, naming walls and fixtures the way the capture checklist does. Exit 0 means no ERROR, 1 means at least one, 2 means a usage or data problem (one line, no traceback). Report it as four groups, worst first:
+
+- **ERROR** is a physical conflict: a collision with a planned item, an as-built door arc, appliance door or covered window by more than 2 in, a blocked route (under 24 in), or a work aisle under 36 in. Say what collides and where.
+- **WARN** is below a rule's ideal value. Cite the rule ID and its source (NKBA values are from the older free guide and not yet checked against the 5th edition; say so when it matters).
+- **INFO** is worth knowing: a conflict between as-built items (two things in the same space, a fixture in a doorway) or an in-use conflict within 2 in, where the scan or model is probably off; or a scan and a tape that differ.
+- **SKIP** means the model lacks the data (door swing, appliance door depth, window sill, number of cooks). Turn the SKIPs into capture items or one question, never into guesses.
+
+A finding that sits within 1 in of a threshold and isn't taped says a tape check would settle it: offer that check before acting on the finding. A taped island aisle replaces the scan's value for the pair the capture item asked about (the nearest fixture facing that island side; both tools use one helper and one facing rule, so a tape never moves to another pair and a finding for another pair carries no tape note); an INFO says when the two differ by more than the tolerance. A kitchen with `household.cooks` unset is checked for one cook, and KIT-02 is skipped (that count is a question for the owner, not a capture item).
+
+Landing rules (KIT-05 to KIT-08, KIT-14, KIT-15) read counter frontage from `scripts/counters.py`: runs of counter along each wall, joined round inside corners and measured along the front faces. They only WARN. A shortfall shared by two items (a counter between the fridge and the range, say) is one WARN for the pair (NKBA's combining rule: the larger need plus 12 in). No sink in the kitchen is one SKIP covering the sink rules; ask where the sink is (the capture checklist does). A missing door type is a SKIP only when it decides the answer: then ask which side the handle is on, with the door question.
+
+Layout rules (KIT-09 to KIT-12) also only WARN. For the work triangle, give legs in feet and inches. For seating, a missing countertop overhang is a SKIP: ask for a tape of the overhang on the side where the stools are.
+
+As-built policy: only a planned item (`src: proposal` anywhere inside it: its prov, a field, a nested block) makes a conflict a flat ERROR. Between as-built items, a static conflict (GEOM-01, a fixture standing in a doorway) is INFO, and an in-use conflict (door arc, appliance door, covered window) is INFO within 2 in and an ERROR above. For an INFO, say the scan (or, if the geometry isn't from a scan, the model) is probably off, and offer a tape check where the reading could be taped. CIRC-01 is graded on width, not on this policy.
+
+Missing door swings and appliance door data come up in the capture checklist (after scan-review items). The owner's answer goes in the room file, in the opening's `swing` block or the fixture's `door` block, never in a tape session; `validate.py` rejects a measurement targeting `.swing` or `.door`. `--format json` is always a list of room objects. Findings name things by structured, unique names (no IDs or scanner labels, no commas inside a name, landmarks on the item's own wall); a GEOM-01 double count ("probably counted one unit twice", or "N times" for three or more) asks the owner to check whether one unit stands there, not to tape; left and right in any name are as you face the wall from inside the room (the text output says so once); a CIRC-01 line states the width against what the doors on the strictest route allow and counts the other routes.
+
+## Scenarios (Phase 3 part 2, SPEC §8.4)
+
+A scenario is a data-repo branch `scenario/<id>` cut from `main` (one branch per option: `scenario/<id>-<option suffix>`); its brief is `scenarios/<id>.yaml` (`{id, room, title, brief, status, date}`, plus `option`, `base`, `applied` on the branch). `main` never holds planned items. You write the scenario file; the script never does.
+- `python scripts/scenario.py apply <model> --proposal <json> --option <id> [--date D] [--dry-run]`: all or nothing (one line and exit 2 on any problem, file restored byte for byte). Added items get `prov: {src: proposal, ..., conf: L, note: <option>}`; changed numbers become measured values with that provenance; a changed position, rotation, wall or zone moves the item's `prov` to `proposal` with the old one in its `note`. The room file is patched in place (only the touched items' lines change; a comment inside a changed or removed item is lost). Refuses a checkout on `main`. Ends with the re-check report.
+- `python scripts/scenario.py check <model> [--base <dir or git ref>] [--room <id>] [--format text|json]`: new, gone and changed findings against the base (default: the `base:` commit in the branch's `scenarios/<id>.yaml`, else the merge base with `main`; the summary line says which). Items planned by the option are marked "(planned)". Exit 0 with no ERROR in the scenario, 1 with one, 2 for a usage or data problem. Present an option with its new findings worst first, each citing its rule ID, and judge it with `docs/rubrics/layout-review.md`.
+
+## Running tests (SPEC §11.2)
+Run only what a change needs; CI runs the rest.
+- **Every commit:** the pre-commit hook runs the privacy guard, `python scripts/validate.py sample-house`, and `python scripts/test_select.py --level commit --base HEAD --run` (the tests mapped to the files in that commit; docs-only commits select none). `IDS_SKIP_TESTS=1 git commit ...` skips the tests (only the value `1` does), never the guard or the validator. The hook tests the working tree, not the staged snapshot, and later hooks don't re-test a commit made with `IDS_SKIP_TESTS=1` or `--no-verify`; CI runs everything.
+- **Each fix round:** `python scripts/test_select.py --level round --run` adds `tests/golden` and the default naming fuzz. Without `--run` it prints the pytest arguments. `--base REF` changes what the diff is taken against (default: the branch's upstream, else `origin/main`).
+- **Before a PR / CI:** `pytest -n auto` runs the full suite; CI also gates 90% coverage of changed lines.
+- **End of a phase:** `pytest -n auto -m "slow or not slow"`, then the reviewer's mutation pass.
+- **Rebuild the map** (`python scripts/test_select.py --rebuild`, commit `tests/impact.yaml`) at the end of each phase and whenever a script or test file is added. A script missing from the map runs the full suite with a warning. Changes to `tests/conftest.py`, `pytest.ini`, `requirements*.txt`, `.github/` or `sample-house/` also run everything.
+- **Privacy fingerprints:** `python scripts/make_fingerprints.py <data-repo>` writes the private list of the real model's precise numbers outside the engine repo; the guard then blocks them (SPEC §14).
+
 ## Session commands (SPEC §9)
 
 | Command | Does | From |
 |---|---|---|
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
-| `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id>` | Phase 1 |
-| `check <scenario>` | Run validation and the rules checker on a scenario | Phase 3 |
-| `propose <room>` | Draft layout options, run checks, send to the reviewer, then present | Phase 3 |
+| `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review [--mesh <evidence-id>]` | Phase 1 |
+| `check [<scenario>]` | Run `scripts/validate.py <model>`, then `scripts/check_rules.py <model> [--room <id>]` on the data repo's model and report the findings grouped by severity (ERROR, WARN, INFO, SKIP), each with its rule ID (see "Checking the rules"). With a scenario, check out its branch and run `scripts/scenario.py check <model>` instead: new, gone and changed findings against its base | Phase 3 |
+| `propose <room>` | Write the brief, have the `layout-drafter` return 2–3 options, lint (`--dry-run`), apply each on its own branch, re-check, send each to the reviewer, then present, worst new findings first, each with its rule ID (see "Scenarios") | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |
 | `sync` | Pull viewer feedback into the decision log | Phase 4 |
 

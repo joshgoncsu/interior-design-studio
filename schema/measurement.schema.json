@@ -18,9 +18,9 @@
         "properties": {
           "id": { "$ref": "common.schema.json#/$defs/id" },
           "target": {
-            "description": "What was measured: '<entity-id>.<field>' (e.g. kitchen-w1.length) or '<room-id>:<label>' for a free measurement such as an aisle.",
+            "description": "What was measured: '<entity-id>.<field>' (e.g. kitchen-w1.length), '<fixture-id>.overhang.<n|e|s|w>' for one side of a countertop overhang, or '<room-id>:<label>' for a free measurement such as an aisle.",
             "type": "string",
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*([.][a-z_]+|:[a-z0-9]+(-[a-z0-9]+)*)$"
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*([.][a-z_]+([.][nesw])?|:[a-z0-9]+(-[a-z0-9]+)*)$"
           },
           "value": { "type": "number", "minimum": 0, "description": "Inches." },
           "note": { "type": "string" }

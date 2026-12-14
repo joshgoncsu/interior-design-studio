@@ -13,6 +13,7 @@ import shutil
 import pytest
 import yaml
 
+import roomfacts
 import check_rules as cr
 from conftest import ENGINE_ROOT, SAMPLE, TAPE, edit_yaml, measured
 
@@ -311,6 +312,18 @@ def test_stools_tucked_at_the_island_are_not_a_walkway(house):
 
 def test_corner_of_two_runs_is_not_a_walkway():
     assert not hits(run(SAMPLE), "KIT-03")
+
+
+def test_sink_set_into_a_base_cabinet_is_not_furniture_in_front_of_it(house):
+    # the scan's way: one long base cabinet with the sink set into it (nested), not a separate sink base. The sink
+    # stands a hair proud of the cabinet front (an apron front, or a scan's slight rotation): still not a walkway.
+    def edit(d):
+        fx(d, "kitchen-base-n1").update(width=78)
+        fx(d, "kitchen-sink").update(offset=24, depth=24.5)     # past the island's end: a stretch nobody faces
+    edit_yaml(house / KITCHEN, edit)
+    res = run(house)
+    assert not hits(res, "KIT-03")
+    assert not [f for f in hits(res, "GEOM-01") if "kitchen-sink" in f["entities"]]
 
 
 # --------------------------------------------------------------------------- KIT-04
@@ -1044,8 +1057,9 @@ def test_conflict_severity_is_the_one_policy(house):
 
 
 def test_every_rule_value_in_the_tables_is_read_by_the_code_or_is_not_there():
-    """Every value of every rule in both tables (all KIT rules now) is named in check_rules.py or counters.py."""
-    code = (ENGINE_ROOT / "scripts/check_rules.py").read_text() + (ENGINE_ROOT / "scripts/counters.py").read_text()
+    """Every value of every rule in both tables (all KIT rules now) is named in check_rules.py, counters.py or roomfacts.py."""
+    code = (ENGINE_ROOT / "scripts/check_rules.py").read_text() + (ENGINE_ROOT / "scripts/counters.py").read_text() \
+        + (ENGINE_ROOT / "scripts/roomfacts.py").read_text()
     docs = {"id", "name", "applies", "source", "notes"}
     for fname in ("general.yaml", "kitchen.yaml"):
         data = yaml.safe_load((ENGINE_ROOT / "rules" / fname).read_text())
@@ -1149,8 +1163,11 @@ def test_duplicate_kinds_all_get_unique_names_in_both_tools(house):
         {"id": "kitchen-dw4", "kind": "dishwasher", "wall": "kitchen-w1", "offset": 148, "width": 18, "depth": 24, "height": 34}))
     rooms = cr.load_model(house)[1]
     names = all_names(rooms["kitchen"], rooms)
-    asks = {i["targets"][0]: i["where"] for i in cc.build(house, "kitchen")["items"] if i["targets"][0].endswith(".door")}
-    assert asks["kitchen-dw3.door"].startswith((lambda n: n[0].upper() + n[1:])(names["kitchen-dw3"].removeprefix("the ")))
+    items = {i["targets"][0]: i for i in cc.build(house, "kitchen")["items"] if i["targets"][0].endswith(".door")}
+    asks = {t: i["where"] for t, i in items.items()}
+    # the title carries the name (and its wall hint); the instructions say it again without repeating the hint
+    assert items["kitchen-dw3.door"]["what"] == f"Door of {names['kitchen-dw3']}"
+    assert asks["kitchen-dw3.door"].startswith((lambda n: n[0].upper() + n[1:])(re.sub(r" \(.*\)$", "", names["kitchen-dw3"].removeprefix("the "))))
     assert asks["kitchen-dw3.door"].split(":")[0] != asks["kitchen-dw4.door"].split(":")[0]
 
 
@@ -1180,7 +1197,7 @@ def test_door01_planned_fixture_in_the_doorway_is_an_error(house):
 
 @pytest.mark.parametrize("range_door", [40.5, 20])
 def test_kit13_a_body_touch_does_not_hide_door_against_door(house, monkeypatch, range_door):
-    monkeypatch.setattr(cr, "FRONT_SRC", cr.FRONT_SRC | {"scan"})      # let this scanned test appliance say which way it faces
+    monkeypatch.setattr(roomfacts, "FRONT_SRC", cr.FRONT_SRC | {"scan"})      # let this scanned test appliance say which way it faces
     def build(d):
         fx(d, "kitchen-range").update(door={"type": "drop-down", "swing_depth": range_door})
         d["fixtures"].append({"id": "kitchen-dw-isl", "kind": "dishwasher", "position": [90, 60], "rotation": 90, "width": 24,
@@ -3180,7 +3197,8 @@ def test_kit12_a_counter_fixture_is_a_surface_on_its_front_edge_only(house):
 def test_kit12_a_missing_overhang_is_a_skip_naming_the_side(house):
     (f,) = hits(seats_in(house, [seat_island()], THREE[:2]), "KIT-12")
     assert f["severity"] == "SKIP" and f["detail"] == ("The island's knee space on its south side isn't recorded (its overhang), so the seating "
-                                                       "there can't be checked for knee room; tape the overhang on that side to settle it.")
+                                                       "there can't be checked for knee room; tape the overhang (from the face of the cabinet under the countertop to the "
+                                                       "countertop's edge, on the south side, where the stools are) to settle it.")
     assert f["entities"] == ["kitchen-isl", "kitchen-s1", "kitchen-s2"] and f["values"] == {"missing": "overhang", "side": "south"}
     # an overhang recorded for another side doesn't help
     assert hits(seats_in(house, [seat_island(overhang={"n": 15})], THREE[:2]), "KIT-12", "SKIP")

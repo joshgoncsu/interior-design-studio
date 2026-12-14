@@ -182,7 +182,7 @@ def test_depth_and_island_height_disagreements_are_flagged(tmp_path):
     rv = sr.review(SAMPLE, "kitchen", mesh=str(kitchen(tmp_path, base_depth=27.5, island_top=38.0)))
     details = [f.detail for f in rv.flags if f.code == "SCAN-06"]
     assert any("base run on wall W3" in d and "27." in d for d in details), details
-    assert any("island height" in d and "38.0 in in the mesh" in d for d in details), details
+    assert any("height of the island" in d and "38.0 in in the mesh" in d for d in details), details
 
 
 @pytest.mark.registration
@@ -361,7 +361,7 @@ def test_an_island_top_the_scans_disagree_on_becomes_a_tape_item(tmp_path):
     rv = review(tmp_path, island_top=38.0)
     item = next(t for t in rv.tape if t.targets == ["kitchen-island.height"])
     assert item.rules == ["SCAN-06"] and "38.0 in" in item.where and "36.0 in" in item.where
-    flag = next(f for f in rv.flags if f.code == "SCAN-06" and "island height" in f.detail)
+    flag = next(f for f in rv.flags if f.code == "SCAN-06" and "height of the island" in f.detail)
     assert flag.ask == "tape"
 
 

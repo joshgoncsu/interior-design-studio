@@ -127,6 +127,7 @@ Run only what a change needs; CI runs the rest.
 | `status` | Phase, open PRs, items waiting on the owner, validator summary | Phase 0 |
 | `ingest <files>` | Route photos, scans and documents to extractors, merge, validate, commit | Phase 1 |
 | `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review [--mesh <evidence-id>]` | Phase 1 |
+| `publish` | Rebuild the viewer page and republish the owner's private viewer artifact (the same one each time; its link is in the data repo's README): `scripts/build_viewer.py <data-repo> --out <workspace>/viewer.html`. Never write it inside the engine repo. Do this after every model commit (SPEC §7.3). | Phase 2 |
 | `check [<scenario>]` | Run `scripts/validate.py <model>`, then `scripts/check_rules.py <model> [--room <id>]` on the data repo's model and report the findings grouped by severity (ERROR, WARN, INFO, SKIP), each with its rule ID (see "Checking the rules"). With a scenario, check out its branch and run `scripts/scenario.py check <model>` instead: new, gone and changed findings against its base | Phase 3 |
 | `propose <room>` | Write the brief, have the `layout-drafter` return 2–3 options, lint (`--dry-run`), apply each on its own branch, re-check, send each to the reviewer, then present, worst new findings first, each with its rule ID (see "Scenarios") | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |

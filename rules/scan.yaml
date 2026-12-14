@@ -10,6 +10,7 @@ flush_in:                    # SCAN-03: farthest a built-in may stand off its wa
   wall-cabinet: 0.5
   hood: 0.5
   microwave: 0.5
+corner_deg: 0.5              # SCAN-01: a corner the mesh shows more than this far from 90° is out of square
 squared_eps_deg: 0.01        # SCAN-01: every wall this close to the house axes = the scanner squared the room
 through_wall_in: 2.0         # SCAN-05: an item reaching this far past the room's outline
 soffit_gap_in: 6.0           # SCAN-05: a wall this much shorter than the ceiling

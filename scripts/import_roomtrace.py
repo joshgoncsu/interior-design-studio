@@ -62,6 +62,7 @@ from typing import Any
 import yaml
 from shapely.geometry import Point, Polygon
 
+import yamlio
 from validate import item_center, num
 
 M_TO_IN = 1 / 0.0254
@@ -691,12 +692,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     zones = None
-    previous = yaml.safe_load(args.out.read_text(encoding="utf-8")) if args.out.exists() else None
+    previous = yamlio.load(args.out) if args.out.exists() else None
     if previous and args.force:
         print("WARN: --force starts the room file over: zones, IDs, notes, tape values and hand-added items in "
               f"{args.out} are not carried over (they belong to the old frame)", file=sys.stderr)
         previous = None
-    zones_src = yaml.safe_load(args.zones_from.read_text(encoding="utf-8")) if args.zones_from else previous
+    zones_src = yamlio.load(args.zones_from) if args.zones_from else previous
     if zones_src:
         zones = zones_src.get("zones")
 

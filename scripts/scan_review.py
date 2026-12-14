@@ -55,15 +55,14 @@ import numpy as np
 import yaml
 from shapely.geometry import LineString, Point, Polygon
 
-from capture_checklist import (BUILT_IN, ITEM_PRIVATE, Item, canonical, compass, conf_of, dedupe_readings,
-                               depth_aliases, footprint, measured_targets, wall_hint, wall_label)
+from capture_checklist import (BUILT_IN, ITEM_PRIVATE, Item, canonical, cap, conf_of, dedupe_readings,
+                               depth_aliases, footprint, measured_targets, room_names)
 from mesh_glb import GlbError
+from names import Namer, once_each_hint, once_per_line
 import yamlio
 from validate import ENGINE_ROOT, load_yaml, num
 
 RULES = load_yaml(ENGINE_ROOT / "rules" / "scan.yaml")
-NAMES = {"base-cabinet": "base cabinet", "wall-cabinet": "wall cabinet", "refrigerator": "fridge",
-         "tall-cabinet": "tall cabinet", "wall-oven": "wall oven", "wine-cooler": "wine cooler"}
 DIM_WORD = {"height": "height", "depth": "depth", "width": "width", "mount_height": "height off the floor"}
 HOW = {"height": "Floor to the top", "depth": "Wall to the front of the doors", "width": "Side to side across the front",
        "mount_height": "Floor to the bottom of the cabinet"}
@@ -71,8 +70,6 @@ LEFT_END = "at its own left end (as you face the wall)"
 LEFT_END_OTHER = "at its own left end (as you face the wall; the right end is measured separately)"
 LESSON_ACTIONS = {"remove-opening"}
 AGREE_IN = 1.0                  # SPEC §4.4 tolerance: two scans further apart than this disagree
-ORDINAL = {1: "1st", 2: "2nd", 3: "3rd"}
-OVER_NAME = {"refrigerator": "fridge", "range": "range", "cooktop": "cooktop"}
 
 
 @dataclass
@@ -107,6 +104,7 @@ class Review:
     # (rescan request, the readings of the run's tape item): the request says the checklist asks for a tape measure
     # only when an item still holds one of those readings
     rescan_tape: list[tuple[dict, list[str]]] = field(default_factory=list)
+    wall_names: dict[str, str] = field(default_factory=dict)    # wall ID -> the namer's text for it (for the text output)
 
     def codes(self) -> set[str]:
         return {f.code for f in self.flags}
@@ -123,6 +121,11 @@ class Ctx:
     done: set[str]                     # measurement targets already taped
     answers: dict = field(default_factory=dict)   # (about, check) -> owner's answer (decisions/scan-answers.yaml)
     aliases: dict = field(default_factory=dict)   # `<id>.depth` -> the built-in's `-wall-to-face-left` (see canonical)
+    namer: Namer | None = None                    # the room's one namer: every thing the review names goes through it
+    short_namer: Namer | None = None              # the same without wall hints, for names inside brackets
+
+    def nm(self, item_id: str) -> str:
+        return self.namer.name(item_id)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -135,10 +138,6 @@ def wall_angle(w: dict) -> float:
 def off_axis(deg: float) -> float:
     """Signed difference from the nearest multiple of 90°, in (-45, 45]."""
     return (deg + 45.0) % 90.0 - 45.0
-
-
-def name(fx: dict) -> str:
-    return NAMES.get(fx["kind"], fx["kind"].replace("-", " "))
 
 
 def short(room_id: str, item_id: str) -> str:
@@ -156,79 +155,6 @@ def in_range(v: float, ranges) -> bool:
 
 def fmt_ranges(ranges) -> str:
     return " or ".join(f"{lo:g}–{hi:g} in" for lo, hi in ranges)
-
-
-def wall_name(c: Ctx, wid: str) -> str:
-    return f"wall {wall_label(wid)}{wall_hint(wid, c.fixtures, c.openings, c.walls)}"
-
-
-def along_wall(c: Ctx, fx: dict) -> float | None:
-    """Where an item's middle sits along its wall, measured from the wall's start."""
-    w = c.walls.get(fx.get("wall"))
-    if w is None:
-        return None
-    if "offset" in fx:
-        return (num(fx["offset"]) or 0.0) + (num(fx.get("width")) or 0.0) / 2
-    if "position" in fx:
-        (ax, ay), (bx, by) = w["from"], w["to"]
-        L = math.hypot(bx - ax, by - ay)
-        return ((fx["position"][0] - ax) * (bx - ax) + (fx["position"][1] - ay) * (by - ay)) / L
-    return None
-
-
-def over_what(c: Ctx, fx: dict) -> str | None:
-    """'fridge', 'range' or 'cooktop' when a wall cabinet hangs over one (the biggest overlap wins)."""
-    if fx["kind"] != "wall-cabinet":
-        return None
-    me = footprint(fx, c.walls, c.poly)
-    if me is None:
-        return None
-    best = None
-    for other in c.fixtures:
-        o = footprint(other, c.walls, c.poly) if other["kind"] in OVER_NAME else None
-        if o is not None:
-            area = o.intersection(me).area
-            if area > 0.5 * me.area and (best is None or area > best[0]):
-                best = (area, OVER_NAME[other["kind"]])
-    return best[1] if best else None
-
-
-def single_out(c: Ctx, fx: dict) -> str:
-    """Words that tell this item from the same kind on the same wall; empty when it's the only one."""
-    peers = [f for f in c.fixtures if f["kind"] == fx["kind"] and f.get("wall") == fx.get("wall")]
-    if len(peers) < 2:
-        return ""
-    over = {f["id"]: over_what(c, f) for f in peers}
-    if over[fx["id"]] and list(over.values()).count(over[fx["id"]]) == 1:
-        return f"the one over the {over[fx['id']]}"
-    w = c.walls[fx["wall"]]
-    ordered = sorted(peers, key=lambda f: (along_wall(c, f) if along_wall(c, f) is not None else 0.0, f["id"]))
-    n = ordered.index(fx) + 1
-    # count from the wall's start; name that end by the wall that meets it, else by compass
-    start = w["from"]
-    meets = [o for o in c.walls.values() if o["id"] != w["id"] and
-             any(math.dist(start, p) < 1 for p in (o["from"], o["to"]))]
-    if meets:
-        end = f"the corner with wall {wall_label(meets[0]['id'])}"
-    else:
-        end = f"the {compass(w['from'][0] - w['to'][0], w['from'][1] - w['to'][1])} end"
-    width = num(fx.get("width"))
-    size = f"the {round(width):g}-in one, " if width else ""
-    return f"{size}{ORDINAL.get(n, f'{n}th')} from {end}"
-
-
-def where_is(c: Ctx, fx: dict, with_wall: bool = True) -> str:
-    """Name an item so the owner can find it: its kind, plus its wall when it has one, plus (when the wall
-    holds several of the kind) what singles it out: over the fridge/range/cooktop, else width and place in line."""
-    if fx.get("wall") not in c.walls:
-        return f"the {name(fx)}"
-    text = f"{name(fx)} on {wall_name(c, fx['wall'])}" if with_wall else name(fx)
-    extra = single_out(c, fx)
-    return f"{text}, {extra}" if extra else text
-
-
-def cap(s: str) -> str:
-    return s[:1].upper() + s[1:]
 
 
 def settled(c: Ctx, target: str, value=None) -> bool:
@@ -256,7 +182,7 @@ def corner_item(c: Ctx, w: dict, v: dict, extra: str = "") -> Item:
     target = corner_target(c, w, v)
     return Item(
         targets=[target], rules=["SCAN-01"], conf=None, priority=0, minutes=2,
-        what=f"Corner check where {wall_name(c, w['id'])} meets {wall_name(c, v['id'])}",
+        what=f"Corner check where {c.namer.wall_name(w['id'])} meets {c.namer.wall_name(v['id'])}",
         where=("On the countertop or backsplash, mark 36 in from the corner along one wall and 48 in along "
                "the other, then measure between the marks. 60 in means square; each ½ in off is about 1°" + extra),
         current={target: None}, entities=[w["id"], v["id"]])
@@ -361,7 +287,7 @@ def check_builtins(c: Ctx, rv: Review) -> None:
             tilt = off_axis((fx.get("rotation") or 0) - wall_angle(w))
             if RULES["parallel_deg"] < abs(tilt) <= RULES["deliberate_angle_deg"]:
                 rv.flags.append(Flag("WARN", "SCAN-02", fx["id"],
-                                     f"{name(fx)} sits {abs(tilt):.2f}° off parallel to wall {wall_label(w['id'])}",
+                                     f"{c.nm(fx['id'])} sits {abs(tilt):.2f}° off parallel to its wall",
                                      "tape", w["id"], ends))
             elif abs(tilt) > RULES["deliberate_angle_deg"]:
                 continue        # set at an angle on purpose (a corner cabinet): nothing to check against this wall
@@ -372,11 +298,11 @@ def check_builtins(c: Ctx, rv: Review) -> None:
         limit = RULES["flush_in"].get(fx["kind"], RULES["flush_in"]["default"])
         if gap > limit:
             rv.flags.append(Flag("WARN", "SCAN-03", fx["id"],
-                                 f"{name(fx)} stands {gap:.1f} in off wall {wall_label(w['id'])} (usual: within "
+                                 f"{c.nm(fx['id'])} stands {gap:.1f} in off its wall (usual: within "
                                  f"{limit:g} in)", "tape", w["id"], ends))
         elif gap < -limit:
             rv.flags.append(Flag("WARN", "SCAN-03", fx["id"],
-                                 f"{name(fx)} reaches {-gap:.1f} in into wall {wall_label(w['id'])} (usual: flush, "
+                                 f"{c.nm(fx['id'])} reaches {-gap:.1f} in into its wall (usual: flush, "
                                  f"within {limit:g} in)", "tape", w["id"], ends))
 
 
@@ -407,7 +333,7 @@ def check_sizes(c: Ctx, rv: Review) -> None:
                 shown = (wall_faces(c, fx) or {}).get("left", v)
             if v is None or in_range(v, ranges) or settled(c, target, fx.get(dim)):
                 continue
-            rv.flags.append(Flag("INFO", "SCAN-04", fx["id"], f"{name(fx)} {DIM_WORD[dim]} {v:.1f} in is outside the "
+            rv.flags.append(Flag("INFO", "SCAN-04", fx["id"], f"the {DIM_WORD[dim]} of {c.nm(fx['id'])} is {v:.1f} in, outside the "
                                  f"usual {fmt_ranges(ranges)}", "tape", readings=[target]))
             how = HOW[dim]
             if fx["kind"] in ("island", "peninsula"):
@@ -415,7 +341,7 @@ def check_sizes(c: Ctx, rv: Review) -> None:
                        "depth": "Countertop width, front edge to back edge"}.get(dim, how)
             elif on_wall:
                 how = f"{HOW[dim]} {LEFT_END}"
-            label = cap(where_is(c, fx)) if fx.get("wall") in c.walls else cap(name(fx))
+            label = cap(c.nm(fx["id"]))
             rv.tape.append(size_item(c, target, f"{label}: {DIM_WORD[dim]}", how, shown, ranges,
                                      fx.get(dim), fx.get("prov"), [fx["id"]]))
             if on_wall:
@@ -427,10 +353,10 @@ def check_sizes(c: Ctx, rv: Review) -> None:
             target = f"{o['id']}.{dim}"
             if v is None or in_range(v, ranges) or settled(c, target, o.get(dim)):
                 continue
-            rv.flags.append(Flag("INFO", "SCAN-04", o["id"], f"{o['kind']} {dim} {v:.1f} in is outside the usual "
+            rv.flags.append(Flag("INFO", "SCAN-04", o["id"], f"the {dim} of {c.nm(o['id'])} is {v:.1f} in, outside the usual "
                                  f"{fmt_ranges(ranges)}", "tape", readings=[target]))
             how = "Clear width inside the frame, jamb to jamb" if dim == "width" else "Floor to the underside of the head jamb"
-            rv.tape.append(size_item(c, target, f"{cap(o['kind'])} on {wall_name(c, o['wall'])}: {dim}", how, v, ranges,
+            rv.tape.append(size_item(c, target, f"{cap(c.nm(o['id']))}: {dim}", how, v, ranges,
                                      o.get(dim), o.get("prov"), [o["id"]]))
     ceil = num(c.room.get("ceiling_height"))
     target = f"{c.room['id']}.ceiling_height"
@@ -461,10 +387,11 @@ def check_labels(c: Ctx, rv: Review, skip_openings: set[str]) -> None:
             if not (min(along) < hi and max(along) > lo):
                 continue
             width = num(o["width"]) or 0
-            ask(c, rv, Flag("WARN", "SCAN-05", o["id"], f"a {width:.0f} in window on wall {wall_label(w['id'])} "
-                            "sits over the fireplace, where a chimney or flue usually runs", "question"), {
-                "question": (f"The scan found a {width:.0f}-in-wide window directly above the fireplace "
-                             f"(about {num(o.get('sill')) or 0:.0f} to {num(o.get('head')) or 0:.0f} in off the floor). "
+            win, fire = c.nm(o["id"]), c.nm(fp["id"])
+            ask(c, rv, Flag("WARN", "SCAN-05", o["id"], f"{win} sits over {fire}, where a chimney or flue usually "
+                            f"runs; the window is {width:.0f} in wide", "question"), {
+                "question": (f"The scan has {win} directly above {fire}. It is {width:.0f} in wide, about "
+                             f"{num(o.get('sill')) or 0:.0f} to {num(o.get('head')) or 0:.0f} in off the floor. "
                              "What's actually there?"),
                 "header": "Fireplace", "multiSelect": False, "fact": True,
                 "options": [{"label": "A real window", "description": "The model keeps the window"},
@@ -476,15 +403,15 @@ def check_labels(c: Ctx, rv: Review, skip_openings: set[str]) -> None:
         reach = outside_reach(shape, c.poly) if shape is not None else 0.0
         if reach <= RULES["through_wall_in"]:
             continue
-        flag = Flag("INFO", "SCAN-05", fx["id"], f"{name(fx)} reaches {reach:.1f} in past the room's outline",
+        flag = Flag("INFO", "SCAN-05", fx["id"], f"{c.nm(fx['id'])} reaches {reach:.1f} in past the room's outline",
                     "question")
         if fx["kind"] == "fireplace":
-            q = {"question": (f"The scan's fireplace reaches about {reach:.0f} in behind the wall's inside face. "
+            q = {"question": (f"The scan has {c.nm(fx['id'])} reaching about {reach:.0f} in behind the wall's inside face. "
                               "Is there a chimney or bump-out behind it on the outside?"),
                  "options": [{"label": "Yes, a chimney bumps out", "description": "The model keeps the fireplace's depth"},
                              {"label": "No, it's flat outside", "description": "I'll add a tape check of its depth"}]}
         else:
-            q = {"question": (f"The scan's {where_is(c, fx)} runs about {reach:.0f} in past the wall. "
+            q = {"question": (f"The scan has {c.nm(fx['id'])} running about {reach:.0f} in past the wall. "
                               "Is there a recess or alcove there?"),
                  "options": [{"label": "Yes, a recess", "description": "The model keeps it where the scan put it"},
                              {"label": "No, the wall is flat", "description": "I'll add a tape check to place it"}]}
@@ -494,9 +421,9 @@ def check_labels(c: Ctx, rv: Review, skip_openings: set[str]) -> None:
         h = num(w.get("height"))
         if not (ceil and h and ceil - h > RULES["soffit_gap_in"]):
             continue
-        ask(c, rv, Flag("INFO", "SCAN-05", w["id"], f"wall {wall_label(w['id'])} is {h:.1f} in tall under a "
+        ask(c, rv, Flag("INFO", "SCAN-05", w["id"], f"{c.namer.wall_name(w['id'], hint=False)} is {h:.1f} in tall under a "
                         f"{ceil:.1f} in ceiling", "question"), {
-            "question": (f"The scan has {wall_name(c, w['id'])} stopping at {h:.0f} in, below the {ceil:.0f}-in "
+            "question": (f"The scan has {c.namer.wall_name(w['id'])} stopping at {h:.0f} in, below the {ceil:.0f}-in "
                          "ceiling. Is there a soffit (a boxed-in bulkhead) above it?"),
             "header": "Soffit", "multiSelect": False, "fact": True,
             "options": [{"label": "Yes, a soffit", "description": "The model records a soffit at that height"},
@@ -515,12 +442,12 @@ def group_runs(c: Ctx, rv: Review) -> None:
         if len(items) >= RULES["rescan_items"]:
             for f in flags:
                 f.ask = "rescan"
-            listed = "; ".join(where_is(c, by_id[i], with_wall=False) for i in items)
+            listed = "; ".join(c.nm(i) for i in items)
             rv.rescans.append({
                 "wall": wid, "items": items,
                 "why": f"{len(items)} built-ins along it ({listed}) come out tilted or set off the wall in the scan",
                 "how": (f"Rescan the whole room (the importer needs a full capture), going slowly along "
-                        f"{wall_name(c, wid)}: phone about 3 ft from the cabinets, a few seconds' pause at each corner, "
+                        f"{c.namer.wall_name(wid)}: phone about 3 ft from the cabinets, a few seconds' pause at each corner, "
                         "then one low sweep (door faces, toe kicks) and one high sweep (wall cabinets up to the ceiling)")})
             continue
         for iid in items:
@@ -535,7 +462,7 @@ def group_runs(c: Ctx, rv: Review) -> None:
             it = Item(
                 targets=targets, rules=sorted({f.code for f in flags if f.where == iid}), conf="M", priority=0,
                 minutes=1.5, current={reading(c, iid, k): round(faces[k], 2) for k in sides if k in faces},
-                entities=[iid, wid], what=f"{cap(where_is(c, fx))}: wall to front face", where="",
+                entities=[iid, wid], what=f"{cap(c.nm(fx['id']))}: wall to front face", where="",
                 parts={reading(c, iid, k): words[k] for k in sides}, lead="Measure ", tail=".",
                 tail_multi=" (two numbers). They match within ¼ in when it's square to the wall.", ctx=1)
             it.render()
@@ -794,7 +721,7 @@ def _tape_for_run(c: Ctx, rv: Review, wid: str, ends: tuple[str, str], what: str
     for side, fid in sides:
         t = reading(c, fid, side)
         if t in targets:
-            parts[t] = f"at the {side} end ({where_is(c, by_id[fid], with_wall=False)})"
+            parts[t] = f"at the {side} end ({c.short_namer.name(fid)})"
             face = (wall_faces(c, by_id[fid]) or {}).get(side)
             if face is not None:
                 cur[t] = round(face, 2)
@@ -839,7 +766,7 @@ def wall_positions(c: Ctx, rv: Review, fits: dict) -> None:
         if opp is None:
             if abs(f.offset_in) > AGREE_IN:
                 way = "further into the room" if f.offset_in > 0 else "further out"
-                rv.flags.append(Flag("INFO", "SCAN-06", wid, f"the mesh has wall {wall_label(wid)} "
+                rv.flags.append(Flag("INFO", "SCAN-06", wid, f"the mesh has {c.namer.wall_name(wid, hint=False)} "
                                      f"{abs(f.offset_in):.1f} in {way} than this scan does", "none"))
             continue
         pair = frozenset((wid, opp["id"]))
@@ -850,8 +777,8 @@ def wall_positions(c: Ctx, rv: Review, fits: dict) -> None:
         total = f.offset_in + g.offset_in       # both + = inside: the room is that much shorter in the mesh
         if abs(total) > AGREE_IN:
             first, second = sorted(pair)
-            rv.flags.append(Flag("INFO", "SCAN-06", first, f"from wall {wall_label(first)} to wall "
-                                 f"{wall_label(second)} the mesh has the room {abs(total):.1f} in "
+            rv.flags.append(Flag("INFO", "SCAN-06", first, f"from {c.namer.wall_name(first, hint=False)} to "
+                                 f"{c.namer.wall_name(second, hint=False)} the mesh has the room {abs(total):.1f} in "
                                  f"{'shorter' if total > 0 else 'longer'} than this scan", "none"))
 
 
@@ -898,7 +825,7 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
         depth_ok = wall_ok and run.reliable
         ends = run_ends(c, wid, items, out)
         run_readings = [reading(c, ends[0], "left"), reading(c, ends[1], "right")]
-        what = f"{'wall-cabinet' if level != 'base' else 'base'} run on wall {wall_label(wid)}"
+        what = f"{'wall-cabinet' if level != 'base' else 'base'} run on {c.namer.wall_name(wid, hint=False)}"
         entry = {"wall": wid, "level": level, "items": run.items, "depth_mesh_in": round(depth_mesh, 1),
                  "depth_model_in": round(depth_model, 1), "depth_reliable": depth_ok}
         rules: list[str] = []
@@ -968,9 +895,9 @@ def mesh_checks(c: Ctx, mesh_ref: str, rv: Review) -> None:
         if not existing:
             rv.tape.append(Item(targets=[target], rules=["SCAN-06"], conf=conf_of(fx.get("height"), fx.get("prov"), room.get("prov")),
                                 priority=0, minutes=1, current={target: round(h, 2)}, entities=[fx["id"]],
-                                what=f"{cap(name(fx))}: height", where=f"Floor to the top of the countertop. The scan says "
+                                what=f"{cap(c.nm(fx['id']))}: height", where=f"Floor to the top of the countertop. The scan says "
                                 f"{h:.1f} in; the mesh says {top:.1f} in"))
-        rv.flags.append(Flag("INFO", "SCAN-06", fx["id"], f"the scans disagree on the {name(fx)} height: "
+        rv.flags.append(Flag("INFO", "SCAN-06", fx["id"], f"the scans disagree on the height of {c.nm(fx['id'])}: "
                              f"{h:.1f} in here, {top:.1f} in in the mesh", "tape", readings=[target]))
 
 
@@ -1033,14 +960,15 @@ def mesh_corners(c: Ctx, rv: Review, fits: dict) -> None:
 def context(model_dir: Path, room_id: str) -> Ctx:
     model_dir = Path(model_dir)
     room = load_yaml(model_dir / "rooms" / f"{room_id}.yaml")
+    rooms = room_names(model_dir, room)
     return Ctx(model_dir, room, {w["id"]: w for w in room.get("walls", [])}, room.get("fixtures", []),
                room.get("openings", []), Polygon(room["polygon"]), measured_targets(model_dir),
-               aliases=depth_aliases(model_dir))
+               aliases=depth_aliases(model_dir), namer=Namer(room, rooms), short_namer=Namer(room, rooms, hints=False))
 
 
 def review(model_dir: Path, room_id: str, mesh: str | None = None) -> Review:
     c = context(model_dir, room_id)
-    rv = Review(room_id)
+    rv = Review(room_id, wall_names={wid: c.namer.wall_name(wid) for wid in c.walls})
     c.answers = load_answers(model_dir, rv)
     check_lessons(c, rv)
     check_squared(c, rv)
@@ -1089,6 +1017,15 @@ def settle(c: Ctx, rv: Review) -> None:
     for r in rv.rescans:
         if not r["why"].rstrip().endswith("."):
             r["why"] = r["why"].rstrip() + "."
+    # a wall hint is shown once per line: an item's title and instructions, a finding, a rescan's how and why
+    for it in rv.tape:
+        it.tidy()
+    for f in rv.flags:
+        f.detail = once_each_hint(f.detail)
+    for q in rv.questions:
+        q["question"] = once_each_hint(q["question"])
+    for r in rv.rescans:
+        r["how"], r["why"] = once_per_line(r["how"], r["why"])
 
 
 def to_cards(rv: Review) -> list[dict]:
@@ -1108,7 +1045,9 @@ def to_markdown(rv: Review) -> str:
     out += [f"- {f.line()}" for f in rv.flags] or ["- nothing to flag"]
     if rv.rescans:
         out.append("\nRescan requests:")
-        out += [f"- **Wall {wall_label(r['wall'])}.** {r['how']}. Why: {r['why']}" for r in rv.rescans]
+        for r in rv.rescans:
+            head, how, why = once_per_line(f"**{cap(rv.wall_names.get(r['wall'], r['wall']))}.**", r["how"], r["why"])
+            out.append(f"- {head} {how}. Why: {why}")
     if rv.tape:
         out.append("\nTape items (for the capture checklist):")
         out += [f"- **{t.what}.** {t.where}" for t in rv.tape]

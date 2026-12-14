@@ -384,6 +384,16 @@ def plan_edits_data(room: dict, patch: dict, option_id: str, date: dt.date, ids:
                 item[k] = {"v": v, **stamp}
             elif k == "overhang":                     # merged side by side: sides not named keep their values
                 item[k] = {**(item.get(k) or {}), **{side: {"v": x, **stamp} for side, x in v.items()}}
+            elif k == "door":                         # merged field by field; a swing depth is a measured value
+                door = dict(item.get(k) or {})
+                if "swing_depth" in v:
+                    door["swing_depth"] = {"v": v["swing_depth"], **stamp}
+                if "type" in v:
+                    door["type"] = v["type"]
+                    plain = True                      # the door type can't carry its own provenance
+                item[k] = door
+            elif k == "notes":                        # text, not geometry: the item's provenance is left alone
+                item[k] = v
             else:
                 item[k] = v
                 plain = True

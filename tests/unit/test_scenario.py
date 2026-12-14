@@ -866,6 +866,34 @@ def test_offset_can_be_changed_and_becomes_a_measured_value(capsys, house, tmp_p
     refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"offset": 3}}]), option("opt-b", add=[WEST_CABINET])), "has no field offset")
 
 
+def test_a_door_change_merges_field_by_field_and_marks_the_type(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-dishwasher", "set": {"door": {"swing_depth": 26}}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    door = item(house, "kitchen-dishwasher")["door"]
+    assert door["type"] == "drop-down" and door["swing_depth"]["v"] == 26 and door["swing_depth"]["src"] == "proposal"
+
+
+def test_a_door_type_can_be_set_on_an_item_with_no_door(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"door": {"type": "side-hinged-left"}}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    cab = item(house, "kitchen-base-n1")
+    assert cab["door"] == {"type": "side-hinged-left"} and cab["prov"]["src"] == "proposal"
+
+
+def test_notes_replace_the_item_notes_and_keep_its_provenance(capsys, house, tmp_path):
+    before = item(house, "kitchen-base-n1").get("prov")
+    ch = [{"id": "kitchen-base-n1", "set": {"notes": "Finished end panel on the exposed side."}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    cab = item(house, "kitchen-base-n1")
+    assert cab["notes"] == "Finished end panel on the exposed side." and cab.get("prov") == before
+
+
+def test_a_door_change_with_an_unknown_type_is_refused_by_the_schema(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"door": {"type": "barn"}}}]
+    rc = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0]
+    assert rc == 2
+
+
 def test_a_target_that_comes_or_goes_does_not_make_a_finding_new_and_gone():
     d = diff([f(detail="x")], [f(detail="x", target="kitchen:island-east-aisle")])
     assert (d["new"], d["gone"], d["changed"], d["unchanged"]) == ([], [], [], 1)

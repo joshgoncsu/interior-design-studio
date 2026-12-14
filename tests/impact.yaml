@@ -358,6 +358,33 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+  schema/scenario.schema.json:
+    - tests/golden/test_gt01_closure.py
+    - tests/golden/test_gt03_gt05_rules.py
+    - tests/golden/test_gt06_provenance.py
+    - tests/golden/test_gt08_privacy.py
+    - tests/golden/test_gt10_capture_checklist.py
+    - tests/golden/test_gt15_scan_review.py
+    - tests/golden/test_gt16_scenario_recheck.py
+    - tests/unit/test_agent_contracts.py
+    - tests/unit/test_build_snapshot.py
+    - tests/unit/test_capture_checklist.py
+    - tests/unit/test_capture_gaps.py
+    - tests/unit/test_capture_naming.py
+    - tests/unit/test_check_rules.py
+    - tests/unit/test_counters.py
+    - tests/unit/test_git_isolation.py
+    - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_make_fingerprints.py
+    - tests/unit/test_names.py
+    - tests/unit/test_names_fuzz.py
+    - tests/unit/test_precommit_hook.py
+    - tests/unit/test_privacy_guard.py
+    - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_review.py
+    - tests/unit/test_scenario.py
+    - tests/unit/test_test_select.py
+    - tests/unit/test_validate.py
   schema/system.schema.json:
     - tests/golden/test_gt01_closure.py
     - tests/golden/test_gt03_gt05_rules.py

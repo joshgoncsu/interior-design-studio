@@ -402,7 +402,7 @@ def test_scenario_file_base_wins_over_the_merge_base(capsys, repo, tmp_path):
     git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
     base = git(repo, "rev-parse", "HEAD")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/sc-test.yaml").write_text(f"id: sc-test\nroom: kitchen\nbase: {base}\n")
+    (repo / "scenarios/sc-test.yaml").write_text(f"id: sc-test\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\noption: a\napplied: 2026-01-12\nbase: {base}\n")
     apply(capsys, repo, tmp_path, proposal())
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "scenario")
@@ -423,7 +423,7 @@ def test_longest_scenario_file_name_wins(repo, tmp_path):
 def test_a_scenario_file_without_a_base_falls_through_to_the_merge_base(capsys, repo):
     git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nroom: kitchen\n")
+    (repo / "scenarios/sc-test-a.yaml").write_text("id: sc-test-a\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\n")
     _, out, _ = run(capsys, "check", repo)
     assert "merge base with main" in out.splitlines()[0]
 
@@ -866,6 +866,34 @@ def test_offset_can_be_changed_and_becomes_a_measured_value(capsys, house, tmp_p
     refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"offset": 3}}]), option("opt-b", add=[WEST_CABINET])), "has no field offset")
 
 
+def test_a_door_change_merges_field_by_field_and_marks_the_type(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-dishwasher", "set": {"door": {"swing_depth": 26}}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    door = item(house, "kitchen-dishwasher")["door"]
+    assert door["type"] == "drop-down" and door["swing_depth"]["v"] == 26 and door["swing_depth"]["src"] == "proposal"
+
+
+def test_a_door_type_can_be_set_on_an_item_with_no_door(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"door": {"type": "side-hinged-left"}}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    cab = item(house, "kitchen-base-n1")
+    assert cab["door"] == {"type": "side-hinged-left"} and cab["prov"]["src"] == "proposal"
+
+
+def test_notes_replace_the_item_notes_and_keep_its_provenance(capsys, house, tmp_path):
+    before = item(house, "kitchen-base-n1").get("prov")
+    ch = [{"id": "kitchen-base-n1", "set": {"notes": "Finished end panel on the exposed side."}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    cab = item(house, "kitchen-base-n1")
+    assert cab["notes"] == "Finished end panel on the exposed side." and cab.get("prov") == before
+
+
+def test_a_door_change_with_an_unknown_type_is_refused_by_the_schema(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"door": {"type": "barn"}}}]
+    rc = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0]
+    assert rc == 2
+
+
 def test_a_target_that_comes_or_goes_does_not_make_a_finding_new_and_gone():
     d = diff([f(detail="x")], [f(detail="x", target="kitchen:island-east-aisle")])
     assert (d["new"], d["gone"], d["changed"], d["unchanged"]) == ([], [], [], 1)
@@ -954,7 +982,8 @@ def test_a_scenario_file_without_a_base_does_not_stop_the_search(repo):
 def test_a_branch_that_is_not_a_scenario_branch_ignores_a_scenario_file_of_its_name(capsys, repo):
     git(repo, "checkout", "-q", "-b", "other")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/other.yaml").write_text("id: other\nbase: 0000000000000000000000000000000000000000\n")
+    (repo / "scenarios/other.yaml").write_text("id: other\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\n"
+                                             "option: a\napplied: 2026-01-12\nbase: '0000000000000000000000000000000000000000'\n")
     assert sc.scenario_base(repo, "other") is None
     _, out, err = run(capsys, "check", repo)
     assert err == "" and "merge base with main" in out.splitlines()[0]

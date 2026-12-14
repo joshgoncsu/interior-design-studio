@@ -8,3 +8,6 @@ frame:
   origin: Southwest inside corner of the kitchen
   true_north_offset_deg: 0
 floors: [f1]
+# Optional: how many people cook at once (KIT-01 for 1, KIT-02 for 2 or more). Left out here on purpose, so the
+# rules checker shows its "number of cooks not recorded" SKIP.
+# household: {cooks: 2}

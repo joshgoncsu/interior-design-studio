@@ -13,7 +13,10 @@ The snapshot holds the house model's geometry in a form the page only has to dra
   * a taped value that differs from the model by more than the ±1 in tolerance (SPEC §4.4)
     keeps the model's value beside it as a `conflict`, so the page can flag it instead of
     quietly showing only one number;
-  * the capture checklist (CAP-37) for every room with a kitchen zone.
+  * the capture checklist (CAP-37) for every room with a kitchen zone;
+  * the rules checker's findings for the house as built (SPEC §8.2), and for each scenario (`--scenario DIR`, a
+    checked-out scenario branch of the data repo, SPEC §8.4): the rooms it changes (items added, changed or removed
+    against as-built), its findings, and the re-check against as-built (new, gone, changed, as `scenario.py` pairs them).
 
 It refuses to build from a model that has validation errors, and it won't write a real
 house's snapshot inside the engine repo (SPEC §14): the snapshot goes into the private
@@ -21,6 +24,7 @@ viewer page only.
 
 Usage:
   python scripts/build_snapshot.py MODEL_DIR [--out FILE] [--built YYYY-MM-DD] [--mesh ROOM=GLB_OR_EVIDENCE_ID ...]
+                              [--scenario DIR ...]
 """
 
 from __future__ import annotations
@@ -36,11 +40,13 @@ from typing import Any
 
 from shapely.geometry import Point, Polygon
 
+import check_rules
+import scenario as scen_mod
 from capture_checklist import CONF_RANK, build as build_checklist, footprint, island_aisles
 from mesh_glb import GlbError
 from validate import DEFAULT_TOLERANCE_IN, ENGINE_ROOT, build_validators, load_yaml, num, polygon_area, validate
 
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2   # 2: findings, and scenarios (optional)
 TAPE = "tape"          # provenance source for values taken from tape or laser sessions
 DERIVED = "derived"    # provenance source for values computed from other values
 SAMPLE_HOUSE = ENGINE_ROOT / "sample-house"
@@ -279,9 +285,104 @@ def short_commit(path: Path) -> str | None:
     return res.stdout.strip() or None if res.returncode == 0 else None
 
 
-def build(model_dir: Path, built: str | None = None, meshes: dict[str, str] | None = None) -> dict:
+class ScenarioError(Exception):
+    """A scenario folder that can't be shown next to the model (one line, exit 2)."""
+
+
+def finding_row(room: str, f: dict, planned: set[str] | None = None) -> dict:
+    row = {"room": room, "rule": f["rule"], "severity": f["severity"], "detail": f["detail"],
+           "entities": list(f["entities"])}
+    if planned and planned & set(f["entities"]):
+        row["planned"] = True
+    return row
+
+
+def room_findings(snap: "scen_mod.Snapshot", planned: bool = False) -> list[dict]:
+    return [finding_row(rid, f, snap.planned.get(rid) if planned else None)
+            for rid, res in snap.results.items() for f in res["findings"]]
+
+
+def scenario_brief(scen_dir: Path) -> dict:
+    """The brief that records the applied option: exactly one `scenarios/<id>.yaml` has an `option`."""
+    applied = []
+    for path in sorted((scen_dir / "scenarios").glob("*.yaml")):
+        data = load_yaml(path) or {}
+        if isinstance(data, dict) and data.get("option"):
+            applied.append(data)
+    if not applied:
+        raise ScenarioError(f"{scen_dir}: no scenarios/<id>.yaml records an `option` (is this a checked-out scenario branch?)")
+    if len(applied) > 1:
+        raise ScenarioError(f"{scen_dir}: {len(applied)} scenario briefs record an `option`; a scenario branch has one")
+    return applied[0]
+
+
+def raw_rooms(model_dir: Path) -> dict[str, dict]:
+    return {r["id"]: r for r in (load_yaml(p) for p in sorted((model_dir / "rooms").glob("*.yaml")))}
+
+
+def planned_ids(room: dict) -> set[str]:
+    """Fixtures and objects with `src: proposal` anywhere inside (the checker's has_proposal, SPEC §8.2)."""
+    return {it["id"] for coll in ("fixtures", "objects") for it in room.get(coll) or [] if check_rules.has_proposal(it)}
+
+
+def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict], base: "scen_mod.Snapshot", house_id: str) -> dict:
+    """One scenario: the rooms it changes, its findings and the re-check against as-built."""
+    scen_dir = Path(scen_dir)
+    brief = scenario_brief(scen_dir)
+    if load_yaml(scen_dir / "house.yaml")["id"] != house_id:
+        raise ScenarioError(f"{scen_dir}: a different house than the model")
+    if brief["room"] not in built_rooms:
+        raise ScenarioError(f"{scen_dir}: scenario room '{brief['room']}' isn't in the model")
+    taped, _, _ = tape_values(scen_dir)
+    base_raw, scen_raw = raw_rooms(model_dir), raw_rooms(scen_dir)
+    rooms = []
+    for rid, raw in scen_raw.items():
+        if rid not in built_rooms:
+            raise ScenarioError(f"{scen_dir}: room '{rid}' isn't in the model")
+        planned = planned_ids(raw)
+        old_ids = {it["id"] for coll in ("fixtures", "objects") for it in base_raw[rid].get(coll) or []}
+        new_ids = {it["id"] for coll in ("fixtures", "objects") for it in raw.get(coll) or []}
+        if not planned and old_ids == new_ids:
+            continue
+        built = build_room(scen_dir, raw, taped)
+        before = {it["id"]: it for it in built_rooms[rid]["items"]}
+        items = []
+        for it in built["items"]:
+            if it["id"] in planned:
+                it = {**it, "plan": "changed" if it["id"] in before else "added"}
+            items.append(it)
+        removed = [it for iid, it in before.items() if iid not in {i["id"] for i in built["items"]}]
+        rooms.append({"room": rid, "items": items, "removed": removed})
+    snap = scen_mod.snapshot(scen_dir)
+    diff = {d["room"]: d for d in scen_mod.compare(base, snap)}
+    key = lambda f: (f["room"], f["rule"], tuple(sorted(f["entities"])), f["severity"], f["detail"])   # noqa: E731
+    marks: dict[tuple, list[dict]] = {}
+    for rid, d in diff.items():
+        for f in d["new"]:
+            marks.setdefault(key({**f, "room": rid}), []).append({"change": "new"})
+        for c in d["changed"]:
+            marks.setdefault(key({**c["after"], "room": rid}), []).append(
+                {"change": "changed", "was": {"severity": c["before"]["severity"], "detail": c["before"]["detail"]}})
+    findings = []
+    for row in room_findings(snap, planned=True):
+        queue = marks.get(key(row))
+        findings.append({**row, **(queue.pop(0) if queue else {"change": "same"})})
+    gone = [finding_row(rid, f, base.planned.get(rid)) for rid, d in diff.items() for f in d["gone"]]
+    out = {"id": brief["id"], "title": brief["title"], "option": brief["option"], "room": brief["room"],
+           "rooms": rooms, "findings": findings, "gone": gone,
+           "recheck": {"new": sum(len(d["new"]) for d in diff.values()), "gone": len(gone),
+                       "changed": sum(len(d["changed"]) for d in diff.values()),
+                       "unchanged": sum(d["unchanged"] for d in diff.values())}}
+    if brief.get("base"):
+        out["base"] = brief["base"]
+    return out
+
+
+def build(model_dir: Path, built: str | None = None, meshes: dict[str, str] | None = None,
+          scenarios: list[Path] | None = None) -> dict:
     """The snapshot. `meshes` maps a room ID to a mesh scan of it (a .glb path or an evidence ID): the scan
-    review's mesh checks then feed that room's capture checklist."""
+    review's mesh checks then feed that room's capture checklist. `scenarios` are checked-out scenario branches
+    (full model folders): each is shown next to the house as built, with its findings."""
     model_dir = Path(model_dir)
     meshes = meshes or {}
     house = load_yaml(model_dir / "house.yaml")
@@ -296,15 +397,18 @@ def build(model_dir: Path, built: str | None = None, meshes: dict[str, str] | No
         floors.append({"id": f["id"], "name": f["name"], "elevation": r2(num(f.get("elevation")) or 0), "rooms": []})
     by_floor = {f["id"]: f for f in floors}
     checklists = {}
+    built_rooms = {}
     for path in sorted((model_dir / "rooms").glob("*.yaml")):
         room = load_yaml(path)
         r = build_room(model_dir, room, taped)
         by_floor[room["floor"]]["rooms"].append(r)
+        built_rooms[room["id"]] = r
         cl = room_checklist(model_dir, room, r, meshes.get(room["id"]))
         if cl:
             checklists[room["id"]] = cl
     floors.sort(key=lambda f: f["elevation"])
-    return {
+    base = scen_mod.snapshot(model_dir)
+    out = {
         "snapshot": SNAPSHOT_VERSION,
         "built": built or dt.date.today().isoformat(),
         "source": {"model": short_commit(model_dir), "engine": short_commit(ENGINE_ROOT)},
@@ -313,7 +417,11 @@ def build(model_dir: Path, built: str | None = None, meshes: dict[str, str] | No
         "floors": floors,
         "checklists": checklists,
         "tape": {"sessions": sessions, "checks": checks},
+        "findings": room_findings(base),
     }
+    if scenarios:
+        out["scenarios"] = [build_scenario(Path(d), model_dir, built_rooms, base, house["id"]) for d in scenarios]
+    return out
 
 
 def check_snapshot(snapshot: dict) -> list[str]:
@@ -338,6 +446,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mesh", action="append", default=[], metavar="ROOM=GLB_OR_EVIDENCE_ID",
                     help="a mesh scan of a room (.glb path or evidence ID); its checks feed that room's capture "
                          "checklist. Repeatable")
+    ap.add_argument("--scenario", action="append", default=[], type=Path, metavar="DIR",
+                    help="a checked-out scenario branch of the data repo (a full model folder whose scenarios/<id>.yaml "
+                         "records the applied option), shown next to the house as built. Repeatable")
     args = ap.parse_args(argv)
     meshes = {}
     for spec in args.mesh:
@@ -346,21 +457,24 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"--mesh {spec}: expected ROOM=GLB_OR_EVIDENCE_ID")
         meshes[room_id] = ref
 
-    report = validate(args.model_dir)
-    errors = report.errors
-    if errors:
-        for f in errors:
-            print(f.line(), file=sys.stderr)
-        print(f"snapshot not built: the model has {len(errors)} validation error(s)", file=sys.stderr)
-        return 1
-    if args.out and inside(args.out, ENGINE_ROOT) and not inside(args.model_dir, SAMPLE_HOUSE):
+    for d in [args.model_dir, *args.scenario]:
+        errors = validate(d).errors
+        if errors:
+            for f in errors:
+                print(f.line(), file=sys.stderr)
+            print(f"snapshot not built: {d} has {len(errors)} validation error(s)", file=sys.stderr)
+            return 1
+    if args.out and inside(args.out, ENGINE_ROOT) and not all(inside(d, SAMPLE_HOUSE) for d in [args.model_dir, *args.scenario]):
         print("snapshot not built: a real house's snapshot can't be written inside the engine repo (SPEC §14)",
               file=sys.stderr)
         return 2
     try:
-        snapshot = build(args.model_dir, args.built, meshes)
+        snapshot = build(args.model_dir, args.built, meshes, args.scenario)
     except GlbError as e:
         print(f"snapshot not built: --mesh {e}", file=sys.stderr)
+        return 2
+    except (ScenarioError, check_rules.DataError) as e:
+        print(f"snapshot not built: {e}", file=sys.stderr)
         return 2
     problems = check_snapshot(snapshot)
     if problems:

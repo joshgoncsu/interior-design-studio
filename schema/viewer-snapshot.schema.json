@@ -4,10 +4,10 @@
   "title": "Viewer snapshot",
   "description": "What scripts/build_snapshot.py hands the viewer page (SPEC §7.3): the model's geometry, ready to draw, with every value's resolved source, date and confidence. Units are inches; x = plan east, y = plan north, z = up from the floor.",
   "type": "object",
-  "required": ["snapshot", "built", "house", "evidence", "floors", "checklists", "tape"],
+  "required": ["snapshot", "built", "house", "evidence", "floors", "checklists", "tape", "findings"],
   "additionalProperties": false,
   "properties": {
-    "snapshot": { "const": 1 },
+    "snapshot": { "description": "Format version. 2 added findings and scenarios.", "const": 2 },
     "built": { "$ref": "common.schema.json#/$defs/date" },
     "source": {
       "description": "Short commit hashes the snapshot was built from, when known.",
@@ -48,9 +48,93 @@
       "required": ["sessions", "checks"],
       "properties": { "sessions": { "type": "integer" }, "checks": { "type": "integer" } },
       "additionalProperties": false
+    },
+    "findings": {
+      "description": "The rules checker's findings for the house as built (SPEC §8.2), every room, in the checker's order.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    },
+    "scenarios": {
+      "description": "Proposed layouts (SPEC §8.4), each a checked-out scenario branch shown next to the house as built. Left out when there are none.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/scenario" }
     }
   },
   "$defs": {
+    "finding": {
+      "type": "object",
+      "required": ["room", "rule", "severity", "detail", "entities"],
+      "properties": {
+        "room": { "type": "string" },
+        "rule": { "type": "string" },
+        "severity": { "enum": ["ERROR", "WARN", "INFO", "SKIP"] },
+        "detail": { "type": "string" },
+        "entities": { "description": "Model IDs the finding names (items, walls, openings).", "type": "array", "items": { "type": "string" } },
+        "planned": { "description": "True when it names an item that is planned (src: proposal anywhere inside it).", "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["id", "title", "option", "room", "rooms", "findings", "gone", "recheck"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "description": "The brief's title.", "type": "string" },
+        "option": { "description": "The applied option's ID.", "type": "string" },
+        "room": { "description": "The room the brief is about.", "type": "string" },
+        "base": { "description": "The main commit the branch was cut from, when the brief records it.", "type": "string" },
+        "rooms": {
+          "description": "Only the rooms whose items differ from as-built. In a scenario the viewer draws these rooms' `items` in place of the as-built ones, and `removed` as ghosts.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["room", "items", "removed"],
+            "properties": {
+              "room": { "type": "string" },
+              "items": { "description": "Every item of the room in the scenario; planned ones carry `plan`.", "type": "array", "items": { "$ref": "#/$defs/item" } },
+              "removed": { "description": "As-built items the scenario takes out.", "type": "array", "items": { "$ref": "#/$defs/item" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "findings": {
+          "description": "The scenario's findings, each marked against the re-check (SPEC §8.4).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["room", "rule", "severity", "detail", "entities", "change"],
+            "properties": {
+              "room": { "type": "string" },
+              "rule": { "type": "string" },
+              "severity": { "enum": ["ERROR", "WARN", "INFO", "SKIP"] },
+              "detail": { "type": "string" },
+              "entities": { "type": "array", "items": { "type": "string" } },
+              "planned": { "type": "boolean" },
+              "change": { "enum": ["new", "changed", "same"] },
+              "was": {
+                "description": "For a changed finding: what it said as built.",
+                "type": "object",
+                "required": ["severity", "detail"],
+                "properties": { "severity": { "enum": ["ERROR", "WARN", "INFO", "SKIP"] }, "detail": { "type": "string" } },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "gone": { "description": "As-built findings the scenario no longer has.", "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "recheck": {
+          "type": "object",
+          "required": ["new", "gone", "changed", "unchanged"],
+          "properties": {
+            "new": { "type": "integer" }, "gone": { "type": "integer" },
+            "changed": { "type": "integer" }, "unchanged": { "type": "integer" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "prov": {
       "type": "object",
       "required": ["src", "date", "conf"],
@@ -179,49 +263,51 @@
         "items": {
           "description": "Fixtures (built-ins) and objects (movable), each with a plan footprint and a height range.",
           "type": "array",
+          "items": { "$ref": "#/$defs/item" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "cls", "kind", "name", "footprint", "z0", "z1", "height_known", "dims", "prov", "conf"],
+      "properties": {
+        "id": { "type": "string" },
+        "cls": { "enum": ["fixture", "object"] },
+        "kind": { "type": "string" },
+        "name": { "type": "string" },
+        "label": { "type": "string" },
+        "zone": { "type": ["string", "null"] },
+        "wall": { "type": ["string", "null"] },
+        "footprint": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 4, "maxItems": 4 },
+        "z0": { "type": "number" },
+        "z1": { "type": "number" },
+        "height_known": { "type": "boolean" },
+        "mount_known": { "description": "False when a wall-mounted item is drawn at a default height off the floor.", "type": "boolean" },
+        "dims": {
+          "type": "object",
+          "required": ["width", "depth", "height"],
+          "properties": {
+            "width": { "$ref": "#/$defs/value" },
+            "depth": { "$ref": "#/$defs/value" },
+            "height": { "$ref": "#/$defs/maybeValue" },
+            "mount_height": { "$ref": "#/$defs/maybeValue" }
+          },
+          "additionalProperties": false
+        },
+        "prov": { "$ref": "#/$defs/prov" },
+        "conf": { "$ref": "common.schema.json#/$defs/conf" },
+        "notes": { "type": "string" },
+        "plan": { "description": "Scenario only: `added` for a planned new item, `changed` for an as-built item the scenario edits.", "enum": ["added", "changed"] },
+        "clearances": {
+          "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "cls", "kind", "name", "footprint", "z0", "z1", "height_known", "dims", "prov", "conf"],
+            "required": ["label", "target", "value"],
             "properties": {
-              "id": { "type": "string" },
-              "cls": { "enum": ["fixture", "object"] },
-              "kind": { "type": "string" },
-              "name": { "type": "string" },
               "label": { "type": "string" },
-              "zone": { "type": ["string", "null"] },
-              "wall": { "type": ["string", "null"] },
-              "footprint": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 4, "maxItems": 4 },
-              "z0": { "type": "number" },
-              "z1": { "type": "number" },
-              "height_known": { "type": "boolean" },
-              "mount_known": { "description": "False when a wall-mounted item is drawn at a default height off the floor.", "type": "boolean" },
-              "dims": {
-                "type": "object",
-                "required": ["width", "depth", "height"],
-                "properties": {
-                  "width": { "$ref": "#/$defs/value" },
-                  "depth": { "$ref": "#/$defs/value" },
-                  "height": { "$ref": "#/$defs/maybeValue" },
-                  "mount_height": { "$ref": "#/$defs/maybeValue" }
-                },
-                "additionalProperties": false
-              },
-              "prov": { "$ref": "#/$defs/prov" },
-              "conf": { "$ref": "common.schema.json#/$defs/conf" },
-              "notes": { "type": "string" },
-              "clearances": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": ["label", "target", "value"],
-                  "properties": {
-                    "label": { "type": "string" },
-                    "target": { "type": "string" },
-                    "value": { "$ref": "#/$defs/value" }
-                  },
-                  "additionalProperties": false
-                }
-              }
+              "target": { "type": "string" },
+              "value": { "$ref": "#/$defs/value" }
             },
             "additionalProperties": false
           }

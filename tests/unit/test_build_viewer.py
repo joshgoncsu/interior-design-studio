@@ -67,3 +67,38 @@ def test_refuses_a_snapshot_that_breaks_its_schema(tmp_path, monkeypatch, capsys
 def test_viewer_script_parses():
     res = subprocess.run(["node", "--check", str(ENGINE_ROOT / "viewer/viewer.js")], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
+
+
+# --- scenarios (SPEC §7.3, §8.4)
+
+def test_scenario_flag_is_repeatable_and_lands_in_the_page(tmp_path):
+    from conftest import make_scenario
+    a = make_scenario(tmp_path / "a", sid="sc-a", title="First")
+    b = make_scenario(tmp_path / "b", option="opt-b", sid="sc-b", title="Second")
+    out = tmp_path / "viewer.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(a), "--scenario", str(b)]) == 0
+    snap = embedded_snapshot(out.read_text())
+    assert [s["id"] for s in snap["scenarios"]] == ["sc-a", "sc-b"]
+    assert snap == bs.build(SAMPLE, built="2026-01-12", scenarios=[a, b])
+
+
+def test_no_scenario_flag_leaves_the_page_without_scenarios(tmp_path):
+    out = tmp_path / "viewer.html"
+    assert bv.main([str(SAMPLE), "--out", str(out)]) == 0
+    assert "scenarios" not in embedded_snapshot(out.read_text())
+
+
+def test_bad_scenario_folders_are_refused_in_one_line(scenario_dir, house, tmp_path, capsys):
+    out = tmp_path / "viewer.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--scenario", str(house)]) == 2       # no applied option
+    err = capsys.readouterr().err
+    assert err.startswith("viewer not built: ") and err.count("\n") == 1 and not out.exists()
+    edit_yaml(scenario_dir / "rooms/kitchen.yaml", lambda d: d.pop("polygon"))
+    assert bv.main([str(SAMPLE), "--out", str(out), "--scenario", str(scenario_dir)]) == 1
+    assert "validation error" in capsys.readouterr().err
+
+
+def test_a_real_scenario_cant_be_written_inside_the_engine_repo(scenario_dir, capsys):
+    out = ENGINE_ROOT / "viewer-should-not-exist.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--scenario", str(scenario_dir)]) == 2
+    assert not out.exists() and "engine repo" in capsys.readouterr().err

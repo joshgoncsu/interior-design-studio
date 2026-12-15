@@ -152,7 +152,7 @@ def test_writes_to_a_file_outside_the_engine(house, tmp_path):
     out = tmp_path / "snap.json"
     assert bs.main([str(house), "--out", str(out), "--built", "2026-01-12"]) == 0
     data = json.loads(out.read_text())
-    assert data["snapshot"] == 1 and data["built"] == "2026-01-12"
+    assert data["snapshot"] == 2 and data["built"] == "2026-01-12"
     assert data["tape"] == {"sessions": 1, "checks": 6}
 
 
@@ -183,3 +183,107 @@ def test_other_kind_items_are_named_by_their_label(house):
     edit_yaml(house / "rooms/kitchen.yaml", add)
     tv = item(room(snap(house), "kitchen"), "kitchen-tv")
     assert tv["name"] == "TV" and tv["mount_known"] and (tv["z0"], tv["z1"]) == (60.0, 84.0)
+
+
+# --- scenarios and findings (SPEC §7.3, §8.4)
+
+def check(s):
+    v = Draft202012Validator(SNAPSHOT_SCHEMA, registry=REGISTRY, format_checker=FormatChecker())
+    return [f"{list(e.absolute_path)}: {e.message}" for e in v.iter_errors(s)]
+
+
+def test_snapshot_without_scenarios_has_findings_and_no_scenarios_key():
+    s = snap()
+    assert "scenarios" not in s and s["snapshot"] == 2
+    rules = {f["rule"] for f in s["findings"]}
+    assert {"KIT-01", "KIT-05", "KIT-10"} <= rules
+    f = next(f for f in s["findings"] if f["rule"] == "KIT-10")
+    assert f["severity"] == "WARN" and f["room"] == "kitchen" and f["entities"] and f["detail"]
+    assert all("planned" not in f for f in s["findings"])
+
+
+def test_scenario_snapshot_matches_its_schema(scenario_dir):
+    s = bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])
+    assert check(s) == [] and bs.check_snapshot(s) == []
+
+
+def test_scenario_lists_added_changed_and_removed_items(scenario_dir):
+    sc = bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])["scenarios"][0]
+    assert (sc["id"], sc["title"], sc["option"], sc["room"], sc["base"]) == ("sc-test", "Open the west wall", "opt-a", "kitchen", "abc1234")
+    assert [r["room"] for r in sc["rooms"]] == ["kitchen"]          # the dining room is unchanged, so it isn't repeated
+    k = sc["rooms"][0]
+    plan = {i["id"]: i["plan"] for i in k["items"] if "plan" in i}
+    assert plan == {"kitchen-base-w1": "added", "kitchen-island": "changed"}
+    assert [i["id"] for i in k["removed"]] == ["kitchen-base-e1"]
+    assert "kitchen-base-e1" not in {i["id"] for i in k["items"]}
+    added = next(i for i in k["items"] if i["id"] == "kitchen-base-w1")
+    assert added["prov"]["src"] == "proposal" and added["notes"] == "Finished end panel on the open side."
+    assert next(i for i in k["items"] if i["id"] == "kitchen-island")["footprint"] != item(room(snap(), "kitchen"), "kitchen-island")["footprint"]
+    assert "plan" not in item(room(snap(), "kitchen"), "kitchen-island")      # as-built never carries plan
+
+
+def test_scenario_findings_carry_the_recheck_diff(scenario_dir):
+    sc = bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])["scenarios"][0]
+    marks = {}
+    for f in sc["findings"]:
+        marks.setdefault(f["change"], []).append(f)
+    assert sc["recheck"] == {"new": 5, "gone": 2, "changed": 0, "unchanged": 3}
+    assert len(marks["new"]) == 5 and len(marks["same"]) == 3 and "changed" not in marks
+    err = next(f for f in sc["findings"] if f["severity"] == "ERROR")
+    assert err["rule"] == "KIT-01" and err["change"] == "new" and err["planned"] is True
+    assert {"kitchen-island", "kitchen-base-w1"} <= set(err["entities"])
+    assert {(g["rule"], g["severity"]) for g in sc["gone"]} == {("KIT-01", "WARN"), ("KIT-05", "WARN")}
+
+
+def test_a_value_that_moves_is_changed_and_says_what_it_was(tmp_path):
+    from conftest import SCENARIO_PROPOSAL, make_scenario
+    prop = json.loads(json.dumps(SCENARIO_PROPOSAL))
+    prop["options"][0]["patch"] = {"add": [], "remove": [], "change": [{"id": "kitchen-island", "set": {"position": [74, 60]}}]}
+    prop["options"][1]["patch"] = {"add": [], "remove": ["kitchen-base-e1"], "change": []}
+    sc = bs.build(SAMPLE, built="2026-01-12", scenarios=[make_scenario(tmp_path / "s", prop)])["scenarios"][0]
+    changed = [f for f in sc["findings"] if f["change"] == "changed"]
+    assert changed and all(f["was"]["detail"] != f["detail"] for f in changed)
+    assert sc["recheck"]["changed"] == len(changed)
+    assert [i["id"] for i in sc["rooms"][0]["items"] if "plan" in i] == ["kitchen-island"]
+
+
+def test_findings_match_the_checker(scenario_dir):
+    import check_rules
+    s = bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])
+    expect = [(r["room"], f["rule"], f["severity"], f["detail"]) for r in check_rules.run(SAMPLE) for f in r["findings"]]
+    assert [(f["room"], f["rule"], f["severity"], f["detail"]) for f in s["findings"]] == expect
+    expect = [(r["room"], f["rule"], f["severity"], f["detail"]) for r in check_rules.run(scenario_dir) for f in r["findings"]]
+    assert [(f["room"], f["rule"], f["severity"], f["detail"]) for f in s["scenarios"][0]["findings"]] == expect
+
+
+def test_two_scenarios_are_kept_in_order(tmp_path):
+    from conftest import make_scenario
+    a = make_scenario(tmp_path / "a", sid="sc-a", title="First")
+    b = make_scenario(tmp_path / "b", option="opt-b", sid="sc-b", title="Second")
+    s = bs.build(SAMPLE, built="2026-01-12", scenarios=[a, b])
+    assert [(x["id"], x["title"], x["option"]) for x in s["scenarios"]] == [("sc-a", "First", "opt-a"), ("sc-b", "Second", "opt-b")]
+    assert [i["id"] for i in s["scenarios"][1]["rooms"][0]["removed"]] == ["kitchen-base-e1"]
+    assert check(s) == []
+
+
+def test_a_folder_with_no_applied_option_is_refused(house, capsys):
+    assert bs.main([str(SAMPLE), "--scenario", str(house)]) == 2
+    assert "records an `option`" in capsys.readouterr().err
+
+
+def test_a_scenario_of_another_house_is_refused(scenario_dir, capsys):
+    edit_yaml(scenario_dir / "house.yaml", lambda d: d.update(id="another-house"))
+    assert bs.main([str(SAMPLE), "--scenario", str(scenario_dir)]) == 2
+    assert "different house" in capsys.readouterr().err
+
+
+def test_a_scenario_with_validation_errors_is_refused(scenario_dir, capsys):
+    edit_yaml(scenario_dir / "rooms/kitchen.yaml", lambda d: d.pop("polygon"))
+    assert bs.main([str(SAMPLE), "--scenario", str(scenario_dir)]) == 1
+    assert "validation error" in capsys.readouterr().err
+
+
+def test_cli_writes_a_scenario_snapshot(scenario_dir, tmp_path):
+    out = tmp_path / "snap.json"
+    assert bs.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(scenario_dir)]) == 0
+    assert json.loads(out.read_text())["scenarios"][0]["id"] == "sc-test"

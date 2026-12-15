@@ -1,5 +1,7 @@
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -80,3 +82,43 @@ def memo_register(request, monkeypatch):
         return copy.deepcopy(_REGISTER_MEMO[key])
 
     monkeypatch.setattr(scan_mesh, "register", register)
+
+
+# --- a scenario branch of the sample house (SPEC §8.4), made in a temp dir
+SCENARIO_PROPOSAL = {
+    "room": "kitchen", "scenario": "sc-test",
+    "options": [
+        {"id": "opt-a", "title": "Cabinet on the west wall", "rationale": "Adds storage.", "decisions_considered": [],
+         "decisions_note": "none yet", "expected_findings": [], "structural": [],
+         "patch": {"add": [{"list": "fixtures", "id": "kitchen-base-w1", "kind": "base-cabinet", "wall": "kitchen-w4",
+                            "offset": 60, "width": 24, "depth": 24, "height": 36,
+                            "notes": "Finished end panel on the open side."}],
+                   "remove": ["kitchen-base-e1"],
+                   "change": [{"id": "kitchen-island", "set": {"position": [72, 54], "notes": "Moved 6 in toward the north wall."}}]}},
+        {"id": "opt-b", "title": "Drop one cabinet", "rationale": "Opens the east run.", "decisions_considered": [],
+         "decisions_note": "none yet", "expected_findings": [], "structural": [],
+         "patch": {"add": [], "remove": ["kitchen-base-e1"], "change": []}},
+    ],
+}
+
+
+def make_scenario(dst: Path, proposal: dict | None = None, option: str = "opt-a", sid: str = "sc-test",
+                  title: str = "Open the west wall") -> Path:
+    """A copy of the sample house with one option applied (scenario.py apply) and its brief recording option, base and
+    applied date, as the data repo's scenario branch has them."""
+    import scenario as sc
+    shutil.copytree(SAMPLE, dst)
+    prop = dst.parent / f"{dst.name}-proposal.json"
+    prop.write_text(json.dumps(proposal or SCENARIO_PROPOSAL))
+    with contextlib.redirect_stdout(io.StringIO()):          # apply prints the re-check report
+        assert sc.main(["apply", str(dst), "--proposal", str(prop), "--option", option, "--date", "2026-01-12"]) in (0, 1)
+    (dst / "scenarios").mkdir(exist_ok=True)
+    (dst / "scenarios" / f"{sid}.yaml").write_text(yaml.safe_dump(
+        {"id": sid, "room": "kitchen", "title": title, "brief": "Try a cabinet on the west wall.", "status": "presented",
+         "date": "2026-01-12", "option": option, "base": "abc1234", "applied": "2026-01-12"}, sort_keys=False))
+    return dst
+
+
+@pytest.fixture
+def scenario_dir(tmp_path):
+    return make_scenario(tmp_path / "scenario")

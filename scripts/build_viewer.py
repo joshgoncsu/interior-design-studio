@@ -10,7 +10,9 @@ The result is published as a private Claude artifact. Like the snapshot, a real 
 page is never written inside the engine repo (SPEC §14).
 
 Usage:
-  python scripts/build_viewer.py MODEL_DIR --out FILE [--built YYYY-MM-DD]
+  python scripts/build_viewer.py MODEL_DIR --out FILE [--built YYYY-MM-DD] [--scenario DIR ...]
+
+--scenario DIR is a checked-out scenario branch of the data repo (SPEC §8.4); repeat it for each scenario to show.
 """
 
 from __future__ import annotations
@@ -20,7 +22,8 @@ import json
 import sys
 from pathlib import Path
 
-from build_snapshot import SAMPLE_HOUSE, build as build_snapshot, check_snapshot, inside
+from build_snapshot import SAMPLE_HOUSE, ScenarioError, build as build_snapshot, check_snapshot, inside
+from check_rules import DataError
 from validate import ENGINE_ROOT, validate
 
 VIEWER = ENGINE_ROOT / "viewer"
@@ -52,18 +55,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("model_dir", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--built", help="build date to record, YYYY-MM-DD (default: today)")
+    ap.add_argument("--scenario", action="append", default=[], type=Path, metavar="DIR",
+                    help="a checked-out scenario branch of the data repo (full model folder, scenarios/<id>.yaml "
+                         "records the applied option); shown next to the house as built. Repeatable")
     args = ap.parse_args(argv)
 
-    errors = validate(args.model_dir).errors
-    if errors:
-        for f in errors:
-            print(f.line(), file=sys.stderr)
-        print(f"viewer not built: the model has {len(errors)} validation error(s)", file=sys.stderr)
-        return 1
-    if inside(args.out, ENGINE_ROOT) and not inside(args.model_dir, SAMPLE_HOUSE):
+    for d in [args.model_dir, *args.scenario]:
+        errors = validate(d).errors
+        if errors:
+            for f in errors:
+                print(f.line(), file=sys.stderr)
+            print(f"viewer not built: {d} has {len(errors)} validation error(s)", file=sys.stderr)
+            return 1
+    if inside(args.out, ENGINE_ROOT) and not all(inside(d, SAMPLE_HOUSE) for d in [args.model_dir, *args.scenario]):
         print("viewer not built: a real house's page can't be written inside the engine repo (SPEC §14)", file=sys.stderr)
         return 2
-    snapshot = build_snapshot(args.model_dir, args.built)
+    try:
+        snapshot = build_snapshot(args.model_dir, args.built, scenarios=args.scenario)
+    except (ScenarioError, DataError) as e:
+        print(f"viewer not built: {e}", file=sys.stderr)
+        return 2
     problems = check_snapshot(snapshot)
     if problems:
         print("\n".join(problems), file=sys.stderr)

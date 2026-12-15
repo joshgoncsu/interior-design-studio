@@ -9,7 +9,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<
 const f1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CONF_WORD = {H: 'High', M: 'Medium', L: 'Low'};
-const SRC_WORD = {tape: 'Tape measure', scan: 'Scan', photo: 'Photo', doc: 'Document', owner: 'You (owner)', assumed: 'Assumed', derived: 'Computed'};
+const SRC_WORD = {tape: 'Tape measure', scan: 'Scan', photo: 'Photo', doc: 'Document', owner: 'You (owner)', assumed: 'Assumed', derived: 'Computed', proposal: 'Proposed (planned)'};
 const APPLIANCES = new Set(['range', 'refrigerator', 'dishwasher', 'wine-cooler', 'microwave', 'wall-oven', 'cooktop', 'freezer', 'washer', 'dryer']);
 const LABELS = {range: 'R', refrigerator: 'F', dishwasher: 'DW', sink: 'S', fireplace: 'FP', 'wine-cooler': 'WC'};
 const ZONE_KINDS = new Set(['kitchen', 'dining', 'living']);
@@ -18,6 +18,8 @@ const THREE_SRC = [
   ['https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js', 'sha384-I0DMsfimAPIqWT8lF+oA997gRgdUi3jhidoTq3fN0zmn35smXZukD01FLnsPRU9i'],
 ];
 const CUT_IN = 30;   // cutaway wall height
+const SEVERITIES = ['ERROR', 'WARN', 'INFO', 'SKIP'];
+const SEV_GROUP = {ERROR: 'Errors', WARN: 'Warnings', INFO: 'For your information', SKIP: 'Not checked'};
 
 function fmtDate(d) {
   if (!d) return 'no date';
@@ -42,22 +44,40 @@ const area = (pts) => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) %
 const centroid = (pts) => [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
 
 // ------------------------------------------------------------------ index
+// What is drawn: the house as built, or (in a scenario) as built with the scenario's rooms swapped in.
+const SCENARIOS = SNAP.scenarios || [];
+let FLOORS = SNAP.floors;
 const byId = new Map();
-for (const fl of SNAP.floors) for (const r of fl.rooms) {
-  byId.set(r.id, {type: 'room', room: r, obj: r});
-  for (const z of r.zones) byId.set(z.id, {type: 'zone', room: r, obj: z});
-  for (const w of r.walls) byId.set(w.id, {type: 'wall', room: r, obj: w});
-  for (const o of r.openings) byId.set(o.id, {type: 'opening', room: r, obj: o});
-  for (const it of r.items) byId.set(it.id, {type: 'item', room: r, obj: it});
+const scenarioOf = (id) => SCENARIOS.find((x) => x.id === id) || null;
+const scnLabel = (sc) => (SCENARIOS.some((o) => o !== sc && o.title === sc.title) ? `${sc.title} · option ${sc.option}` : sc.title);
+function reindex(scId) {
+  const sc = scenarioOf(scId);
+  FLOORS = !sc ? SNAP.floors : SNAP.floors.map((fl) => ({...fl, rooms: fl.rooms.map((r) => {
+    const ch = sc.rooms.find((x) => x.room === r.id);
+    return ch ? {...r, items: ch.items, ghosts: ch.removed} : r;
+  })}));
+  byId.clear();
+  for (const fl of FLOORS) for (const r of fl.rooms) {
+    byId.set(r.id, {type: 'room', room: r, obj: r});
+    for (const z of r.zones) byId.set(z.id, {type: 'zone', room: r, obj: z});
+    for (const w of r.walls) byId.set(w.id, {type: 'wall', room: r, obj: w});
+    for (const o of r.openings) byId.set(o.id, {type: 'opening', room: r, obj: o});
+    for (const it of r.items) byId.set(it.id, {type: 'item', room: r, obj: it});
+    for (const it of r.ghosts || []) byId.set(it.id, {type: 'item', room: r, obj: it, ghost: true});
+  }
 }
+reindex(null);
 const checklistFor = (id) => {
   const found = [];
   for (const [rid, cl] of Object.entries(SNAP.checklists)) for (const it of cl.items) if (it.entities.includes(id)) found.push({rid, it});
   return found;
 };
 
-const state = {floor: SNAP.floors[0]?.id, mode: 'zones', dims: true, sel: null, tab: 'plan', walls: 'cut'};
-const floor = () => SNAP.floors.find((f) => f.id === state.floor) || SNAP.floors[0];
+const state = {floor: SNAP.floors[0]?.id, mode: 'zones', dims: true, sel: null, tab: 'plan', walls: 'cut', scn: null, hl: [], flag: null};
+const scenario = () => scenarioOf(state.scn);
+const floor = () => FLOORS.find((f) => f.id === state.floor) || FLOORS[0];
+const findings = () => (scenario() ? scenario().findings : SNAP.findings);
+const selIds = () => new Set([state.sel, ...state.hl].filter(Boolean));
 const three = {started: false, ready: false, needs: true};   // 3D state, filled in when the tab first opens
 let flash = null;                                            // checklist item to highlight after a jump
 
@@ -75,11 +95,50 @@ function renderHeader() {
     tb.removeAttribute('data-id'); tb.removeAttribute('aria-label');
   }
   document.title = `${$('#title').textContent} · viewer`;
+  renderScenarioUi();
   for (const box of ['#plan-floors', '#three-floors']) {
-    $(box).innerHTML = SNAP.floors.length < 2 ? '' : SNAP.floors.map((f) =>
+    $(box).innerHTML = FLOORS.length < 2 ? '' : FLOORS.map((f) =>
       `<button type="button" class="chip" data-floor="${esc(f.id)}" aria-pressed="${f.id === state.floor}">${esc(f.name)}</button>`).join('');
   }
 }
+
+// ------------------------------------------------------------------ scenarios
+function renderScenarioUi() {
+  const sc = scenario(), btn = $('#scenario-btn'), banner = $('#banner');
+  btn.disabled = !SCENARIOS.length;
+  btn.classList.toggle('proposed', !!sc);
+  $('#scenario-label').textContent = sc ? 'Proposed' : 'As-built';
+  btn.title = SCENARIOS.length ? 'Switch between the house as built and a proposed layout' : 'No proposed layouts yet';
+  btn.setAttribute('aria-haspopup', 'menu');
+  btn.setAttribute('aria-expanded', String(!$('#scenario-menu').hidden));
+  btn.setAttribute('aria-label', SCENARIOS.length ? `Scenario: ${sc ? `proposed, ${scnLabel(sc)}` : 'as-built'}. Change scenario` : 'Scenario: as-built. No proposed layouts yet');
+  $('#scenario-menu').innerHTML = [[null, 'As-built', 'the house as it stands'], ...SCENARIOS.map((x) => [x.id, scnLabel(x), 'proposed, not built'])].map(([id, name, sub]) =>
+    `<button type="button" role="menuitemradio" data-scn="${esc(id ?? '')}" aria-checked="${(id ?? null) === state.scn}"><span>${esc(name)}</span><small>${esc(sub)}</small></button>`).join('');
+  banner.hidden = !sc;
+  banner.innerHTML = sc ? `<span>Proposed: ${esc(scnLabel(sc))} — not built</span><button type="button" class="link" data-scn="" aria-label="Back to as-built">‹ As-built</button>` : '';
+}
+function setScenario(id) {
+  if ((id || null) === state.scn) return;
+  state.scn = id || null;
+  state.hl = []; state.flag = null;
+  reindex(state.scn);
+  closeSheet(); renderHeader(); renderLegend(); renderFlagBar(); renderReview(); renderCapture();
+  view.k = 1; view.x = 0; view.y = 0; drawPlan();
+  if (three.ready) buildThree(true);
+}
+function toggleMenu(open) {
+  const m = $('#scenario-menu');
+  m.hidden = !open;
+  $('#scenario-btn').setAttribute('aria-expanded', String(open));
+  if (open) $('[aria-checked=true]', m)?.focus();
+}
+$('#scenario-btn').addEventListener('click', () => toggleMenu($('#scenario-menu').hidden));
+document.addEventListener('click', (e) => {
+  const pick = e.target.closest('[data-scn]');
+  if (pick) { toggleMenu(false); setScenario(pick.getAttribute('data-scn')); return; }
+  if (!$('#scenario-menu').hidden && !e.target.closest('#scenario-btn')) toggleMenu(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#scenario-menu').hidden) { toggleMenu(false); $('#scenario-btn').focus(); } });
 
 // ------------------------------------------------------------------ plan
 const svg = $('#plan');
@@ -109,10 +168,12 @@ function drawPlan() {
     } else out.push(`<path class="zone z-other" data-id="${esc(r.id)}" data-v="${esc(r.id)}" d="${path(r.outline)}"/>`);
   }
   for (const r of fl.rooms) {
+    for (const it of r.ghosts || []) out.push(`<path class="it ghost" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
     const items = [...r.items].sort((a, c) => (a.z0 >= 40) - (c.z0 >= 40) || (a.cls === 'fixture') - (c.cls === 'fixture'));
     for (const it of items) {
       const cls = it.z0 >= 40 ? 'upper' : it.cls === 'object' ? 'object' : APPLIANCES.has(it.kind) ? 'appl' : 'fixture';
-      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+      const plan = it.plan ? ` planned" data-plan="${it.plan}` : '';
+      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}${plan}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
     }
     for (const it of r.items) {
       const lab = LABELS[it.kind];
@@ -178,6 +239,9 @@ function renderLegend() {
     parts.push(`<span class="cb H">High · taped</span><span class="cb M">Medium · scan</span><span class="cb L">Low · assumed</span>`);
     const clashes = fl.rooms.reduce((n, r) => n + r.walls.filter((w) => w.length.conflict).length + r.items.filter(itemConflict).length, 0);
     if (clashes) parts.push(`<span class="cb X">${clashes === 1 ? '1 taped value doesn’t' : `${clashes} taped values don’t`} match the model</span>`);
+  }
+  if (scenario()) {
+    parts.push('<span><i class="sw plan"></i>Proposed</span><span><i class="sw ghost"></i>Removed</span>');
   }
   // where most sizes come from
   const tally = new Map();
@@ -254,11 +318,15 @@ const planObserver = new ResizeObserver(() => drawPlan());
 planObserver.observe(svg);
 
 function markSelected() {
+  const ids = selIds();
+  const marked = (el) => ids.has(el.getAttribute('data-v'));
   $$('.selected', svg).forEach((el) => el.classList.remove('selected'));
-  if (state.sel) $$(`[data-v="${CSS.escape(state.sel)}"]`, svg).filter((el) => !el.classList.contains('hit')).forEach((el) => el.classList.add('selected'));
-  if (state.sel) $$(`[data-v="${CSS.escape(state.sel)}"].hit`, svg).forEach((el) => { el.style.stroke = 'var(--accent)'; el.style.strokeWidth = '6'; });
-  $$('.hit', svg).filter((el) => el.getAttribute('data-v') !== state.sel).forEach((el) => { el.style.stroke = ''; el.style.strokeWidth = ''; });
-  three.highlight && three.highlight(state.sel);
+  $$('[data-v]', svg).filter((el) => !el.classList.contains('hit') && marked(el)).forEach((el) => el.classList.add('selected'));
+  $$('.hit', svg).forEach((el) => {
+    const on = marked(el);
+    el.style.stroke = on ? 'var(--accent)' : ''; el.style.strokeWidth = on ? '6' : '';
+  });
+  three.highlight && three.highlight(ids);
 }
 
 // ------------------------------------------------------------------ detail sheet
@@ -308,6 +376,9 @@ function openSheet(id) {
     const it = obj;
     title = it.name;
     sub = [zoneName(room, it.zone) && `${zoneName(room, it.zone)} zone`, it.cls === 'fixture' ? 'built-in' : 'movable'].filter(Boolean).join(' · ');
+    const mark = e.ghost ? ['removed', 'Removed', 'Taken out in this proposal; shown as a ghost on the plan.']
+      : it.plan ? [it.plan, it.plan === 'added' ? 'New' : 'Changed', it.plan === 'added' ? 'Added in this proposal.' : 'Edited in this proposal.'] : null;
+    if (mark) body += `<p class="note"><span class="tag ${mark[0]}">${mark[1]}</span> ${mark[2]} <b>Not built.</b></p>`;
     const [l1, l2] = it.kind === 'island' || it.kind === 'peninsula' ? ['Length', 'Width'] : ['Width', 'Depth'];
     body += `<div class="dims">${dimCell(l1, it.dims.width, it.prov)}${dimCell(l2, it.dims.depth, it.prov)}${dimCell('Height', it.dims.height, it.prov)}` +
       (it.dims.mount_height ? dimCell('Off the floor', it.dims.mount_height, it.prov)
@@ -348,9 +419,9 @@ function openSheet(id) {
     body += `<div class="dims"><div class="dim-cell"><span class="k">Area</span><span class="v num">${f1(room.area_sqft)} sq ft</span></div>${dimCell('Ceiling', room.ceiling, room.prov)}</div>`;
     body += provBlock(room.prov);
   }
-  const links = checklistFor(id).slice(0, 3).map(({rid, it}) =>
+  const links = (e.ghost || obj.plan ? [] : checklistFor(id).slice(0, 3)).map(({rid, it}) =>
     `<a class="cta" href="#capture" data-flash="${it.n}" data-room="${esc(rid)}">Tape-check it · checklist item ${it.n}</a>`);
-  if (type === 'item' && obj.z0 < 40) {
+  if (type === 'item' && !e.ghost && obj.z0 < 40) {
     for (const u of room.items.filter((x) => x.z0 >= 40 && overlaps(x.footprint, obj.footprint))) {
       links.push(`<button type="button" class="cta alt" data-open="${esc(u.id)}">Above it: ${esc(u.name)}</button>`);
     }
@@ -403,9 +474,10 @@ function setTick(k, on) {
 function renderCapture() {
   const lists = Object.entries(SNAP.checklists);
   let open = 0;
+  const asBuilt = scenario() ? '<p class="note" style="margin:0 0 10px">This checklist is for the house as built, not the proposal.</p>' : '';
   if (!lists.length) { $('#capture').innerHTML = '<p class="empty">No capture checklist right now. Claude adds one when the model needs tape checks.</p>'; }
   else {
-    $('#capture').innerHTML = lists.map(([rid, cl]) => {
+    $('#capture').innerHTML = asBuilt + lists.map(([rid, cl]) => {
       const room = byId.get(rid)?.obj;
       const zones = (cl.zone || []).map((z) => room && zoneName(room, z)).filter(Boolean).join(', ');
       const done = cl.items.filter((it) => getTick(tickKey(rid, it))).length;
@@ -441,6 +513,64 @@ function flashItem() {
   li.classList.add('flash');
   setTimeout(() => li.classList.remove('flash'), 1800);
 }
+
+// ------------------------------------------------------------------ review (rules findings)
+let reviewRows = [];
+function renderReview() {
+  const sc = scenario();
+  const rows = findings().map((f) => ({f, mark: sc ? f.change : null}));
+  if (sc) rows.push(...sc.gone.map((f) => ({f, mark: 'gone'})));
+  const rank = {new: 0, changed: 1, same: 2, gone: 3};
+  const sev = (r) => SEVERITIES.indexOf(r.f.severity);
+  rows.sort((a, c) => sev(a) - sev(c) || (rank[a.mark] ?? 2) - (rank[c.mark] ?? 2));
+  reviewRows = rows;
+  const markHtml = ({f, mark}) => {
+    if (mark === 'new') return '<span class="mark new">New</span>';
+    if (mark === 'gone') return '<span class="mark gone">Gone</span>';
+    if (mark === 'changed') return `<span class="mark changed">Changed · ${f.was.severity !== f.severity ? `was ${esc(f.was.severity)}` : 'numbers moved'}</span>`;
+    return '';
+  };
+  const rowHtml = (r, i) => `<li><button type="button" class="finding${r.mark === 'gone' ? ' gone' : ''}" data-finding="${i}">` +
+    `<span class="f-head"><span class="num rule">${esc(r.f.rule)}</span><span class="sev ${esc(r.f.severity)}">${esc(r.f.severity)}</span>${markHtml(r)}` +
+    `${r.f.planned && r.mark !== 'new' ? '<span class="mark plan">Planned item</span>' : ''}</span><span class="f-text">${esc(r.f.detail)}</span></button></li>`;
+  let head = '';
+  if (sc) {
+    const c = sc.recheck;
+    head = `<p class="recheck"><b>Re-check against as-built:</b> ${c.new} new · ${c.gone} gone · ${c.changed} changed · ${c.unchanged} unchanged</p>`;
+  }
+  const groups = SEVERITIES.map((name) => {
+    const list = rows.map((r, i) => [r, i]).filter(([r]) => r.f.severity === name && r.mark !== 'gone');
+    if (!list.length) return '';
+    return `<details class="group ${name}"${name === 'SKIP' ? '' : ' open'}><summary>${SEV_GROUP[name]} <span class="n">${list.length}</span></summary><ul>${list.map(([r, i]) => rowHtml(r, i)).join('')}</ul></details>`;
+  }).join('');
+  const gone = rows.map((r, i) => [r, i]).filter(([r]) => r.mark === 'gone');
+  const goneHtml = gone.length ? `<details class="group GONE" open><summary>Gone in this proposal <span class="n">${gone.length}</span></summary><ul>${gone.map(([r, i]) => rowHtml(r, i)).join('')}</ul></details>` : '';
+  $('#review').innerHTML = `<div class="rev-head"><h2>${sc ? `Proposed: ${esc(scnLabel(sc))}` : 'House as built'}</h2>` +
+    `<p class="note">Rule findings for ${sc ? 'this proposal, which is not built' : 'the model as it stands'}. Tap one to see it on the plan.</p>${head}</div>` +
+    (groups || goneHtml ? groups + goneHtml : '<p class="empty">No findings.</p>');
+  const n = findings().filter((f) => f.severity === 'ERROR' || f.severity === 'WARN').length;
+  const badge = $('#review-badge');
+  badge.hidden = !n; badge.textContent = n;
+  badge.setAttribute('aria-label', `${n} errors and warnings`);
+}
+$('#review').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-finding]');
+  if (!b) return;
+  const {f} = reviewRows[Number(b.getAttribute('data-finding'))];
+  const ids = f.entities.filter((id) => byId.has(id));
+  state.hl = ids; state.flag = {rule: f.rule, severity: f.severity, n: ids.length};
+  const home = byId.get(ids[0] ?? f.room);
+  if (home) state.floor = home.room.floor;
+  closeSheet(); renderHeader(); renderFlagBar();
+  view.k = 1; view.x = 0; view.y = 0;
+  if (location.hash === '#plan') route(); else location.hash = '#plan';
+});
+function renderFlagBar() {
+  const fb = $('#flagbar');
+  fb.hidden = !state.flag;
+  if (state.flag) $('#flag-text').textContent = `${state.flag.rule} ${state.flag.severity}: ${state.flag.n ? `${state.flag.n} item${state.flag.n === 1 ? '' : 's'} highlighted` : 'nothing on the plan to highlight'}`;
+}
+$('#flag-clear').addEventListener('click', () => { state.hl = []; state.flag = null; renderFlagBar(); markSelected(); });
 
 // ------------------------------------------------------------------ 3D
 function loadScript(src, integrity) {
@@ -570,12 +700,12 @@ function buildThree(keepView) {
       const mid = [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2];
       three.walls.push({segs, mid, out: w.out});
     }
-    for (const it of r.items) {
+    for (const [it, ghost] of [...r.items.map((x) => [x, false]), ...(r.ghosts || []).map((x) => [x, true])]) {
       const geo = new T.ExtrudeGeometry(shapeOf(it.footprint), {depth: Math.max(0.5, it.z1 - it.z0), bevelEnabled: false});
       geo.rotateX(-Math.PI / 2);
-      const upper = it.z0 >= 40, kind = it.cls === 'object' ? 'obj' : APPLIANCES.has(it.kind) ? 'app' : upper ? 'up' : 'fix';
-      const color = {obj: cssColor('--obj'), app: cssColor('--app'), up: cssColor('--card'), fix: cssColor('--fix')}[kind];
-      const m = new T.Mesh(geo, mat(kind, color));
+      const upper = it.z0 >= 40, kind = it.plan ? 'plan' : it.cls === 'object' ? 'obj' : APPLIANCES.has(it.kind) ? 'app' : upper ? 'up' : 'fix';
+      const color = {plan: cssColor('--plan'), obj: cssColor('--obj'), app: cssColor('--app'), up: cssColor('--card'), fix: cssColor('--fix')}[kind];
+      const m = new T.Mesh(geo, ghost ? mat('ghost', cssColor('--muted'), {transparent: true, opacity: 0.2, depthWrite: false}) : mat(kind, color));
       m.position.y = it.z0; m.userData.id = it.id;
       m.add(new T.LineSegments(new T.EdgesGeometry(geo), edgeMat));
       g.add(m); three.picks.push(m);
@@ -595,7 +725,7 @@ function buildThree(keepView) {
     if (three.sized) { setCamera('home'); three.fitted = true; }
   }
   three.needs = true;
-  three.highlight && three.highlight(state.sel);
+  three.highlight && three.highlight(selIds());
 }
 function setCamera(which) {
   const {camera, controls, home} = three;
@@ -628,13 +758,13 @@ function updateCutaway() {
     }
   }
 }
-three.highlight = (id) => {
+three.highlight = (ids) => {
   if (!three.ready) return;
   const sel = three.mats.get('sel') || new three.T.MeshLambertMaterial({color: new three.T.Color(cssColor('--accent'))});
   three.mats.set('sel', sel);
   for (const m of three.picks) {
     if (m.userData.base === undefined) m.userData.base = m.material;
-    m.material = m.userData.id === id ? sel : m.userData.base;
+    m.material = ids.has(m.userData.id) ? sel : m.userData.base;
   }
   three.needs = true;
 };
@@ -662,14 +792,16 @@ document.addEventListener('click', (e) => {
   closeSheet(); renderHeader(); view.k = 1; view.x = 0; view.y = 0; drawPlan(); renderLegend();
   if (three.ready) buildThree();
 });
+const TABS = ['plan', '3d', 'capture', 'review'];
 function route() {
   const want = location.hash.slice(1);
-  state.tab = ['plan', '3d', 'capture'].includes(want) ? want : 'plan';
-  for (const t of ['plan', '3d', 'capture']) $(`#view-${t}`).hidden = t !== state.tab;
+  state.tab = TABS.includes(want) ? want : 'plan';
+  for (const t of TABS) $(`#view-${t}`).hidden = t !== state.tab;
   $$('.tabs a').forEach((a) => (a.getAttribute('data-tab') === state.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   if (state.tab === '3d') { startThree(); three.needs = true; }
   if (state.tab === 'plan') drawPlan();
   if (state.tab === 'capture') { closeSheet(); renderCapture(); flashItem(); }
+  if (state.tab === 'review') closeSheet();
 }
 window.addEventListener('hashchange', route);
 const retheme = () => { if (three.ready) buildThree(true); };
@@ -680,5 +812,6 @@ themeObserver.observe(document.documentElement, {attributes: true, attributeFilt
 renderHeader();
 renderLegend();
 renderCapture();
+renderReview();
 route();
 }

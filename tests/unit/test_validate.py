@@ -378,21 +378,47 @@ def test_a_brief_that_is_not_yaml_is_an_error(house):
     assert ("VAL-YAML", "scenarios/island-seating.yaml") in codes(validate(house), "scenarios/")
 
 
+def write_brief(house, text):
+    (house / "scenarios").mkdir()
+    (house / "scenarios/island-seating.yaml").write_text(text, encoding="utf-8")
+
+
 @pytest.mark.parametrize("change, code", [
     ("status: maybe", "VAL-SCHEMA"),                       # not a known status
     ("room: garage", "VAL-REF"),                           # no such room
     ("id: other-name", "VAL-REF"),                         # id and file name differ
+    ("-title", "VAL-SCHEMA"),                              # a key left out
+    ("-date", "VAL-SCHEMA"),
+    ("title: ''", "VAL-SCHEMA"),                           # present but empty
+    ("base: main", "VAL-SCHEMA"),                          # a branch name is not a commit
     ("option: opt-a", "VAL-SCHEMA"),                       # an applied option needs its base and date
+    ("option: opt-a\napplied: 2026-01-13", "VAL-SCHEMA"),  # ... base missing
+    ("option: opt-a\nbase: '0123abc'", "VAL-SCHEMA"),      # ... applied missing
+    ("applied: soon", "VAL-SCHEMA"),                       # not a date
 ])
 def test_brief_problems(house, change, code):
-    key = change.split(":")[0]
-    text = "\n".join(l for l in BRIEF.splitlines() if not l.startswith(key + ":")) + "\n" + change + "\n"
-    (house / "scenarios").mkdir()
-    (house / "scenarios/island-seating.yaml").write_text(text, encoding="utf-8")
+    key = change.lstrip("-").split(":")[0]
+    text = "\n".join(l for l in BRIEF.splitlines() if not l.startswith(key + ":")) + "\n"
+    if not change.startswith("-"):
+        text += change + "\n"
+    write_brief(house, text)
     assert (code, "scenarios/island-seating.yaml") in codes(validate(house), "scenarios/")
 
 
+@pytest.mark.parametrize("base", ["1234567", "0123456"])       # YAML reads the second as an octal number
+def test_an_unquoted_all_digit_base_says_to_quote_it(house, base):
+    write_brief(house, BRIEF + f"option: opt-a\nbase: {base}\napplied: 2026-01-13\n")
+    found = [f for f in validate(house).errors if f.where.startswith("scenarios/island-seating.yaml#base")]
+    assert [(f.code, f.detail) for f in found] == [("VAL-SCHEMA", "base must be a quoted string (YAML read it as a number)")]
+
+
+def test_a_number_in_a_brief_is_not_a_fact_that_needs_provenance(house):
+    write_brief(house, BRIEF + "budget: 5000\n")
+    r = validate(house)
+    assert not r.errors and "VAL-PROV" not in {f.code for f in r.findings}
+
+
 def test_an_applied_brief_with_base_and_date_is_clean(house):
-    (house / "scenarios").mkdir()
-    (house / "scenarios/island-seating.yaml").write_text(BRIEF + "option: opt-a\nbase: '0123abc'\napplied: 2026-01-13\n", encoding="utf-8")
-    assert not validate(house).errors
+    write_brief(house, BRIEF + "option: opt-a\nbase: '0123abc'\napplied: 2026-01-13\n")
+    r = validate(house)
+    assert not r.errors and r.summary["files"] == validate(SAMPLE).summary["files"] + 1

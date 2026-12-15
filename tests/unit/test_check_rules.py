@@ -314,16 +314,47 @@ def test_corner_of_two_runs_is_not_a_walkway():
     assert not hits(run(SAMPLE), "KIT-03")
 
 
-def test_sink_set_into_a_base_cabinet_is_not_furniture_in_front_of_it(house):
+@pytest.mark.parametrize("kind", ["sink", "cooktop"])      # a sink goes through the area test, a cooktop through the NESTED kind pair
+def test_sink_set_into_a_base_cabinet_is_not_furniture_in_front_of_it(house, kind):
     # the scan's way: one long base cabinet with the sink set into it (nested), not a separate sink base. The sink
     # stands a hair proud of the cabinet front (an apron front, or a scan's slight rotation): still not a walkway.
     def edit(d):
         fx(d, "kitchen-base-n1").update(width=78)
-        fx(d, "kitchen-sink").update(offset=24, depth=24.5)     # past the island's end: a stretch nobody faces
+        fx(d, "kitchen-sink").update(kind=kind, offset=24, depth=24.5)     # past the island's end: a stretch nobody faces
     edit_yaml(house / KITCHEN, edit)
     res = run(house)
     assert not hits(res, "KIT-03")
     assert not [f for f in hits(res, "GEOM-01") if "kitchen-sink" in f["entities"]]
+
+
+def test_a_microwave_set_into_a_base_cabinet_does_not_cover_the_stretch_in_front_of_it(house):
+    # the microwave sits 2 in proud of the cabinet front, and touches it. It is part of the cabinet, so it must not
+    # count as "something touching it that makes this stretch not a passage": the console 10 in out is still reported.
+    def edit(d):
+        fx(d, "kitchen-base-n1").update(width=78)
+        d["fixtures"].append({"id": "kitchen-mw", "kind": "microwave", "wall": "kitchen-w3", "offset": 30, "width": 30,
+                              "depth": 26, "height": 15, "mount_height": 0})
+        d["objects"].append({"id": "kitchen-console", "kind": "console", "position": [124, 105], "width": 20, "depth": 10,
+                             "height": 30, "rotation": 0})
+    edit_yaml(house / KITCHEN, edit)
+    found = [f for f in hits(run(house), "KIT-03") if "kitchen-base-n1" in f["entities"]]
+    assert len(found) == 1
+    assert "kitchen-console" in found[0]["entities"] and found[0]["values"]["clear_in"] == pytest.approx(10, abs=0.1)
+
+
+@pytest.mark.parametrize("kind,host", [("cooktop", "base-cabinet"), ("sink", "counter")])      # both are kind-only NESTED pairs
+def test_a_separate_sink_or_cooktop_in_front_of_a_cabinet_is_still_in_front_of_it(house, kind, host):
+    # a few inches out from the cabinet front and not touching it: not set into it, so it is furniture in the walkway.
+    # Turned 45 degrees it forms no facing pair with the cabinet, so it is KIT-03 that reports it (a square-on
+    # one is reported as a KIT-01 pair, which the tightening does not change).
+    def edit(d):
+        fx(d, "kitchen-base-n1").update(kind=host, width=78)
+        d["fixtures"].append(free("apart", kind, 120, 98, 30, 16, height=36, rotation=45))
+    edit_yaml(house / KITCHEN, edit)
+    res = run(house)
+    found = [f for f in hits(res, "KIT-03") if f["entities"] == ["kitchen-base-n1", "kitchen-apart"]]
+    assert len(found) == 1, [(f["rule"], f["entities"]) for f in res["findings"]]
+    assert found[0]["values"]["clear_in"] == pytest.approx(5.74, abs=0.1)
 
 
 # --------------------------------------------------------------------------- KIT-04

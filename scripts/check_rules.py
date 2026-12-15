@@ -592,6 +592,11 @@ def min_forward(geom, origin: tuple[float, float], n: tuple[float, float]) -> tu
     return dot((best[0] - origin[0], best[1] - origin[1]), n), best
 
 
+def set_into(ctx: Ctx, a: dict, it: dict) -> bool:
+    """`it` is nested with `a` and actually touches it (a kind pair alone must not drop a separate sink elsewhere)."""
+    return nested(ctx, a, it) and ctx.shapes[it["id"]].intersects(ctx.shapes[a["id"]])
+
+
 def walkway_findings(ctx: Ctx, rule: dict, work: list[dict], pairs: list[Facing]) -> list[Finding]:
     """KIT-03: for each stretch of a work fixture's front that no work fixture faces, how far to the first wall or
     piece of furniture. The tightest stretch per fixture group and thing met stands for the walkway."""
@@ -604,7 +609,7 @@ def walkway_findings(ctx: Ctx, rule: dict, work: list[dict], pairs: list[Facing]
             covered = [(f.lo, f.hi) for f in pairs if f.a is a and f.ea == ea]
             # an item touching a (the other run at a corner) isn't across from it: that stretch isn't a passage either
             for oid, it, shape in obstacles:
-                if it is not a and not nested(ctx, a, it) and shape.distance(ctx.shapes[a["id"]]) < 0.5:
+                if it is not a and not set_into(ctx, a, it) and shape.distance(ctx.shapes[a["id"]]) < 0.5:
                     along = [dot((p[0] - ea.a[0], p[1] - ea.a[1]), ea.t) for p in coords_of(shape)]
                     ahead = [dot((p[0] - ea.a[0], p[1] - ea.a[1]), ea.n) for p in coords_of(shape)]
                     if min(ahead) < 1.0 and max(ahead) > 1.0:
@@ -626,7 +631,7 @@ def walkway_findings(ctx: Ctx, rule: dict, work: list[dict], pairs: list[Facing]
                 if not wall_hit.is_empty and (m := min_forward(wall_hit, ea.a, ea.n)):
                     hits.append((m[0], "wall", None, m[1]))
                 for oid, it, shape in obstacles:
-                    if it is a or nested(ctx, a, it):      # a sink set into this cabinet isn't in front of it
+                    if it is a or set_into(ctx, a, it):      # a sink set into this cabinet isn't in front of it
                         continue
                     inter = strip.intersection(shape)
                     if inter.is_empty or inter.area < 1e-6:

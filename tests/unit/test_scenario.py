@@ -867,10 +867,38 @@ def test_offset_can_be_changed_and_becomes_a_measured_value(capsys, house, tmp_p
 
 
 def test_a_door_change_merges_field_by_field_and_marks_the_type(capsys, house, tmp_path):
+    before = item(house, "kitchen-dishwasher").get("prov")
     ch = [{"id": "kitchen-dishwasher", "set": {"door": {"swing_depth": 26}}}]
     assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
-    door = item(house, "kitchen-dishwasher")["door"]
+    dw = item(house, "kitchen-dishwasher")
+    door = dw["door"]
     assert door["type"] == "drop-down" and door["swing_depth"]["v"] == 26 and door["swing_depth"]["src"] == "proposal"
+    assert dw.get("prov") == before                  # a swing depth carries its own provenance: the item's is untouched
+
+
+def test_a_door_type_and_swing_depth_together_mark_the_item_and_the_depth(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-dishwasher", "set": {"door": {"type": "side-hinged-left", "swing_depth": 20}}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    dw = item(house, "kitchen-dishwasher")
+    assert dw["door"]["type"] == "side-hinged-left" and dw["door"]["swing_depth"]["v"] == 20
+    assert dw["prov"]["src"] == "proposal"
+
+
+def test_a_swing_depth_alone_on_an_item_with_no_door_is_refused(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"door": {"swing_depth": 20}}}]
+    refused(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])),
+            "a door change on an item with no door needs its type")
+
+
+def test_an_empty_door_change_and_a_door_on_an_object_are_refused(capsys, house, tmp_path):
+    refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-base-n1", "set": {"door": {}}}]), option("opt-b", add=[WEST_CABINET])), "should be non-empty")
+    refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"door": {"type": "side-hinged-left"}}}]),
+                                              option("opt-b", add=[WEST_CABINET])), "has no field door")
+
+
+def test_the_no_field_message_has_the_right_article(capsys, house, tmp_path):
+    refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"offset": 3}}]), option("opt-b", add=[WEST_CABINET])),
+            "an object has no field offset")
 
 
 def test_a_door_type_can_be_set_on_an_item_with_no_door(capsys, house, tmp_path):
@@ -890,8 +918,7 @@ def test_notes_replace_the_item_notes_and_keep_its_provenance(capsys, house, tmp
 
 def test_a_door_change_with_an_unknown_type_is_refused_by_the_schema(capsys, house, tmp_path):
     ch = [{"id": "kitchen-base-n1", "set": {"door": {"type": "barn"}}}]
-    rc = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0]
-    assert rc == 2
+    refused(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])), "barn")
 
 
 def test_a_target_that_comes_or_goes_does_not_make_a_finding_new_and_gone():
@@ -989,13 +1016,14 @@ def test_a_branch_that_is_not_a_scenario_branch_ignores_a_scenario_file_of_its_n
     assert err == "" and "merge base with main" in out.splitlines()[0]
 
 
-def test_a_numeric_looking_base_is_read_as_written(repo):
+@pytest.mark.parametrize("base", ["0123456", "1234567"])
+def test_an_unquoted_all_digit_base_is_a_usage_error_that_says_to_quote_it(repo, base):
     git(repo, "checkout", "-q", "-b", "scenario/num")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/num.yaml").write_text("id: num\nbase: 0123456\n")        # YAML reads this as an octal number
+    (repo / "scenarios/num.yaml").write_text(f"id: num\nbase: {base}\n")        # YAML reads these as numbers (the first as octal)
     with pytest.raises(sc.DataError) as e:
         sc.scenario_base(repo, "scenario/num")
-    assert "base commit '0123456' not found" in str(e.value)
+    assert "base must be a quoted string" in str(e.value) and "\n" not in str(e.value)
 
 
 def test_a_quoted_base_and_a_trailing_comment(repo):
@@ -1051,3 +1079,38 @@ def test_the_drafter_doc_example_applies_cleanly_to_the_sample_house(capsys, hou
     for o in prop["options"]:
         rc, out, err = run(capsys, "apply", house, "--proposal", p, "--option", o["id"], "--dry-run")
         assert rc == 0 and err == "", (o["id"], err)
+
+
+def stray_colon_brief(repo):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test.yaml").write_text("id: sc-test\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\n"
+                                                   "notes: a machine (class: small)\n")
+
+
+def test_a_brief_with_a_stray_colon_stops_check_and_dry_run_with_a_one_line_yaml_message(capsys, repo, tmp_path):
+    stray_colon_brief(repo)
+    rc, out, err = run(capsys, "check", repo)
+    assert rc == 2 and out == "" and err.count("\n") == 1
+    assert "VAL-YAML" in err and "scenarios/sc-test.yaml" in err, err
+    rc, out, err = apply(capsys, repo, tmp_path, proposal(), "opt-a", "--dry-run")
+    assert rc == 2 and out == "" and err.count("\n") == 1
+    assert "VAL-YAML" in err and "scenarios/sc-test.yaml" in err, err
+
+
+def test_check_ignores_an_invalid_brief_in_the_base_export(capsys, repo, tmp_path):
+    # an old invalid brief on a fixed base commit must not block check (and with it the hook and CI) for good
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/old.yaml").write_text("id: old\nroom: kitchen\nstatus: maybe\n")      # fails its schema
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "old brief")
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    (repo / "scenarios/old.yaml").unlink()                                                    # the branch drops it, then applies
+    assert apply(capsys, repo, tmp_path, proposal(), "opt-b")[0] == 0
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "apply")
+    rc, out, err = run(capsys, "check", repo)
+    assert err == "" and rc == 1 and "new" in out.splitlines()[0]
+    (repo / "scenarios/old.yaml").write_text("id: old\nroom: kitchen\nstatus: maybe\n")      # invalid on the scenario side: still stops
+    rc, out, err = run(capsys, "check", repo)
+    assert rc == 2 and "scenarios/old.yaml" in err

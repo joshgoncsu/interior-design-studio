@@ -221,3 +221,126 @@ def test_review_marks_a_changed_finding(browser, tmp_path):
     page.click("a[data-tab=review]")
     assert page.locator(".mark.changed").count() >= 1 and "numbers moved" in page.locator(".mark.changed").first.inner_text()
     assert errors == []
+
+
+# --- review fixes
+
+EVIL = '<img src=x onerror="window.PWN=1"> </script><script>window.PWN=2</script>'
+
+
+def crafted_page(tmp_path, edit):
+    """A viewer page for the sample house with one scenario whose snapshot `edit(snapshot)` has been changed after the
+    build (to reach states the checker doesn't produce on its own)."""
+    scen = make_scenario(tmp_path / "scen")
+    snap = bv.build_snapshot(SAMPLE, "2026-01-12", scenarios=[scen])
+    edit(snap)
+    out = tmp_path / "viewer.html"
+    out.write_text(bv.render(snap), encoding="utf-8")
+    return out.as_uri()
+
+
+def test_text_from_a_scenario_is_shown_literally(browser, tmp_path):
+    def edit(snap):
+        sc = snap["scenarios"][0]
+        sc["title"] = EVIL
+        planned = next(i for i in sc["rooms"][0]["items"] if i["id"] == "kitchen-base-w1")
+        planned["notes"] = EVIL
+        sc["findings"][0]["detail"] = EVIL
+        sc["gone"][0]["detail"] = EVIL
+    page, errors = open_page(browser, crafted_page(tmp_path, edit))
+    page.click("#scenario-btn")
+    assert EVIL in page.locator("#scenario-menu").inner_text()
+    page.click("#scenario-menu [data-scn=sc-test]")
+    assert EVIL in page.locator("#banner").inner_text()
+    tap_center(page, "#plan path.it[data-id='kitchen-base-w1']")
+    assert EVIL in page.locator("#sheet-body").inner_text()
+    page.click("#sheet-close")
+    page.click("a[data-tab=review]")
+    assert EVIL in page.locator("#review").inner_text()
+    assert page.locator("details.GONE").inner_text().count("window.PWN=1") == 1
+    assert page.locator("img").count() == 0
+    assert page.evaluate("typeof window.PWN") == "undefined"
+    assert errors == []
+
+
+def test_review_order_markers_and_gone_group(browser, tmp_path):
+    def edit(snap):
+        sc = snap["scenarios"][0]
+        sc["findings"].reverse()                     # the unchanged ones now come before the new ones
+        kit10 = next(f for f in sc["findings"] if f["rule"] == "KIT-10")
+        kit10.update(change="changed", severity="INFO", was={"severity": "WARN", "detail": "old"})
+    page, errors = open_page(browser, crafted_page(tmp_path, edit))
+    page.click("#scenario-btn")
+    page.click("#scenario-menu [data-scn=sc-test]")
+    page.click("a[data-tab=review]")
+    warns = page.locator("details.WARN .finding").all_inner_texts()
+    assert len(warns) == 3 and all("New" in t for t in warns)
+    page.evaluate("document.querySelector('details.INFO').open = true")
+    info = page.locator("details.INFO .finding")
+    assert "New" in info.first.inner_text() and "Changed · was WARN" in info.nth(1).inner_text()
+    assert page.locator("details.SKIP .finding .mark.plan").count() == 1      # a planned item's finding that isn't new
+    assert "Planned item" in page.locator("details.SKIP").text_content()
+    assert page.locator("details:not(.GONE) .mark.gone").count() == 0
+    assert page.locator(".finding.gone").count() == 2 and page.locator("details.GONE .finding.gone").count() == 2
+    assert errors == []
+
+
+def test_unchanged_finding_listed_before_a_new_one_is_shown_after_it(browser, tmp_path):
+    def edit(snap):
+        sc = snap["scenarios"][0]
+        extra = {"room": "kitchen", "rule": "KIT-99", "severity": "WARN", "detail": "A crafted unchanged one.",
+                 "entities": [], "change": "same"}
+        sc["findings"].insert(0, extra)
+    page, errors = open_page(browser, crafted_page(tmp_path, edit))
+    page.click("#scenario-btn")
+    page.click("#scenario-menu [data-scn=sc-test]")
+    page.click("a[data-tab=review]")
+    warns = page.locator("details.WARN .finding").all_inner_texts()
+    assert "KIT-99" in warns[-1] or "KIT-99" in warns[-2]                    # after every New one
+    assert [("New" in t) for t in warns] == sorted([("New" in t) for t in warns], reverse=True)
+    assert errors == []
+
+
+def test_scenario_menu_keys(browser, scenario_url):
+    page, errors = open_page(browser, scenario_url)
+    where = lambda: page.evaluate("document.activeElement.getAttribute('data-scn')")   # noqa: E731
+    page.click("#scenario-btn")
+    assert where() == ""                                       # focus starts on the checked item, As-built
+    page.keyboard.press("ArrowDown")
+    assert where() == "sc-test"
+    page.keyboard.press("ArrowDown")
+    assert where() == ""                                       # wraps
+    page.keyboard.press("ArrowUp")
+    assert where() == "sc-test"
+    page.keyboard.press("Home")
+    assert where() == ""
+    page.keyboard.press("End")
+    assert where() == "sc-test"
+    page.keyboard.press("Tab")
+    assert page.locator("#scenario-menu").is_hidden()
+    page.click("#scenario-btn")
+    page.locator("a[data-tab=plan]").focus()                  # focus leaves the menu
+    assert page.locator("#scenario-menu").is_hidden()
+    page.focus("#scenario-btn")
+    page.keyboard.press("ArrowDown")
+    assert page.locator("#scenario-menu").is_visible()
+    page.keyboard.press("Escape")
+    assert page.locator("#scenario-menu").is_hidden()
+    assert errors == []
+
+
+def test_scenario_plan_details_clear_button_ghost_and_dimension_order(browser, scenario_url):
+    page, errors = open_page(browser, scenario_url)
+    page.click("#scenario-btn")
+    page.click("#scenario-menu [data-scn=sc-test]")
+    rule = page.evaluate("""() => [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules]; } catch (e) { return []; } }).find((r) => r.selectorText === '#plan .it.ghost').cssText""")
+    assert "stroke-width: 2" in rule and "stroke-dasharray: 4, 3" in rule and "opacity" not in rule     # easy to see
+    # every dimension string is drawn after every item, so no planned item hides one
+    order = page.eval_on_selector_all("#pz > *", "els => els.map(e => e.getAttribute('class') || '')")
+    last_item = max(i for i, c in enumerate(order) if c.startswith("it "))
+    first_dim = min(i for i, c in enumerate(order) if c == "dim")
+    assert first_dim > last_item
+    page.click("a[data-tab=review]")
+    page.locator(".finding").first.click()
+    assert page.locator("#flag-clear").bounding_box()["height"] >= 44
+    assert errors == []

@@ -320,9 +320,37 @@ def raw_rooms(model_dir: Path) -> dict[str, dict]:
     return {r["id"]: r for r in (load_yaml(p) for p in sorted((model_dir / "rooms").glob("*.yaml")))}
 
 
-def planned_ids(room: dict) -> set[str]:
-    """Fixtures and objects with `src: proposal` anywhere inside (the checker's has_proposal, SPEC §8.2)."""
-    return {it["id"] for coll in ("fixtures", "objects") for it in room.get(coll) or [] if check_rules.has_proposal(it)}
+def raw_items(room: dict) -> dict[str, dict]:
+    return {it["id"]: it for coll in ("fixtures", "objects") for it in room.get(coll) or []}
+
+
+def plain(v: Any, notes: bool = True) -> Any:
+    """An item as the geometry and text it records, with provenance left out: `prov` blocks and the stamps on a
+    measured value ({v, src, ref, date, conf}, which count as just v). `notes` can be left out too (a notes-only
+    change is not a planned edit, SPEC §8.4)."""
+    if isinstance(v, dict):
+        if "v" in v and "src" in v:
+            return plain(v["v"], notes)
+        return {k: plain(x, notes) for k, x in v.items() if k != "prov" and (notes or k != "notes")}
+    if isinstance(v, list):
+        return [plain(x, notes) for x in v]
+    return v
+
+
+def planned_ids(room: dict, base_room: dict | None = None) -> dict[str, str]:
+    """Items this scenario plans, as {id: 'added' | 'changed'}. Planned means `src: proposal` anywhere inside the
+    item (the checker's has_proposal, SPEC §8.2) and, for an item the base has, a real difference from it: a
+    proposal the scenario inherited from its base and didn't touch is not a change."""
+    base = raw_items(base_room or {})
+    out = {}
+    for iid, it in raw_items(room).items():
+        if not check_rules.has_proposal(it):
+            continue
+        if iid not in base:
+            out[iid] = "added"
+        elif plain(it, notes=False) != plain(base[iid], notes=False):
+            out[iid] = "changed"
+    return out
 
 
 def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict], base: "scen_mod.Snapshot", house_id: str) -> dict:
@@ -339,17 +367,16 @@ def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict]
     for rid, raw in scen_raw.items():
         if rid not in built_rooms:
             raise ScenarioError(f"{scen_dir}: room '{rid}' isn't in the model")
-        planned = planned_ids(raw)
-        old_ids = {it["id"] for coll in ("fixtures", "objects") for it in base_raw[rid].get(coll) or []}
-        new_ids = {it["id"] for coll in ("fixtures", "objects") for it in raw.get(coll) or []}
-        if not planned and old_ids == new_ids:
-            continue
+        planned = planned_ids(raw, base_raw[rid])
+        old, new = raw_items(base_raw[rid]), raw_items(raw)
+        if old.keys() == new.keys() and all(plain(old[i]) == plain(new[i]) for i in new):
+            continue            # nothing in the room differs from as built
         built = build_room(scen_dir, raw, taped)
         before = {it["id"]: it for it in built_rooms[rid]["items"]}
         items = []
         for it in built["items"]:
             if it["id"] in planned:
-                it = {**it, "plan": "changed" if it["id"] in before else "added"}
+                it = {**it, "plan": planned[it["id"]]}
             items.append(it)
         removed = [it for iid, it in before.items() if iid not in {i["id"] for i in built["items"]}]
         rooms.append({"room": rid, "items": items, "removed": removed})
@@ -420,7 +447,15 @@ def build(model_dir: Path, built: str | None = None, meshes: dict[str, str] | No
         "findings": room_findings(base),
     }
     if scenarios:
+        seen = [Path(d).resolve() for d in scenarios]
+        for d in seen:
+            if seen.count(d) > 1:
+                raise ScenarioError(f"{d}: --scenario given more than once")
         out["scenarios"] = [build_scenario(Path(d), model_dir, built_rooms, base, house["id"]) for d in scenarios]
+        ids = [sc["id"] for sc in out["scenarios"]]
+        for i in ids:
+            if ids.count(i) > 1:
+                raise ScenarioError(f"two scenario folders both record scenario '{i}'; each scenario needs its own id")
     return out
 
 

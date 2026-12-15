@@ -76,7 +76,7 @@ main{position:relative;overflow:hidden}
 .legend .sw.ghost{border:1.5px dashed var(--muted);background:transparent}
 #plan .it.planned{fill:color-mix(in srgb,var(--plan) 22%,var(--card));stroke:var(--plan);stroke-width:2.2;stroke-dasharray:6 3}
 #plan .it.upper.planned{fill:none}
-#plan .it.ghost{fill:transparent;stroke:var(--muted);stroke-width:1.4;stroke-dasharray:2 3;opacity:.75;cursor:pointer}
+#plan .it.ghost{fill:transparent;stroke:var(--muted);stroke-width:2;stroke-dasharray:4 3;cursor:pointer}
 .wall{stroke:var(--ink);stroke-width:4;stroke-linecap:square;fill:none}
 .conf .wall.cM{stroke:var(--c-M)}.conf .wall.cL{stroke:var(--c-L);stroke-dasharray:6 4}
 .wall.cX{stroke:var(--c-L);stroke-dasharray:3 3}.conf .it.cX{stroke:var(--c-L);stroke-width:2;fill:var(--card)}
@@ -86,6 +86,7 @@ main{position:relative;overflow:hidden}
 .hit{stroke:transparent;stroke-width:14;fill:none;cursor:pointer}
 .hitpoly{fill:transparent;stroke:none;cursor:pointer}
 .lab{font-size:11px;font-weight:600;fill:var(--ink);pointer-events:none}.lab.on-dark{fill:#fff}
+.dim{pointer-events:none}
 .dim line{stroke:var(--muted);stroke-width:.8}.dim rect{fill:var(--bg)}
 .dim text{font-size:11px;fill:var(--ink);font-family:"JetBrains Mono",ui-monospace,monospace}
 .selected{stroke:var(--accent)!important;stroke-width:2.5!important;fill:var(--sel)!important;stroke-dasharray:none!important}
@@ -167,7 +168,7 @@ main{position:relative;overflow:hidden}
 .flagbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 16px 4px;padding:2px 2px 2px 12px;border-radius:22px;
   background:var(--sel);font-size:13px;font-weight:600}
 .flagbar[hidden]{display:none}
-.flagbar .chip{height:40px}
+.flagbar .chip{height:44px}
 
 /* review */
 #view-review{overflow:auto}

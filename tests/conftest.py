@@ -102,6 +102,16 @@ SCENARIO_PROPOSAL = {
 }
 
 
+def write_brief(dst: Path, sid: str, title: str = "Open the west wall", option: str | None = "opt-a") -> None:
+    """scenarios/<sid>.yaml as a scenario branch has it (option, base and applied) or, with option=None, as on main."""
+    (dst / "scenarios").mkdir(exist_ok=True)
+    brief = {"id": sid, "room": "kitchen", "title": title, "brief": "Try a cabinet on the west wall.",
+             "status": "presented", "date": "2026-01-12"}
+    if option:
+        brief.update(option=option, base="abc1234", applied="2026-01-12")
+    (dst / "scenarios" / f"{sid}.yaml").write_text(yaml.safe_dump(brief, sort_keys=False))
+
+
 def make_scenario(dst: Path, proposal: dict | None = None, option: str = "opt-a", sid: str = "sc-test",
                   title: str = "Open the west wall") -> Path:
     """A copy of the sample house with one option applied (scenario.py apply) and its brief recording option, base and
@@ -112,10 +122,7 @@ def make_scenario(dst: Path, proposal: dict | None = None, option: str = "opt-a"
     prop.write_text(json.dumps(proposal or SCENARIO_PROPOSAL))
     with contextlib.redirect_stdout(io.StringIO()):          # apply prints the re-check report
         assert sc.main(["apply", str(dst), "--proposal", str(prop), "--option", option, "--date", "2026-01-12"]) in (0, 1)
-    (dst / "scenarios").mkdir(exist_ok=True)
-    (dst / "scenarios" / f"{sid}.yaml").write_text(yaml.safe_dump(
-        {"id": sid, "room": "kitchen", "title": title, "brief": "Try a cabinet on the west wall.", "status": "presented",
-         "date": "2026-01-12", "option": option, "base": "abc1234", "applied": "2026-01-12"}, sort_keys=False))
+    write_brief(dst, sid, title, option)
     return dst
 
 

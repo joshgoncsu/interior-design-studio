@@ -139,6 +139,17 @@ document.addEventListener('click', (e) => {
   if (!$('#scenario-menu').hidden && !e.target.closest('#scenario-btn')) toggleMenu(false);
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#scenario-menu').hidden) { toggleMenu(false); $('#scenario-btn').focus(); } });
+$('#scenario-btn').addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' && !e.currentTarget.disabled) { e.preventDefault(); toggleMenu(true); } });
+$('#scenario-menu').addEventListener('keydown', (e) => {
+  const items = $$('button', e.currentTarget), i = items.indexOf(document.activeElement), n = items.length;
+  const to = {ArrowDown: (i + 1) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1}[e.key];
+  if (to !== undefined) { e.preventDefault(); items[to].focus(); }
+  else if (e.key === 'Tab') { toggleMenu(false); $('#scenario-btn').focus(); }   // the Tab itself then moves on from the button
+});
+$('#scenario-menu').addEventListener('focusout', (e) => {
+  const to = e.relatedTarget;
+  if (to && !e.currentTarget.contains(to) && to !== $('#scenario-btn')) toggleMenu(false);
+});
 
 // ------------------------------------------------------------------ plan
 const svg = $('#plan');
@@ -160,7 +171,7 @@ function drawPlan() {
   const P = (x, y) => [ox + (x - b[0]) * s, oy + (b[3] - y) * s];
   const pt = (p) => P(p[0], p[1]).map((v) => v.toFixed(1)).join(',');
   const path = (pts) => 'M' + pts.map(pt).join('L') + 'Z';
-  const out = [];
+  const out = [], dimsOut = [];   // dimension strings go last, so nothing hides a label
   for (const r of fl.rooms) {
     if (r.zones.length) {
       for (const z of r.zones) out.push(`<path class="zone ${zoneClass(z.kind)}" data-id="${esc(z.id)}" data-v="${esc(z.id)}" d="${path(z.polygon)}"/>`);
@@ -213,7 +224,7 @@ function drawPlan() {
       let ang = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
       if (ang > 90) ang -= 180; else if (ang <= -90) ang += 180;
       const mx = (ax + bx) / 2, my = (ay + by) / 2, tx = nx * 4, ty = ny * 4;
-      out.push(`<g class="dim"><line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}"/>` +
+      dimsOut.push(`<g class="dim"><line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}"/>` +
         `<line x1="${(ax - tx).toFixed(1)}" y1="${(ay - ty).toFixed(1)}" x2="${(ax + tx).toFixed(1)}" y2="${(ay + ty).toFixed(1)}"/>` +
         `<line x1="${(bx - tx).toFixed(1)}" y1="${(by - ty).toFixed(1)}" x2="${(bx + tx).toFixed(1)}" y2="${(by + ty).toFixed(1)}"/>` +
         `<g transform="translate(${mx.toFixed(1)} ${my.toFixed(1)}) rotate(${ang.toFixed(1)})"><rect x="-22" y="-7" width="44" height="14" rx="3"/>` +
@@ -222,7 +233,7 @@ function drawPlan() {
   }
   const north = `<g class="north" aria-hidden="true" transform="translate(${W - 20} 18)"><path d="M0,-10 L6,6 L0,2 L-6,6 Z"/><text y="18" text-anchor="middle">N</text></g>`;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  svg.innerHTML = `<g id="pz" class="${state.mode === 'conf' ? 'conf' : ''}">${out.join('')}</g>${north}`;
+  svg.innerHTML = `<g id="pz" class="${state.mode === 'conf' ? 'conf' : ''}">${out.join('')}${dimsOut.join('')}</g>${north}`;
   applyView();
   markSelected();
 }
@@ -658,6 +669,7 @@ function buildThree(keepView) {
     return three.mats.get(key);
   };
   const edgeMat = new T.LineBasicMaterial({color: new T.Color(cssColor('--objline'))});
+  const ghostEdge = new T.LineBasicMaterial({color: new T.Color(cssColor('--muted')), transparent: true, opacity: 0.55});
   const shapeOf = (pts) => { const s = new T.Shape(); pts.forEach((p, i) => (i ? s.lineTo(p[0], p[1]) : s.moveTo(p[0], p[1]))); return s; };
   for (const r of fl.rooms) {
     const floors = r.zones.length ? r.zones.map((z) => [z.polygon, `--${zoneClass(z.kind)}`, z.id]) : [[r.outline, '--z-other', r.id]];
@@ -707,7 +719,7 @@ function buildThree(keepView) {
       const color = {plan: cssColor('--plan'), obj: cssColor('--obj'), app: cssColor('--app'), up: cssColor('--card'), fix: cssColor('--fix')}[kind];
       const m = new T.Mesh(geo, ghost ? mat('ghost', cssColor('--muted'), {transparent: true, opacity: 0.2, depthWrite: false}) : mat(kind, color));
       m.position.y = it.z0; m.userData.id = it.id;
-      m.add(new T.LineSegments(new T.EdgesGeometry(geo), edgeMat));
+      m.add(new T.LineSegments(new T.EdgesGeometry(geo), ghost ? ghostEdge : edgeMat));
       g.add(m); three.picks.push(m);
     }
   }

@@ -333,6 +333,7 @@ def test_scenario_plan_details_clear_button_ghost_and_dimension_order(browser, s
     page, errors = open_page(browser, scenario_url)
     page.click("#scenario-btn")
     page.click("#scenario-menu [data-scn=sc-test]")
+    page.wait_for_selector("#plan path.it.ghost", state="attached")
     rule = page.evaluate("""() => [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules]; } catch (e) { return []; } }).find((r) => r.selectorText === '#plan .it.ghost').cssText""")
     assert "stroke-width: 2" in rule and "stroke-dasharray: 4, 3" in rule and "opacity" not in rule     # easy to see
     # every dimension string is drawn after every item, so no planned item hides one
@@ -342,5 +343,7 @@ def test_scenario_plan_details_clear_button_ghost_and_dimension_order(browser, s
     assert first_dim > last_item
     page.click("a[data-tab=review]")
     page.locator(".finding").first.click()
+    page.wait_for_selector("#flag-clear", state="visible")
+    page.wait_for_timeout(200)
     assert page.locator("#flag-clear").bounding_box()["height"] >= 44
     assert errors == []

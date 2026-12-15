@@ -368,7 +368,7 @@ def plan_edits_data(room: dict, patch: dict, option_id: str, date: dt.date, ids:
         allowed = set(validate.entity_fields()["fixture" if coll == "fixtures" else "object"])
         bad = sorted(set(c["set"]) - allowed)
         if bad:
-            raise DataError(f"change {cid}: a {coll[:-1]} has no field {', '.join(bad)}")
+            raise DataError(f"change {cid}: {article(coll[:-1])} {coll[:-1]} has no field {', '.join(bad)}")
         need_place(f"change {cid}", c["set"].get("wall"), c["set"].get("zone"))
 
     out = copy.deepcopy(room)
@@ -386,6 +386,8 @@ def plan_edits_data(room: dict, patch: dict, option_id: str, date: dt.date, ids:
                 item[k] = {**(item.get(k) or {}), **{side: {"v": x, **stamp} for side, x in v.items()}}
             elif k == "door":                         # merged field by field; a swing depth is a measured value
                 door = dict(item.get(k) or {})
+                if "type" not in v and not door.get("type"):
+                    raise DataError(f"change {c['id']}: a door change on an item with no door needs its type")
                 if "swing_depth" in v:
                     door["swing_depth"] = {"v": v["swing_depth"], **stamp}
                 if "type" in v:
@@ -405,6 +407,10 @@ def plan_edits_data(room: dict, patch: dict, option_id: str, date: dt.date, ids:
         item["prov"] = dict(stamp)
         out.setdefault(a["list"], []).append(item)
     return out
+
+
+def article(word: str) -> str:
+    return "an" if word[:1].lower() in "aeiou" else "a"
 
 
 class _Block(dict):

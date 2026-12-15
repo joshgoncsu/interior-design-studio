@@ -867,10 +867,38 @@ def test_offset_can_be_changed_and_becomes_a_measured_value(capsys, house, tmp_p
 
 
 def test_a_door_change_merges_field_by_field_and_marks_the_type(capsys, house, tmp_path):
+    before = item(house, "kitchen-dishwasher").get("prov")
     ch = [{"id": "kitchen-dishwasher", "set": {"door": {"swing_depth": 26}}}]
     assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
-    door = item(house, "kitchen-dishwasher")["door"]
+    dw = item(house, "kitchen-dishwasher")
+    door = dw["door"]
     assert door["type"] == "drop-down" and door["swing_depth"]["v"] == 26 and door["swing_depth"]["src"] == "proposal"
+    assert dw.get("prov") == before                  # a swing depth carries its own provenance: the item's is untouched
+
+
+def test_a_door_type_and_swing_depth_together_mark_the_item_and_the_depth(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-dishwasher", "set": {"door": {"type": "side-hinged-left", "swing_depth": 20}}}]
+    assert apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0] == 0
+    dw = item(house, "kitchen-dishwasher")
+    assert dw["door"]["type"] == "side-hinged-left" and dw["door"]["swing_depth"]["v"] == 20
+    assert dw["prov"]["src"] == "proposal"
+
+
+def test_a_swing_depth_alone_on_an_item_with_no_door_is_refused(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-base-n1", "set": {"door": {"swing_depth": 20}}}]
+    refused(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])),
+            "a door change on an item with no door needs its type")
+
+
+def test_an_empty_door_change_and_a_door_on_an_object_are_refused(capsys, house, tmp_path):
+    refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-base-n1", "set": {"door": {}}}]), option("opt-b", add=[WEST_CABINET])), "should be non-empty")
+    refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"door": {"type": "side-hinged-left"}}}]),
+                                              option("opt-b", add=[WEST_CABINET])), "has no field door")
+
+
+def test_the_no_field_message_has_the_right_article(capsys, house, tmp_path):
+    refused(capsys, house, tmp_path, proposal(option(change=[{"id": "kitchen-stool-1", "set": {"offset": 3}}]), option("opt-b", add=[WEST_CABINET])),
+            "an object has no field offset")
 
 
 def test_a_door_type_can_be_set_on_an_item_with_no_door(capsys, house, tmp_path):
@@ -890,8 +918,7 @@ def test_notes_replace_the_item_notes_and_keep_its_provenance(capsys, house, tmp
 
 def test_a_door_change_with_an_unknown_type_is_refused_by_the_schema(capsys, house, tmp_path):
     ch = [{"id": "kitchen-base-n1", "set": {"door": {"type": "barn"}}}]
-    rc = apply(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])))[0]
-    assert rc == 2
+    refused(capsys, house, tmp_path, proposal(option(change=ch), option("opt-b", add=[WEST_CABINET])), "barn")
 
 
 def test_a_target_that_comes_or_goes_does_not_make_a_finding_new_and_gone():

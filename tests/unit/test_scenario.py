@@ -1016,13 +1016,14 @@ def test_a_branch_that_is_not_a_scenario_branch_ignores_a_scenario_file_of_its_n
     assert err == "" and "merge base with main" in out.splitlines()[0]
 
 
-def test_a_numeric_looking_base_is_read_as_written(repo):
+@pytest.mark.parametrize("base", ["0123456", "1234567"])
+def test_an_unquoted_all_digit_base_is_a_usage_error_that_says_to_quote_it(repo, base):
     git(repo, "checkout", "-q", "-b", "scenario/num")
     (repo / "scenarios").mkdir()
-    (repo / "scenarios/num.yaml").write_text("id: num\nbase: 0123456\n")        # YAML reads this as an octal number
+    (repo / "scenarios/num.yaml").write_text(f"id: num\nbase: {base}\n")        # YAML reads these as numbers (the first as octal)
     with pytest.raises(sc.DataError) as e:
         sc.scenario_base(repo, "scenario/num")
-    assert "base commit '0123456' not found" in str(e.value)
+    assert "base must be a quoted string" in str(e.value) and "\n" not in str(e.value)
 
 
 def test_a_quoted_base_and_a_trailing_comment(repo):
@@ -1078,3 +1079,38 @@ def test_the_drafter_doc_example_applies_cleanly_to_the_sample_house(capsys, hou
     for o in prop["options"]:
         rc, out, err = run(capsys, "apply", house, "--proposal", p, "--option", o["id"], "--dry-run")
         assert rc == 0 and err == "", (o["id"], err)
+
+
+def stray_colon_brief(repo):
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/sc-test.yaml").write_text("id: sc-test\nroom: kitchen\ntitle: t\nbrief: b\nstatus: draft\ndate: 2026-01-12\n"
+                                                   "notes: a machine (class: small)\n")
+
+
+def test_a_brief_with_a_stray_colon_stops_check_and_dry_run_with_a_one_line_yaml_message(capsys, repo, tmp_path):
+    stray_colon_brief(repo)
+    rc, out, err = run(capsys, "check", repo)
+    assert rc == 2 and out == "" and err.count("\n") == 1
+    assert "VAL-YAML" in err and "scenarios/sc-test.yaml" in err, err
+    rc, out, err = apply(capsys, repo, tmp_path, proposal(), "opt-a", "--dry-run")
+    assert rc == 2 and out == "" and err.count("\n") == 1
+    assert "VAL-YAML" in err and "scenarios/sc-test.yaml" in err, err
+
+
+def test_check_ignores_an_invalid_brief_in_the_base_export(capsys, repo, tmp_path):
+    # an old invalid brief on a fixed base commit must not block check (and with it the hook and CI) for good
+    (repo / "scenarios").mkdir()
+    (repo / "scenarios/old.yaml").write_text("id: old\nroom: kitchen\nstatus: maybe\n")      # fails its schema
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "old brief")
+    git(repo, "checkout", "-q", "-b", "scenario/sc-test-a")
+    (repo / "scenarios/old.yaml").unlink()                                                    # the branch drops it, then applies
+    assert apply(capsys, repo, tmp_path, proposal(), "opt-b")[0] == 0
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "apply")
+    rc, out, err = run(capsys, "check", repo)
+    assert err == "" and rc == 1 and "new" in out.splitlines()[0]
+    (repo / "scenarios/old.yaml").write_text("id: old\nroom: kitchen\nstatus: maybe\n")      # invalid on the scenario side: still stops
+    rc, out, err = run(capsys, "check", repo)
+    assert rc == 2 and "scenarios/old.yaml" in err

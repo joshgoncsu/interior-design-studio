@@ -172,7 +172,11 @@ def load_model(root: Path, report: Report) -> list[Doc]:
             errors = sorted(validators[schema_name].iter_errors(data), key=lambda e: list(e.absolute_path))
             for err in errors:
                 loc = "/".join(str(p) for p in err.absolute_path) or "(top)"
-                report.add("ERROR", "VAL-SCHEMA", f"{rel}#{loc}", _short(err.message))
+                msg = _short(err.message)
+                if (kind == "scenario" and list(err.absolute_path) == ["base"]
+                        and isinstance(err.instance, (int, float)) and not isinstance(err.instance, bool)):
+                    msg = "base must be a quoted string (YAML read it as a number)"      # 1234567, or 0123456 read as octal
+                report.add("ERROR", "VAL-SCHEMA", f"{rel}#{loc}", msg)
             if errors:
                 report.add("INFO", "VAL-SKIP", rel, "reference and geometry checks skipped until its schema errors are fixed")
             docs.append(Doc(kind, rel, data, valid=not errors))

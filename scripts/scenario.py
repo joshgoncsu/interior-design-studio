@@ -96,13 +96,15 @@ def scenario_base(model: Path, branch: str) -> tuple[str, str] | None:
         path = model / "scenarios" / f"{name}.yaml"
         if path.is_file():
             try:
-                text = path.read_text(encoding="utf-8")
-                yamlio.load(text)
-            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-                raise DataError(f"scenarios/{name}.yaml: can't read it ({exc.__class__.__name__})") from exc
-            # read as written: YAML would turn a base like 0123456 into an octal number
-            m = re.search(r"^base:[ \t]*(?:\"([^\"]*)\"|'([^']*)'|([^\s#]+))", text, re.M)
-            base = next((g for g in m.groups() if g is not None), "") if m else ""
+                data = yamlio.load(path.read_text(encoding="utf-8"))
+            except yaml.YAMLError as exc:
+                raise DataError(f"scenarios/{name}.yaml: can't read it, VAL-YAML: not valid YAML ({exc.__class__.__name__}); fix the brief") from exc
+            except (OSError, UnicodeDecodeError) as exc:
+                raise DataError(f"scenarios/{name}.yaml: can't read it ({exc.__class__.__name__}); fix the brief") from exc
+            base = data.get("base") if isinstance(data, dict) else None
+            if base is not None and not isinstance(base, str):     # YAML reads 1234567 as a number and 0123456 as octal
+                raise DataError(f"scenarios/{name}.yaml: base must be a quoted string (YAML read it as a number); quote it")
+            base = base or ""
             if base and base not in ("null", "~"):
                 commit = resolve_commit(model, base)
                 if not commit:
@@ -154,8 +156,10 @@ class Snapshot:
     planned: dict[str, set[str]]  # room id -> ids of items carrying src: proposal
 
 
-def validation_errors(model: Path) -> list[str]:
-    return [f.line() for f in validate.validate(model).errors]
+def validation_errors(model: Path, briefs: bool = True) -> list[str]:
+    """The model's validation ERRORs, one line each. `briefs=False` leaves out those under scenarios/: a brief can't
+    change a finding, and an old invalid one on a fixed base commit must not block the check for good."""
+    return [f.line() for f in validate.validate(model).errors if briefs or not f.where.startswith("scenarios/")]
 
 
 def snapshot(model: Path, rooms: list[str] | None = None) -> Snapshot:
@@ -282,7 +286,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory() as t:
         base_dir, desc = resolve_base(model, args.base, Path(t))
         for label, d in (("scenario", model), ("base", base_dir)):
-            errs = validation_errors(d)
+            errs = validation_errors(d, briefs=d is model)
             if errs:
                 raise DataError(f"the {label} model has {len(errs)} validation error(s); first: {errs[0]}")
         scen = snapshot(model, args.room)

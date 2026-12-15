@@ -408,6 +408,20 @@ def test_kit13_fridge_door_swing_follows_its_hinge_side(house):
     assert hits(run(house), "KIT-13", "ERROR")
 
 
+def test_kit13_covers_a_wine_cooler_or_beverage_fridge(house):
+    # the kind a beverage fridge is recorded as: no door data is a SKIP, a long door is checked like any other
+    def cooler(d):
+        f = fx(d, "kitchen-dishwasher")
+        f.update(kind="wine-cooler")
+        f.pop("door")
+    edit_yaml(house / KITCHEN, cooler)
+    (f,) = hits(run(house), "KIT-13")
+    assert f["severity"] == "SKIP" and f["entities"] == ["kitchen-dishwasher"] and "no door data" in f["detail"]
+    edit_yaml(house / KITCHEN, lambda d: fx(d, "kitchen-dishwasher").update(door={"type": "side-hinged-left", "swing_depth": 55}))
+    (f,) = hits(run(house), "KIT-13", "ERROR")
+    assert set(f["entities"]) == {"kitchen-dishwasher", "kitchen-island"}
+
+
 def dw2(**kw):
     item = {"id": "kitchen-dw2", "kind": "dishwasher", "position": [127, 75], "rotation": 90, "width": 24, "depth": 24,
             "height": 34.5, "door": {"type": "drop-down", "swing_depth": 24},

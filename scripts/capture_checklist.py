@@ -63,9 +63,10 @@ PLAIN = {"base-cabinet": "counter", "refrigerator": "fridge", "range": "range", 
          "island": "island", "peninsula": "peninsula"}
 BUILT_IN = {"base-cabinet", "sink", "dishwasher", "range", "refrigerator", "wall-cabinet", "tall-cabinet",
             "pantry", "wall-oven", "cooktop", "wine-cooler", "freezer", "hood", "microwave"}
-APPLIANCE_DOOR_KINDS = {"dishwasher", "range", "wall-oven", "refrigerator", "freezer"}   # KIT-13 reads their `door` block
+APPLIANCE_DOOR_KINDS = {"dishwasher", "range", "wall-oven", "refrigerator", "freezer", "wine-cooler"}   # KIT-13 reads their `door` block
 FACE = {"refrigerator": "the fridge door face (not the handle)", "range": "the oven door face",
-        "dishwasher": "the dishwasher door face", "wall-oven": "the oven door face"}
+        "dishwasher": "the dishwasher door face", "wall-oven": "the oven door face",
+        "wine-cooler": "the cooler door face (not the handle)"}
 
 
 @dataclass
@@ -239,7 +240,7 @@ def of_name(name: str, part: str) -> str:
 
 
 FACE_OF = {"refrigerator": "door face (not the handle)", "range": "oven door face", "dishwasher": "door face",
-           "wall-oven": "oven door face"}   # what a tape reading to an appliance's front is taken to (the checker's FACE, by name)
+           "wall-oven": "oven door face", "wine-cooler": "door face (not the handle)"}   # what a tape reading to an appliance's front is taken to (the checker's FACE, by name)
 
 
 def front_of(fx: dict, name: str) -> str:

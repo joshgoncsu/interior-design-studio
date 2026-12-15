@@ -234,7 +234,7 @@ rules:
     applies: item
     source: NKBA Kitchen Planning Guidelines (older free guide; not yet checked against the 5th edition)
     notes: >
-      Dishwasher, oven or range, and refrigerator doors must not collide when open, with each other, with a
+      Dishwasher, oven or range, refrigerator, freezer and wine-cooler (beverage fridge) doors must not collide when open, with each other, with a
       fixture opposite or beside them, or with an entry door's swing. Uses each appliance's `door` block
       (type, swing_depth). Checked against the bodies first, then (only for clear bodies) the other open door.
       Severity follows the as-built policy (SPEC §8.2): ERROR when a unit is planned or an as-built door reaches

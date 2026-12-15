@@ -378,7 +378,7 @@ The owner asked for it on 2026-12-07, after spotting cabinets that looked crooke
 | KIT-10 | Work triangle | Sum of legs ≤ 26 ft; ★ each leg 4–9 ft; no leg cuts through an island or peninsula by more than 12 in |
 | KIT-11 | Tall towers | No full-height, full-depth unit between two primary work centers (a recessed tall corner unit is fine) |
 | KIT-12 | Seating | 24 in of width per seat, with knee space 18 in deep at a 30 in table, 15 in at a 36 in counter, 12 in at a 42 in counter; behind a seated diner ≥ 32 in where no one walks behind, 36 in where people edge past, 44 in where they walk past |
-| KIT-13 | Door conflicts | Dishwasher, oven and refrigerator doors don't collide when open, with each other or with an entry door |
+| KIT-13 | Door conflicts | Dishwasher, oven, refrigerator, freezer and wine-cooler (beverage fridge) doors don't collide when open, with each other or with an entry door |
 | KIT-14 ★ | Oven landing area | ≥ 15 in next to or above the oven, or ≥ 15 in within 48 in across when the oven doesn't open into a walkway |
 | KIT-15 ★ | Microwave landing area | ≥ 15 in above, below, or next to the handle side of the microwave |
 

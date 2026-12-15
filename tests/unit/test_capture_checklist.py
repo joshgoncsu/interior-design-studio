@@ -165,6 +165,7 @@ def test_a_wine_cooler_with_no_door_data_becomes_a_capture_item(house):
               lambda d: (lambda f: (f.update(kind="wine-cooler"), f.pop("door")))(next(f for f in d["fixtures"] if f["id"] == "kitchen-dishwasher")))
     (it,) = [i for i in _items(house) if i["targets"] == ["kitchen-dishwasher.door"]]
     assert it["rules"] == ["KIT-13"] and "fully open" in it["where"]
+    assert it["what"].startswith("Door of the wine cooler on wall W3") and it["where"].startswith("Wine cooler on wall W3")
 
 
 def test_door_type_without_a_depth_still_asks_and_type_none_does_not(house):

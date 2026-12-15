@@ -422,6 +422,25 @@ def test_kit13_covers_a_wine_cooler_or_beverage_fridge(house):
     assert set(f["entities"]) == {"kitchen-dishwasher", "kitchen-island"}
 
 
+def test_kit13_a_wine_cooler_set_into_the_island_is_nested_and_its_door_is_checked(house):
+    # an undercounter cooler in the island, facing north across the aisle (a proposal records the rotation): the
+    # island isn't hit by it (nested), and its 24 in door meets the dishwasher's open door
+    cooler = {"id": "kitchen-cooler", "kind": "wine-cooler", "position": [60, 66], "rotation": 180, "width": 24,
+              "depth": 24, "height": 34.5, "door": {"type": "side-hinged-left", "swing_depth": 24},
+              "prov": {"src": "proposal", "date": "2026-01-12", "conf": "L"}}
+    edit_yaml(house / KITCHEN, lambda d: d["fixtures"].append(cooler))
+    res = run(house)
+    assert not [f for f in hits(res, "GEOM-01") if "kitchen-cooler" in f["entities"]]
+    found = [f for f in hits(res, "KIT-13") if "kitchen-cooler" in f["entities"]]
+    assert found and all("kitchen-island" not in f["entities"] for f in found)
+    assert any(set(f["entities"]) == {"kitchen-cooler", "kitchen-dishwasher"} for f in found)
+
+
+def test_door_kind_tables_agree():
+    from capture_checklist import APPLIANCE_DOOR_KINDS, FACE, FACE_OF
+    assert set(FACE) == set(FACE_OF) == APPLIANCE_DOOR_KINDS
+
+
 def dw2(**kw):
     item = {"id": "kitchen-dw2", "kind": "dishwasher", "position": [127, 75], "rotation": 90, "width": 24, "depth": 24,
             "height": 34.5, "door": {"type": "drop-down", "swing_depth": 24},

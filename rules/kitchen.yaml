@@ -238,7 +238,7 @@ rules:
       fixture opposite or beside them, or with an entry door's swing. Uses each appliance's `door` block
       (type, swing_depth). Checked against the bodies first, then (only for clear bodies) the other open door.
       Severity follows the as-built policy (SPEC §8.2): ERROR when a unit is planned or an as-built door reaches
-      more than as_built_margin_in; else INFO. Missing door data, or an appliance off the wall with no rotation, is a SKIP.
+      more than as_built_margin_in; else INFO. Missing door data, or an appliance off the wall with no rotation, is a SKIP. A wine cooler set into an island or cabinet is nested in it, like a dishwasher (not an overlap).
     as_built_margin_in: 2
     as_built_margin_in_source: studio
 

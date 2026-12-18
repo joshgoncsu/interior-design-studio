@@ -13,19 +13,27 @@
 </head>
 <body>
 <div class="app">
-  <header class="top">
-    <div class="titles">
-      <p class="eyebrow" id="eyebrow">Loading the house…</p>
-      <h1><button type="button" class="title-btn" id="title" disabled>House viewer</button></h1>
-    </div>
-    <button type="button" class="scenario" disabled title="Proposed layouts arrive in Phase 3"
-            aria-label="Scenario: as-built. Proposed layouts arrive in Phase 3">As-built
-      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-    </button>
-  </header>
+  <div class="head">
+    <header class="top">
+      <div class="titles">
+        <p class="eyebrow" id="eyebrow">Loading the house…</p>
+        <h1><button type="button" class="title-btn" id="title" disabled>House viewer</button></h1>
+      </div>
+      <button type="button" class="scenario" id="scenario-btn" disabled title="No proposed layouts yet"
+              aria-label="Scenario: as-built. No proposed layouts yet"><span id="scenario-label">As-built</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="menu" id="scenario-menu" role="menu" aria-label="Scenario" hidden></div>
+    </header>
+    <p class="banner" id="banner" hidden></p>
+  </div>
 
   <main>
     <section class="view" id="view-plan" aria-label="Plan">
+      <div class="flagbar" id="flagbar" hidden>
+        <span id="flag-text"></span>
+        <button type="button" class="chip" id="flag-clear">Clear</button>
+      </div>
       <div class="toolbar" role="toolbar" aria-label="Plan layers">
         <div class="seg" role="group" aria-label="Color the plan by">
           <button type="button" class="chip" data-mode="zones" aria-pressed="true">Zones</button>
@@ -65,6 +73,10 @@
       <p class="hint">Drag to orbit · pinch to zoom · tap anything for details</p>
     </section>
 
+    <section class="view" id="view-review" aria-label="Review: rules findings" hidden>
+      <div id="review"></div>
+    </section>
+
     <section class="view" id="view-capture" aria-label="Capture checklist" hidden>
       <div id="capture"></div>
     </section>
@@ -77,8 +89,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 3.5 7v10l8.5 4.5 8.5-4.5V7z"/><path d="m3.5 7 8.5 4.5L20.5 7M12 11.5v10"/></svg>3D</a>
     <a href="#capture" data-tab="capture">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5 2.5-2.5M3.5 18l1.5 1.5 2.5-2.5"/></svg>Capture<span class="badge" id="capture-badge" hidden></span></a>
-    <span class="off" aria-disabled="true" title="Arrives in Phase 3">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6v3H9z"/><path d="M15 5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3"/><path d="m9 14 2 2 4-4"/></svg>Review<small>Phase 3</small></span>
+    <a href="#review" data-tab="review">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6v3H9z"/><path d="M15 5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3"/><path d="m9 14 2 2 4-4"/></svg>Review<span class="badge" id="review-badge" hidden></span></a>
   </nav>
 </div>
 

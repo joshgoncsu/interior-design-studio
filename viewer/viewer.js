@@ -438,11 +438,14 @@ function openSheet(id) {
     }
   }
   if (type === 'zone') links.push(`<button type="button" class="cta alt" data-open="${esc(room.id)}">Whole room: ceiling, area, checklist</button>`);
+  const fbId = type === 'item' && obj.plan && scenario() ? `${scenario().id}/${obj.id}` : null;
+  if (fbId && fbTarget(fbId)) body += `<div class="fb compact" data-fb="${esc(fbId)}"></div>`;
   if (links.length) body += `<div class="links">${links.join('')}</div>`;
   body += `<p class="note">ID for chat: <span class="num">${esc(id)}</span></p>`;
   $('#sheet-title').textContent = title;
   $('#sheet-sub').textContent = sub;
   $('#sheet-body').innerHTML = body;
+  refreshFb();
   if ($('#sheet').hidden) returnFocus = document.activeElement;
   $('#sheet').hidden = false;
   $('#sheet-close').focus({preventScroll: true});
@@ -526,6 +529,131 @@ function flashItem() {
 }
 
 // ------------------------------------------------------------------ review (rules findings)
+// ------------------------------------------------------------------ feedback (SPEC §7.2, §7.3)
+// One document per target in the page's database, collection `feedback`. Nothing is written on load, only on Save.
+const CHIPS = (SNAP.feedback && SNAP.feedback.chips) || [];
+const fb = {db: null, state: 'wait', saved: new Map(), draft: new Map(), saving: new Set()};   // state: wait | ready | off
+const FB_ICON = {
+  up: '<path d="M3 10h4v10H3z"/><path d="m7 10 4-7c1.6 0 2.6 1.1 2.3 2.7L12.6 9H19a2 2 0 0 1 2 2.4l-1.3 6.8A2 2 0 0 1 17.7 20H7"/>',
+  down: '<g transform="translate(0 24) scale(1 -1)"><path d="M3 10h4v10H3z"/><path d="m7 10 4-7c1.6 0 2.6 1.1 2.3 2.7L12.6 9H19a2 2 0 0 1 2 2.4l-1.3 6.8A2 2 0 0 1 17.7 20H7"/></g>'};
+const fbDocId = (id) => id.replace(/\//g, '__');
+const pad2 = (n) => String(n).padStart(2, '0');
+const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+function shortDate(d) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || '');
+  if (!m) return '';
+  return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}${Number(m[1]) === new Date().getFullYear() ? '' : `, ${m[1]}`}`;
+}
+function fbTarget(id) {
+  for (const sc of SCENARIOS) { const t = (sc.targets || []).find((x) => x.id === id); if (t) return {t, sc}; }
+  return null;
+}
+const chipsFor = (verdict) => new Set(CHIPS.filter((c) => c.verdict === verdict).map((c) => c.id));
+function fbClean(d) {          // a stored document is untrusted text: keep only what we know how to show
+  if (!d || typeof d !== 'object' || (d.verdict !== 'up' && d.verdict !== 'down')) return null;
+  const ok = chipsFor(d.verdict);
+  return {verdict: d.verdict, chips: (Array.isArray(d.chips) ? d.chips : []).filter((c) => ok.has(c)),
+    note: typeof d.note === 'string' ? d.note : '', date: typeof d.date === 'string' ? d.date : ''};
+}
+function fbDraft(id) {
+  if (!fb.draft.has(id)) { const s = fb.saved.get(id); fb.draft.set(id, s ? {verdict: s.verdict, chips: [...s.chips], note: s.note} : {verdict: null, chips: [], note: ''}); }
+  return fb.draft.get(id);
+}
+function fbDirty(id) {
+  const d = fbDraft(id), s = fb.saved.get(id);
+  if (!d.verdict) return false;
+  if (!s) return true;
+  return d.verdict !== s.verdict || [...d.chips].sort().join() !== [...s.chips].sort().join() || d.note.trim() !== s.note.trim();
+}
+function fbStatus(id) {
+  if (fb.state === 'wait') return 'Getting feedback ready…';
+  if (fb.state === 'off') return 'Feedback can’t be saved here';
+  if (fb.saving.has(id)) return 'Saving…';
+  const s = fb.saved.get(id);
+  if (s && fbDirty(id)) return 'Not saved yet';
+  return s ? `Saved ${shortDate(s.date)}`.trim() : '';
+}
+function fbInner(id) {
+  const info = fbTarget(id);
+  if (!info) return '';
+  const d = fbDraft(id), off = fb.state !== 'ready', lock = off || fb.saving.has(id) ? ' disabled' : '';
+  const thumb = (v, label) => `<button type="button" class="fb-thumb ${v}" data-key="v-${v}" data-v="${v}" aria-pressed="${d.verdict === v}"${lock}>` +
+    `<svg viewBox="0 0 24 24" aria-hidden="true">${FB_ICON[v]}</svg>${label}</button>`;
+  let html = `<h3>${info.t.kind === 'scenario' ? 'What do you think of this proposal?' : 'What do you think of this item?'}</h3>` +
+    `<div class="fb-thumbs" role="group" aria-label="Your verdict">${thumb('up', 'Thumbs up')}${thumb('down', 'Thumbs down')}</div>`;
+  if (d.verdict) {
+    html += `<div class="fb-chips" role="group" aria-label="Why? Optional">` + CHIPS.filter((c) => c.verdict === d.verdict).map((c) =>
+      `<button type="button" class="chip" data-key="c-${esc(c.id)}" data-chip="${esc(c.id)}" aria-pressed="${d.chips.includes(c.id)}"${lock}>${esc(c.label)}</button>`).join('') + '</div>' +
+      `<label class="fb-note"><span>Note (optional)</span><input type="text" data-key="note" maxlength="280" enterkeyhint="done" value="${esc(d.note)}"${lock}></label>`;
+  }
+  const status = fbStatus(id);
+  return html + `<div class="fb-foot"><button type="button" class="cta fb-save" data-key="save" data-save${lock || !fbDirty(id) ? ' disabled' : ''}>Save</button>` +
+    `<span class="fb-status" role="status">${esc(status)}</span></div>`;
+}
+function renderFb(el) {
+  const key = el.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : null;
+  el.innerHTML = fbInner(el.getAttribute('data-fb'));
+  const again = key && $(`[data-key="${key}"]`, el);
+  if (again && !again.disabled) { again.focus({preventScroll: true}); if (again.type === 'text') again.setSelectionRange(again.value.length, again.value.length); }
+}
+const refreshFb = () => $$('.fb').forEach(renderFb);
+function syncFb(el) {          // typing in the note: update Save and the status without rebuilding the field
+  const id = el.getAttribute('data-fb');
+  $('.fb-save', el).disabled = fb.state !== 'ready' || fb.saving.has(id) || !fbDirty(id);
+  $('.fb-status', el).textContent = fbStatus(id);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.fb button');
+  if (!b || b.disabled) return;
+  const el = b.closest('.fb'), id = el.getAttribute('data-fb'), d = fbDraft(id);
+  if (b.hasAttribute('data-save')) { fbSave(id); return; }
+  if (b.hasAttribute('data-v')) {
+    const v = b.getAttribute('data-v');
+    if (d.verdict !== v) { d.verdict = v; const ok = chipsFor(v); d.chips = d.chips.filter((c) => ok.has(c)); }
+  } else if (b.hasAttribute('data-chip')) {
+    const c = b.getAttribute('data-chip');
+    d.chips = d.chips.includes(c) ? d.chips.filter((x) => x !== c) : [...d.chips, c];
+  }
+  renderFb(el);
+});
+document.addEventListener('input', (e) => {
+  if (!e.target.matches('.fb input')) return;
+  const el = e.target.closest('.fb');
+  fbDraft(el.getAttribute('data-fb')).note = e.target.value;
+  syncFb(el);
+});
+async function fbSave(id) {
+  const info = fbTarget(id), d = fbDraft(id);
+  if (!info || fb.state !== 'ready' || fb.saving.has(id) || !fbDirty(id)) return;   // one write at a time per document
+  const {t, sc} = info;
+  const room = t.kind === 'item' ? (sc.rooms.find((r) => r.items.some((i) => i.id === t.item)) || {room: sc.room}).room : sc.room;
+  const row = {target: t.id, target_kind: t.kind, verdict: d.verdict, chips: CHIPS.filter((c) => d.chips.includes(c.id)).map((c) => c.id),
+    scenario: sc.id, option: sc.option, room, date: localDate(), updated: new Date().toISOString()};
+  if (d.note.trim()) row.note = d.note.trim();
+  fb.saving.add(id); refreshFb();
+  try {
+    await fb.db.doc('feedback/' + fbDocId(id)).set(row);
+    fb.saved.set(id, fbClean(row));
+    fb.draft.delete(id);
+  } catch (err) { fb.state = 'off'; }
+  fb.saving.delete(id); refreshFb();
+}
+async function fbStart() {
+  if (!window.claude || typeof window.claude.use !== 'function') { fb.state = 'off'; refreshFb(); return; }
+  const timer = setTimeout(() => { if (fb.state === 'wait') { fb.state = 'off'; refreshFb(); } }, 10000);
+  try {
+    const db = await window.claude.use('db');
+    if (!db) { fb.state = 'off'; return; }
+    const snap = await db.collection('feedback').get();
+    for (const doc of snap.docs || []) {
+      const data = doc.exists ? doc.data() : null, row = fbClean(data);
+      if (row && typeof data.target === 'string') fb.saved.set(data.target, row);
+    }
+    fb.db = db; fb.state = 'ready';
+  } catch (err) { fb.state = 'off'; }
+  finally { clearTimeout(timer); refreshFb(); }
+}
+
 let reviewRows = [];
 function renderReview() {
   const sc = scenario();
@@ -556,9 +684,10 @@ function renderReview() {
   }).join('');
   const gone = rows.map((r, i) => [r, i]).filter(([r]) => r.mark === 'gone');
   const goneHtml = gone.length ? `<details class="group GONE" open><summary>Gone in this proposal <span class="n">${gone.length}</span></summary><ul>${gone.map(([r, i]) => rowHtml(r, i)).join('')}</ul></details>` : '';
-  $('#review').innerHTML = `<div class="rev-head"><h2>${sc ? `Proposed: ${esc(scnLabel(sc))}` : 'House as built'}</h2>` +
+  $('#review').innerHTML = (sc ? `<div class="fb" data-fb="${esc(sc.id)}"></div>` : '') + `<div class="rev-head"><h2>${sc ? `Proposed: ${esc(scnLabel(sc))}` : 'House as built'}</h2>` +
     `<p class="note">Rule findings for ${sc ? 'this proposal, which is not built' : 'the model as it stands'}. Tap one to see it on the plan.</p>${head}</div>` +
     (groups || goneHtml ? groups + goneHtml : '<p class="empty">No findings.</p>');
+  refreshFb();
   const n = findings().filter((f) => f.severity === 'ERROR' || f.severity === 'WARN').length;
   const badge = $('#review-badge');
   badge.hidden = !n; badge.textContent = n;
@@ -826,4 +955,5 @@ renderLegend();
 renderCapture();
 renderReview();
 route();
+fbStart();
 }

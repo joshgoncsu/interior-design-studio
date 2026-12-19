@@ -337,6 +337,10 @@
             "additionalProperties": false
           }
         },
+        "corner_warnings": {
+          "description": "Why a countertop-only corner leaves the square cabinet corner standing out (the same line as the validator's VAL-CORNER-OVERHANG).",
+          "type": "array", "items": { "type": "string" }
+        },
         "z0": { "type": "number" },
         "z1": { "type": "number" },
         "height_known": { "type": "boolean" },

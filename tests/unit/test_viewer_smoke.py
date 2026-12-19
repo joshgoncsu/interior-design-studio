@@ -546,3 +546,178 @@ def test_3d_draws_the_cut_countertop_translucent_ghost_and_keeps_picking(three_b
     mats = page.evaluate("three.picks.filter((m) => m.userData.id === 'kitchen-island').map((m) => m.material === three.mats.get('sel'))")
     assert mats == [True, True]
     assert errors == []
+
+
+# --------------------------------------------------------------------------- whole-unit corners, the stands-out line, crowded plans
+
+BOX_PROPOSAL = copy.deepcopy(SCENARIO_PROPOSAL)
+BOX_PROPOSAL["options"][0]["patch"]["change"][0]["set"]["corners"] = {"front-left": {"clip": 6}}
+BOX_PROPOSAL["options"][0]["patch"]["change"][0]["set"]["corner_scope"] = "box"
+
+
+@pytest.fixture(scope="module")
+def box_url(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("box-viewer")
+    scen = make_scenario(tmp / "scen", BOX_PROPOSAL)
+    out = tmp / "viewer.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(scen)]) == 0
+    return out
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_whole_unit_corner_is_listed_without_the_square_cabinet_note(browser, box_url, corner_url, scheme):
+    page, errors = open_page(browser, box_url.as_uri(), scheme=scheme)
+    enter_scenario(page)
+    assert page.get_attribute("#plan path.it[data-id='kitchen-island']", "d").count("L") == 4        # one cut: five points
+    tap_center(page, "#plan path.it[data-id='kitchen-island']")
+    body = page.locator("#sheet-body").inner_text()
+    assert "Front-left corner: 6 in angled cut" in body and "whole unit" in body
+    assert "stays square" not in body and "stands out" not in body
+    page.click("#sheet-close")
+    # a countertop-only cut with no overhang says the cabinet corner stands out
+    page2, errors2 = open_page(browser, corner_url.as_uri(), scheme=scheme)
+    enter_scenario(page2)
+    tap_center(page2, "#plan path.it[data-id='kitchen-island']")
+    body = page2.locator("#sheet-body").inner_text()
+    assert "stays square" in body and "stands out past the 6 in cut" in body and "corner_scope: box" in body
+    assert errors == [] and errors2 == []
+
+
+def test_3d_cuts_the_whole_cabinet_for_a_box_scope(three_browser, box_url, tmp_path):
+    marker = "const three = {started: false, ready: false, needs: true};"
+    f = tmp_path / "v.html"
+    f.write_text(box_url.read_text().replace(marker, marker + " window.three = three;"))
+    page, errors = open_page(three_browser, f.as_uri(), route=local_three)
+    enter_scenario(page)
+    page.click("a[data-tab='3d']")
+    page.wait_for_function("window.three && window.three.ready", timeout=20000)
+    page.wait_for_timeout(500)
+    info = page.evaluate("""() => three.picks.filter((m) => m.userData.id === 'kitchen-island').map((m) => {
+      m.geometry.computeBoundingBox(); return {slab: !!m.userData.slab, h: m.geometry.boundingBox.getSize(new three.T.Vector3()).y,
+                                              verts: m.geometry.attributes.position.count}; })""")
+    assert len(info) == 1 and not info[0]["slab"] and info[0]["h"] == pytest.approx(36)       # one body, cut through its full height
+    plain = page.evaluate("three.picks.find((m) => m.userData.id === 'kitchen-base-w1').geometry.attributes.position.count")
+    assert info[0]["verts"] > plain
+    assert errors == []
+
+
+def test_a_removed_cut_countertop_keeps_its_faint_edges_in_3d(three_browser, tmp_path):
+    prop = copy.deepcopy(SCENARIO_PROPOSAL)
+    scen_base = tmp_path / "base"
+    shutil.copytree(SAMPLE, scen_base)
+    from conftest import edit_yaml
+    edit_yaml(scen_base / "rooms/kitchen.yaml", lambda d: next(f for f in d["fixtures"] if f["id"] == "kitchen-base-e1").update(corners={"front-left": {"clip": 3}}))
+    scen = make_scenario(tmp_path / "scen", prop)          # removes kitchen-base-e1 from the plain sample; build the snapshot against the edited base
+    snap = bv.build_snapshot(scen_base, "2026-01-12", scenarios=[scen])
+    ghost = snap["scenarios"][0]["rooms"][0]["removed"][0]
+    assert ghost["id"] == "kitchen-base-e1" and "outline" in ghost
+    out = tmp_path / "v.html"
+    marker = "const three = {started: false, ready: false, needs: true};"
+    out.write_text(bv.render(snap).replace(marker, marker + " window.three = three;"))
+    page, errors = open_page(three_browser, out.as_uri(), route=local_three)
+    enter_scenario(page)
+    page.click("a[data-tab='3d']")
+    page.wait_for_function("window.three && window.three.ready", timeout=20000)
+    page.wait_for_timeout(500)
+    edges = page.evaluate("""() => three.picks.filter((m) => m.userData.id === 'kitchen-base-e1').map((m) => {
+      const l = m.children.find((c) => c.isLineSegments); return {slab: !!m.userData.slab, transparent: l.material.transparent, opacity: l.material.opacity}; })""")
+    assert len(edges) == 2 and all(e["transparent"] and e["opacity"] < 0.7 for e in edges)      # body and slab alike
+    assert errors == []
+
+
+def crosses(seg, box):
+    """Does the segment pass through the box (sampled finely: a leader is a few dozen pixels)?"""
+    (x0, y0), (x1, y1) = seg
+    return any(box[0] + 1 < x0 + (x1 - x0) * t / 40 < box[2] - 1 and box[1] + 1 < y0 + (y1 - y0) * t / 40 < box[3] - 1 for t in range(41))
+
+
+CROWD = copy.deepcopy(SCENARIO_PROPOSAL)
+CROWD["options"][0]["patch"] = {
+    "add": [{"list": "fixtures", "id": f"kitchen-base-new{i}", "kind": "base-cabinet", "position": pos, "rotation": 0, "width": 24, "depth": 24, "height": 36}
+            for i, pos in enumerate(([60, 100], [100, 100], [30, 60], [130, 40]))],
+    "remove": ["kitchen-base-n1", "kitchen-sink", "kitchen-dishwasher", "kitchen-base-n2", "kitchen-base-e1", "kitchen-base-e2", "kitchen-stool-1", "kitchen-stool-2"],
+    "change": [{"id": "kitchen-island", "set": {"position": [72, 54]}}],
+}
+
+CROWD_RECTS = """() => {
+  const rect = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; };
+  const id = (e) => e.getAttribute('data-id');
+  return {ghostLabels: [...document.querySelectorAll('#plan .ghostlab')].map((e) => ({id: id(e), r: rect(e)})),
+          ghosts: Object.fromEntries([...document.querySelectorAll('#plan path.it.ghost')].map((e) => [id(e), rect(e)])),
+          leaders: [...document.querySelectorAll('#plan .ghostlead')].map((e) => ({a: [+e.getAttribute('x1'), +e.getAttribute('y1')], b: [+e.getAttribute('x2'), +e.getAttribute('y2')]})),
+          labs: [...document.querySelectorAll('#plan .lab')].map(rect),
+          planned: [...document.querySelectorAll('#plan path.it.planned')].map(rect),
+          walls: [...document.querySelectorAll('#plan line.wall')].map(rect),
+          svg: rect(document.querySelector('#plan'))};
+}"""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_in_a_crowded_room_every_removed_label_finds_clear_space(browser, tmp_path, scheme):
+    scen = make_scenario(tmp_path / "scen", CROWD)
+    out = tmp_path / "v.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(scen)]) == 0
+    page, errors = open_page(browser, out.as_uri(), scheme=scheme)
+    enter_scenario(page)
+    got = page.evaluate(CROWD_RECTS)
+    labels = got["ghostLabels"]
+    assert len(labels) == 8 and len(got["planned"]) == 5
+    svg = got["svg"]
+    for i, g in enumerate(labels):
+        r = g["r"]
+        assert r[0] >= svg[0] and r[2] <= svg[2] and r[1] >= svg[1] and r[3] <= svg[3], g["id"]
+        assert not any(overlap(r, o["r"]) for o in labels[i + 1:]), f"{g['id']} overlaps another ghost label"
+        assert not any(overlap(r, lab) for lab in got["labs"]), f"{g['id']} overlaps an item label"
+        assert not any(overlap(r, p) for p in got["planned"]), f"{g['id']} sits on a planned item"
+        assert not any(overlap(r, w) for w in got["walls"]), f"{g['id']} sits on a wall line"
+        gb = got["ghosts"][g["id"]]
+        gap = max(gb[0] - r[2], r[0] - gb[2], gb[1] - r[3], r[1] - gb[3])
+        if gap > 8:                                                    # far from its ghost: a leader line must reach back to it
+            assert any(gb[0] - 1 <= l["a"][0] + svg[0] <= gb[2] + 1 and gb[1] - 1 <= l["a"][1] + svg[1] <= gb[3] + 1
+                       for l in got["leaders"]), f"{g['id']} is far from its ghost and has no leader"
+    for lead in got["leaders"]:                                        # and no leader runs through a planned item
+        seg = [(lead["a"][0] + svg[0], lead["a"][1] + svg[1]), (lead["b"][0] + svg[0], lead["b"][1] + svg[1])]
+        assert not any(crosses(seg, p) for p in got["planned"]), "a leader line runs through a planned item"
+    assert errors == []
+
+
+ROOMY = copy.deepcopy(SCENARIO_PROPOSAL)
+ROOMY["options"][0]["patch"] = {"add": [], "remove": ["kitchen-stool-1"], "change": []}
+
+
+def test_with_room_to_spare_a_removed_label_stays_close_over_bare_floor(browser, tmp_path):
+    """One small ghost in open floor: the label goes where it covers no item, inside the room, close to the ghost."""
+    scen = make_scenario(tmp_path / "scen", ROOMY)
+    out = tmp_path / "v.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(scen)]) == 0
+    page, errors = open_page(browser, out.as_uri())
+    enter_scenario(page)
+    got = page.evaluate(CROWD_RECTS)
+    bodies = page.evaluate("[...document.querySelectorAll('#plan path.it:not(.ghost)')].map(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })")
+    [label] = got["ghostLabels"]
+    r, gb = label["r"], got["ghosts"]["kitchen-stool-1"]
+    walls = got["walls"]
+    floor = [min(w[0] for w in walls), min(w[1] for w in walls), max(w[2] for w in walls), max(w[3] for w in walls)]
+    assert not any(overlap(r, b) for b in bodies), "the label covers an item"
+    assert r[0] >= floor[0] and r[2] <= floor[2] and r[1] >= floor[1] and r[3] <= floor[3], "the label left the floor"
+    assert max(gb[0] - r[2], r[0] - gb[2], gb[1] - r[3], r[1] - gb[3]) <= 30, "the label is far from its ghost"
+    assert errors == []
+
+
+@pytest.mark.parametrize("gone", ["kitchen-range", "kitchen-island"])
+def test_a_removed_label_covers_no_item_when_a_clear_spot_exists(browser, tmp_path, gone):
+    """Where the nearest spot would cover an item but a clear one is a little further, the clear one wins (and, among
+    equal spots, the nearest)."""
+    prop = copy.deepcopy(SCENARIO_PROPOSAL)
+    prop["options"][0]["patch"] = {"add": [], "remove": [gone], "change": []}
+    scen = make_scenario(tmp_path / "scen", prop)
+    out = tmp_path / "v.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(scen)]) == 0
+    page, errors = open_page(browser, out.as_uri())
+    enter_scenario(page)
+    got = page.evaluate(CROWD_RECTS)
+    bodies = page.evaluate("[...document.querySelectorAll('#plan path.it:not(.ghost)')].map(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })")
+    [label] = got["ghostLabels"]
+    assert not any(overlap(label["r"], b) for b in bodies), "the label covers an item"
+    assert not any(overlap(label["r"], lab) for lab in got["labs"])
+    assert errors == []

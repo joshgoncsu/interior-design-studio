@@ -373,7 +373,7 @@ def check_references(docs: list[Doc], ids: dict[str, Entity], report: Report) ->
                                "(the opening's `swing` block or the fixture's `door` block)")
                     continue
                 field_name, _, side = field_name.partition(".")
-                if field_name == "corners":
+                if field_name in ("corners", "corner_scope"):
                     report.add("ERROR", "VAL-TARGET", where,
                                f"'{target}' is a shape, not a measurement: record corners in the room file's fixture `corners` block")
                 elif field_name == "overhang" and not side:
@@ -450,8 +450,11 @@ def check_room_geometry(doc: Doc, tolerance: float, report: Report) -> dict[str,
             report.add("WARN", "VAL-OPEN", f"{doc.path}#openings[{i}]", f"'{op['id']}' head {head:g} is above the ceiling {ceiling:g}")
 
     for i, fx in enumerate(d.get("fixtures", [])):
-        for problem_text in corner_shapes.corner_problems(fx):
+        for problem_text in corner_shapes.corner_problems(fx) + corner_shapes.scope_problems(fx):
             report.add("ERROR", "VAL-CORNER", f"{doc.path}#fixtures[{i}]", f"'{fx['id']}' corners: {problem_text}")
+        if fx.get("corners") and not problem and not corner_shapes.corner_problems(fx):
+            for _, line in corner_shapes.standouts(fx, {w["id"]: w for w in walls}, Polygon(poly)):
+                report.add("WARN", "VAL-CORNER-OVERHANG", f"{doc.path}#fixtures[{i}]", f"'{fx['id']}': {line}")
         if fx.get("wall") not in wall_len or "offset" not in fx:
             continue
         L = wall_len[fx["wall"]]

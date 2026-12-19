@@ -220,10 +220,13 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
             if cls == "fixture":
                 cut = corner_shapes.outline(it, walls_by_id, room_poly)
                 if cut:
-                    scope = corner_shapes.scope_of(it["kind"])
+                    scope = corner_shapes.scope_of(it)
                     item["outline"] = cut           # the shaped outline; `footprint` stays the rectangle
                     item["corners"] = [{"corner": name, "shape": shape_name, "size": r2(size), "scope": scope}
                                        for name, (shape_name, size) in corner_shapes.corner_specs(it).items()]
+                    warns = [line for _, line in corner_shapes.standouts(it, walls_by_id, room_poly)]
+                    if warns:
+                        item["corner_warnings"] = warns
             out["items"].append(item)
     return out
 

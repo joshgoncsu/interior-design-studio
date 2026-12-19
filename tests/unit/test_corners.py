@@ -251,3 +251,89 @@ def test_objects_take_no_corners_in_a_change(capsys, house, tmp_path):
     ch = [{"id": "kitchen-stool-1", "set": {"corners": {"front-left": {"clip": 2}}}}]
     assert apply_prop(house, tmp_path, prop(ch), capsys) == 2
     assert (house / "rooms/kitchen.yaml").read_bytes() == before
+
+
+# --------------------------------------------------------------------------- corner_scope and the stands-out warning
+
+def test_corner_scope_overrides_the_kind_default():
+    assert cs.scope_of({"kind": "base-cabinet"}) == "top"
+    assert cs.scope_of({"kind": "base-cabinet", "corner_scope": "box"}) == "box"
+    assert cs.scope_of({"kind": "refrigerator"}) == "box"
+    assert cs.scope_of({"kind": "island", "corner_scope": "top"}) == "top"
+
+
+def test_scope_problems():
+    ok = {"kind": "base-cabinet", "corners": {"front-left": {"clip": 3}}}
+    assert cs.scope_problems({**ok, "corner_scope": "box"}) == []
+    assert any("not a refrigerator" in p for p in cs.scope_problems({"kind": "refrigerator", "corners": ok["corners"], "corner_scope": "top"}))
+    assert any("no corners" in p for p in cs.scope_problems({"kind": "base-cabinet", "corner_scope": "box"}))
+
+
+@pytest.mark.parametrize("wall, front, left", [("w-s", "n", "e"), ("w-e", "w", "n"), ("w-n", "s", "w"), ("w-w", "e", "s")])
+def test_the_sides_of_a_corner_are_found_in_compass_terms(wall, front, left):
+    """Facing a wall from the room your left hand points one way (south wall: east); the front side is the opposite compass side."""
+    base = {"id": "f", "kind": "base-cabinet", "wall": wall, "offset": 10, "width": 40, "depth": 24, "corners": {"front-left": {"clip": 3}}}
+    flagged = lambda ovh: [n for n, _ in cs.standouts({**base, "overhang": ovh}, WALLS, ROOM)]       # noqa: E731
+    other = next(c for c in "nesw" if c not in (front, left))
+    assert flagged({}) == ["front-left"]
+    assert flagged({front: 3}) == [] and flagged({left: 3}) == []          # either of the corner's own two sides is enough
+    assert flagged({other: 9}) == ["front-left"]                            # another side's overhang doesn't help
+    assert flagged({front: 2, left: 2.9}) == ["front-left"]                 # both short
+
+
+def test_a_standout_needs_both_sides_to_be_short():
+    fx = {"id": "i", "kind": "island", "position": [60, 50], "rotation": 0, "width": 40, "depth": 20, "corners": {"front-right": {"radius": 5}}}
+    assert [n for n, _ in cs.standouts(fx, WALLS, ROOM)] == ["front-right"]               # no overhang at all
+    assert cs.standouts({**fx, "overhang": {"s": measured(5)}}, WALLS, ROOM) == []         # front is south at rotation 0
+    assert cs.standouts({**fx, "overhang": {"e": 5}}, WALLS, ROOM) == []                  # right is east
+    assert cs.standouts({**fx, "overhang": {"n": 12, "w": 12}}, WALLS, ROOM) != []          # the back and left sides don't help this corner
+    assert cs.standouts({**fx, "corner_scope": "box"}, WALLS, ROOM) == []                  # a whole-unit cut leaves nothing standing out
+    line = cs.standouts(fx, WALLS, ROOM)[0][1]
+    assert "Front-right corner" in line and "stands out past the 5 in rounding" in line and "corner_scope: box" in line
+
+
+def test_a_box_scope_on_a_counter_kind_validates_and_reaches_the_snapshot(house):
+    kitchen_edit(house, lambda f: f.update(corners={"front-left": {"clip": 6}}, corner_scope="box"))
+    rep = validate(house)
+    assert rep.errors == [] and "VAL-CORNER-OVERHANG" not in rep.codes("WARN")
+    isl = snapshot_items(house)[0]["kitchen-island"]
+    assert {c["scope"] for c in isl["corners"]} == {"box"} and "corner_warnings" not in isl
+
+
+def test_the_validator_warns_when_the_cabinet_corner_stands_out(house):
+    kitchen_edit(house, lambda f: f.update(corners={"front-left": {"clip": 6}}))
+    rep = validate(house)
+    assert rep.errors == [] and "VAL-CORNER-OVERHANG" in rep.codes("WARN")
+    warn = next(f for f in rep.warnings if f.code == "VAL-CORNER-OVERHANG")
+    isl = snapshot_items(house)[0]["kitchen-island"]
+    assert warn.line().endswith(isl["corner_warnings"][0])                        # the panel shows the validator's line
+    kitchen_edit(house, lambda f: f.update(overhang={"s": 6}))                               # front-left is south and west at rotation 0
+    assert "VAL-CORNER-OVERHANG" not in validate(house).codes("WARN")
+    assert "corner_warnings" not in snapshot_items(house)[0]["kitchen-island"]
+
+
+@pytest.mark.parametrize("edit", [lambda f: f.update(corner_scope="inside"), lambda f: f.update(corner_scope="box")])
+def test_corner_scope_needs_corners_and_a_known_value(house, edit):
+    kitchen_edit(house, edit)
+    assert {"VAL-SCHEMA", "VAL-CORNER"} & set(validate(house).codes("ERROR"))
+
+
+def test_a_top_scope_is_refused_on_an_appliance(house):
+    edit_yaml(house / "rooms/kitchen.yaml", lambda d: next(f for f in d["fixtures"] if f["kind"] == "refrigerator").update(
+        corners={"front-left": {"clip": 2}}, corner_scope="top"))
+    assert "VAL-CORNER" in validate(house).codes("ERROR")
+
+
+def test_corner_scope_in_a_scenario_change_and_add(capsys, house, tmp_path):
+    ch = [{"id": "kitchen-island", "set": {"corners": {"front-left": {"clip": 4}}, "corner_scope": "box"}}]
+    assert apply_prop(house, tmp_path, prop(ch), capsys) == 0
+    assert island(house)["corner_scope"] == "box"
+    house2 = house.parent / "h2"
+    import shutil
+    shutil.copytree(SAMPLE, house2)
+    cab = {"list": "fixtures", "id": "kitchen-base-w1", "kind": "base-cabinet", "wall": "kitchen-w4", "offset": 60, "width": 24, "depth": 24,
+           "height": 36, "corners": {"front-right": {"clip": 3}}, "corner_scope": "box"}
+    assert apply_prop(house2, tmp_path, prop(add=[cab]), capsys) == 0
+    assert next(f for f in yamlio.load(house2 / "rooms/kitchen.yaml")["fixtures"] if f["id"] == "kitchen-base-w1")["corner_scope"] == "box"
+    bad = [{"id": "kitchen-island", "set": {"corner_scope": "middle"}}]
+    assert list(sc.proposal_validator().iter_errors(prop(bad))) != []

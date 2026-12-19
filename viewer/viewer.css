@@ -143,6 +143,7 @@ main{position:relative;overflow:hidden}
 .rows{display:flex;flex-direction:column;gap:6px;font-size:14px}
 .rows div{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .note{margin:0;font-size:13px;color:var(--muted)}
+.note.x{color:var(--t-L)}
 .cta{display:flex;align-items:center;justify-content:center;min-height:46px;border-radius:12px;background:var(--ink);color:var(--bg);
   font-size:15px;font-weight:600;text-decoration:none;padding:0 14px;text-align:center}
 

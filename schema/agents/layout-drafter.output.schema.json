@@ -252,6 +252,9 @@
         "corners": {
           "$ref": "../room.schema.json#/$defs/fixture/properties/corners"
         },
+        "corner_scope": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/corner_scope"
+        },
         "zone": {
           "$ref": "../room.schema.json#/$defs/fixture/properties/zone"
         },
@@ -387,6 +390,9 @@
                   "minimum": 0
                 }
               }
+            },
+            "corner_scope": {
+              "$ref": "../room.schema.json#/$defs/fixture/properties/corner_scope"
             },
             "corners": {
               "description": "Merged corner by corner: a corner not named keeps its shape; a named corner is replaced whole (clip or radius, in inches).",

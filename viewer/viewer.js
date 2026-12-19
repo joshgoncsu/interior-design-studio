@@ -180,33 +180,28 @@ function drawPlan() {
       for (const z of r.zones) out.push(`<path class="zline" d="${path(z.polygon)}"/>`);
     } else out.push(`<path class="zone z-other" data-id="${esc(r.id)}" data-v="${esc(r.id)}" d="${path(r.outline)}"/>`);
   }
+  // Ghost labels are placed once for the whole floor, so a label can't land on the next room's wall, label or dimension.
+  const taken = [];   // boxes a label must keep off: item labels, walls, wall-length strings, labels already placed: [x0, y0, x1, y1]
+  const bodies = [], planned = [];   // each item's screen box; the planned ones also stop a leader line
+  const ghostOut = new Map();
+  const hit = (a, c) => Math.max(0, Math.min(a[2], c[2]) - Math.max(a[0], c[0])) * Math.max(0, Math.min(a[3], c[3]) - Math.max(a[1], c[1]));
+  const boxOf = (it) => {
+    const q = (it.outline || it.footprint).map((p) => P(p[0], p[1]));
+    return [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))];
+  };
   for (const r of fl.rooms) {
-    for (const it of r.ghosts || []) out.push(`<path class="it ghost" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.outline || it.footprint)}"/>`);
-    const items = [...r.items].sort((a, c) => (a.z0 >= 40) - (c.z0 >= 40) || (a.cls === 'fixture') - (c.cls === 'fixture'));
-    for (const it of items) {
-      const cls = it.z0 >= 40 ? 'upper' : it.cls === 'object' ? 'object' : APPLIANCES.has(it.kind) ? 'appl' : 'fixture';
-      const plan = it.plan ? ` planned" data-plan="${it.plan}` : '';
-      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}${plan}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.outline || it.footprint)}"/>`);
-    }
-    const taken = [];   // label boxes already placed on the plan: [x0, y0, x1, y1]
     for (const it of r.items) {
+      if (it.z0 < 40) { bodies.push(boxOf(it)); if (it.plan) planned.push(boxOf(it)); }
       const lab = LABELS[it.kind];
       const fp = it.footprint.map((p) => P(p[0], p[1]));
       const span = Math.min(Math.hypot(fp[1][0] - fp[0][0], fp[1][1] - fp[0][1]), Math.hypot(fp[2][0] - fp[1][0], fp[2][1] - fp[1][1]));
       if (!lab || span < 14 || it.z0 >= 40) continue;
-      const [cx, cy] = centroid(fp);
-      const dark = APPLIANCES.has(it.kind) && state.mode === 'zones' ? ' on-dark' : '';
-      out.push(`<text class="lab${dark}" x="${cx.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="middle">${lab}</text>`);
-      const hw = lab.length * 3.4 + 2;
+      const [cx, cy] = centroid(fp), hw = lab.length * 3.4 + 2;
       taken.push([cx - hw, cy - 8, cx + hw, cy + 5]);
     }
-    const bodies = r.items.filter((it) => it.z0 < 40).map((it) => {
-      const q = (it.outline || it.footprint).map((p) => P(p[0], p[1]));
-      return [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))];
-    });
-    for (const w of r.walls) {   // a wall is no place for a label either
-      const [ax, ay] = P(...w.a), [bx, by] = P(...w.b);
-      taken.push([Math.min(ax, bx) - 3, Math.min(ay, by) - 3, Math.max(ax, bx) + 3, Math.max(ay, by) + 3]);
+    for (const w of r.walls) {   // a wall is no place for a label either (a slanted one is covered in small steps)
+      const [ax, ay] = P(...w.a), [bx, by] = P(...w.b), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 10));
+      for (let i = 0; i <= n; i++) { const x = ax + (bx - ax) * i / n, y = ay + (by - ay) * i / n; taken.push([x - 3, y - 3, x + 3, y + 3]); }
     }
     if (state.dims) for (const w of r.walls) {   // nor the wall-length strings beside the walls (same placement as below)
       if (w.length.v < 30 || Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) * s < 48) continue;
@@ -215,19 +210,34 @@ function drawPlan() {
       const hx = Math.abs(Math.cos(ang)) * 22 + Math.abs(Math.sin(ang)) * 7, hy = Math.abs(Math.sin(ang)) * 22 + Math.abs(Math.cos(ang)) * 7;
       taken.push([mx - hx, my - hy, mx + hx, my + hy]);
     }
+  }
+  // does the segment (a to b) cross the box?
+  const crosses = (a, b, q) => {
+    let t0 = 0, t1 = 1;
+    for (const [p, d, lo, hi] of [[a[0], b[0] - a[0], q[0], q[2]], [a[1], b[1] - a[1], q[1], q[3]]]) {
+      if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) return false; continue; }
+      let u = (lo - p) / d, v = (hi - p) / d;
+      if (u > v) [u, v] = [v, u];
+      t0 = Math.max(t0, u); t1 = Math.min(t1, v);
+      if (t0 > t1) return false;
+    }
+    return true;
+  };
+  for (const r of fl.rooms) {
+    const lines = [];
     const rb = [P(r.bounds[0], r.bounds[3]), P(r.bounds[2], r.bounds[1])];   // the room's own box on screen: labels belong inside it
-    const hit = (a, c) => Math.max(0, Math.min(a[2], c[2]) - Math.max(a[0], c[0])) * Math.max(0, Math.min(a[3], c[3]) - Math.max(a[1], c[1]));
-    for (const it of r.ghosts || []) {   // "Removed: <name>": inside the ghost when it fits, else where it covers the least
-      const fp = (it.outline || it.footprint).map((p) => P(p[0], p[1]));
-      const x0 = Math.min(...fp.map((p) => p[0])), x1 = Math.max(...fp.map((p) => p[0]));
-      const y0 = Math.min(...fp.map((p) => p[1])), y1 = Math.max(...fp.map((p) => p[1]));
+    for (const it of r.ghosts || []) {   // "Removed: <name>": inside the ghost when it fits, else where it covers least
+      const [x0, y0, x1, y1] = boxOf(it);
       const full = `Removed: ${it.name}`, room = Math.max(12, Math.floor((W - 12) / 6.1));   // ~6.1 px a character at 10.5 px, semibold
       const text = full.length > room ? full.slice(0, room - 1) + '…' : full;
       const hw = text.length * 3.05 + 3, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
       const box = ([x, y]) => [x - hw, y - 10, x + hw, y + 4];
       const inside = (x1 - x0) >= 2 * hw + 4 && (y1 - y0) >= 16;
+      const cl = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+      const near = (lx, ly) => lx + hw >= x0 - 8 && lx - hw <= x1 + 8 && ly + 4 >= y0 - 8 && ly - 10 <= y1 + 8;
+      const lead = (lx, ly) => { const ex = cl(lx, x0, x1), ey = cl(ly - 3.5, y0, y1); return [[ex, ey], [cl(ex, lx - hw, lx + hw), cl(ey, ly - 10, ly + 4)]]; };
       const spots = [];
-      const cx = Math.min(Math.max(mx, hw + 2), W - hw - 2);   // a long label slides along the row rather than off the plan
+      const cx = cl(mx, hw + 2, W - hw - 2);   // a long label slides along the row rather than off the plan
       for (const d of inside ? [0] : [12, 26, 40, 64, 90]) {
         const ring = d ? [[cx, y1 + d], [cx, y0 - d + 7], [x1 + hw + d - 9, my + 3.5], [x0 - hw - d + 9, my + 3.5],
           [x1 + hw + d - 9, y1 + d], [x0 - hw - d + 9, y1 + d], [x1 + hw + d - 9, y0 - d + 7], [x0 - hw - d + 9, y0 - d + 7]] : [[mx, my + 3.5]];
@@ -238,19 +248,31 @@ function drawPlan() {
         const q = box(c);
         if (q[0] < 2 || q[2] > W - 2 || q[1] < 2 || q[3] > H - 2) continue;
         const out = q[0] < rb[0][0] || q[2] > rb[1][0] || q[1] < rb[0][1] || q[3] > rb[1][1];
-        const cost = 1000 * taken.reduce((n, t) => n + (hit(q, t) > 0), 0) + 0.08 * bodies.reduce((n, t) => n + hit(q, t), 0) + d + (out ? 150 : 0);
-        if (!best || cost < best.cost) best = {c, d, cost};
+        const [ea, eb] = near(c[0], c[1]) ? [null, null] : lead(c[0], c[1]);
+        const cost = 1000 * taken.reduce((n, t) => n + (hit(q, t) > 0), 0) + 0.08 * bodies.reduce((n, t) => n + hit(q, t), 0) + d + (out ? 150 : 0)
+          + 300 * planned.reduce((n, t) => n + (hit(q, t) > 0 || (ea && crosses(ea, eb, t)) ? 1 : 0), 0);
+        const dist = Math.hypot(c[0] - mx, c[1] - my);
+        if (!best || cost < best.cost - 5 || (cost <= best.cost + 5 && dist < best.dist)) best = {c, d, cost, dist};
       }
-      const [lx, ly] = best ? [best.c[0], best.c[1]] : [Math.min(Math.max(mx, hw + 2), W - hw - 2), Math.min(y1 + 12, H - 6)];
+      const [lx, ly] = best ? best.c : [cl(mx, hw + 2, W - hw - 2), Math.min(y1 + 12, H - 6)];
       taken.push(box([lx, ly]));
-      const near = lx + hw >= x0 - 8 && lx - hw <= x1 + 8 && ly + 4 >= y0 - 8 && ly - 10 <= y1 + 8;
-      if (!near) {   // a thin leader from the label to its ghost
-        const cl = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
-        const ex = cl(lx, x0, x1), ey = cl(ly - 3.5, y0, y1), tx = cl(ex, lx - hw, lx + hw), ty = cl(ey, ly - 10, ly + 4);
-        out.push(`<line class="ghostlead" x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}"/>`);
+      if (!near(lx, ly)) {   // a thin leader from the label to its ghost
+        const [[ex, ey], [tx, ty]] = lead(lx, ly);
+        lines.push(`<line class="ghostlead" x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}"/>`);
       }
-      out.push(`<text class="ghostlab" data-id="${esc(it.id)}" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle">${esc(text)}</text>`);
+      lines.push(`<text class="ghostlab" data-id="${esc(it.id)}" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle">${esc(text)}</text>`);
     }
+    ghostOut.set(r.id, lines);
+  }
+  for (const r of fl.rooms) {
+    for (const it of r.ghosts || []) out.push(`<path class="it ghost" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.outline || it.footprint)}"/>`);
+    const items = [...r.items].sort((a, c) => (a.z0 >= 40) - (c.z0 >= 40) || (a.cls === 'fixture') - (c.cls === 'fixture'));
+    for (const it of items) {
+      const cls = it.z0 >= 40 ? 'upper' : it.cls === 'object' ? 'object' : APPLIANCES.has(it.kind) ? 'appl' : 'fixture';
+      const plan = it.plan ? ` planned" data-plan="${it.plan}` : '';
+      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}${plan}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.outline || it.footprint)}"/>`);
+    }
+    out.push(...(ghostOut.get(r.id) || []));
     for (const w of r.walls) out.push(`<line class="wall c${w.length.conflict ? 'X' : w.conf}" data-v="${esc(w.id)}" x1="${P(...w.a)[0].toFixed(1)}" y1="${P(...w.a)[1].toFixed(1)}" x2="${P(...w.b)[0].toFixed(1)}" y2="${P(...w.b)[1].toFixed(1)}"/>`);
     const openHits = [];
     for (const o of r.openings) {
@@ -460,7 +482,8 @@ function openSheet(id) {
     if (it.corners && it.corners.length) {
       body += '<div class="block"><h3>Corners</h3><div class="rows">' + it.corners.map((c) =>
         `<div><span>${esc(cornerText(c))}</span><span>${c.scope === 'top' ? 'countertop only' : 'whole unit'}</span></div>`).join('') +
-        (it.corners.some((c) => c.scope === 'top') ? '<p class="note" style="margin-top:6px">The cabinet below stays square; only the countertop is shaped.</p>' : '') + '</div></div>';
+        (it.corners.some((c) => c.scope === 'top') ? '<p class="note" style="margin-top:6px">The cabinet below stays square; only the countertop is shaped.</p>' : '') +
+        (it.corner_warnings || []).map((w) => `<p class="note x" style="margin-top:6px">${esc(w)}</p>`).join('') + '</div></div>';
     }
     if (it.clearances && it.clearances.length) {
       body += '<div class="block"><h3>Clearances</h3><div class="rows">' + it.clearances.map((c) =>
@@ -964,7 +987,7 @@ function buildThree(keepView) {
         sg.rotateX(-Math.PI / 2);
         const sm = new T.Mesh(sg, top);
         sm.position.y = it.z0 + full - slab; sm.userData.id = it.id; sm.userData.slab = true;
-        sm.add(new T.LineSegments(new T.EdgesGeometry(sg), edgeMat));
+        sm.add(new T.LineSegments(new T.EdgesGeometry(sg), ghost ? ghostEdge : edgeMat));
         g.add(sm); three.picks.push(sm);
       }
     }

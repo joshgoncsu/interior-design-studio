@@ -26,9 +26,12 @@ def num(v: Any) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def scope_of(kind: str) -> str:
-    """'top' when the corner shapes the countertop only, 'box' when it shapes the whole fixture."""
-    return "top" if kind in TOP_KINDS else "box"
+def scope_of(fx_or_kind: dict | str) -> str:
+    """'top' when the corners shape the countertop only, 'box' when they shape the whole fixture: the fixture's own
+    `corner_scope`, else 'top' for a counter kind and 'box' for any other."""
+    if isinstance(fx_or_kind, str):
+        return "top" if fx_or_kind in TOP_KINDS else "box"
+    return fx_or_kind.get("corner_scope") or scope_of(fx_or_kind["kind"])
 
 
 def frame(fx: dict, walls: dict[str, dict], room_poly: Polygon) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]] | None:
@@ -136,6 +139,46 @@ def corner_problems(fx: dict) -> list[str]:
         elif w and d and size > min(w, d) / 2 + 1e-9:
             out.append(f"{name}: {given[0]} {size:g} in is more than half the fixture's {'width' if w <= d else 'depth'} "
                        f"({min(w, d) / 2:g} in)")
+    return out
+
+
+def scope_problems(fx: dict) -> list[str]:
+    """`corner_scope` without corners, or `top` on a kind that has no countertop."""
+    scope = fx.get("corner_scope")
+    if scope is None:
+        return []
+    out = []
+    if not fx.get("corners"):
+        out.append("corner_scope is set but there are no corners")
+    if scope == "top" and fx.get("kind") not in TOP_KINDS:
+        out.append(f"corner_scope top is for a counter, base cabinet, island, peninsula or vanity, not a {fx.get('kind')}")
+    return out
+
+
+COMPASS = (("e", (1, 0)), ("n", (0, 1)), ("w", (-1, 0)), ("s", (0, -1)))
+
+
+def compass(v: tuple[float, float]) -> str:
+    """The compass side (house frame: x east, y north) a direction points to most."""
+    return max(COMPASS, key=lambda c: v[0] * c[1][0] + v[1] * c[1][1])[0]
+
+
+def standouts(fx: dict, walls: dict[str, dict], room_poly: Polygon) -> list[tuple[str, str]]:
+    """[(corner name, owner-facing line)] for each countertop-only corner larger than the recorded overhang on both of its
+    sides: the square cabinet corner then stands out past the cut. A side with no recorded overhang counts as none."""
+    fr = frame(fx, walls, room_poly)
+    if fr is None or scope_of(fx) != "top":
+        return []
+    _, r, f = fr
+    side = {"front": compass(f), "back": compass((-f[0], -f[1])), "left": compass((-r[0], -r[1])), "right": compass(r)}
+    out = []
+    for name, (shape, size) in corner_specs(fx).items():
+        a, b = name.split("-")
+        have = max(num((fx.get("overhang") or {}).get(side[k])) or 0.0 for k in (a, b))
+        if size > have + 1e-9:
+            word = "cut" if shape == "clip" else "rounding"
+            out.append((name, f"{name.capitalize()} corner: the square cabinet corner stands out past the {size:g} in {word} "
+                              f"(overhang on those sides: {have:g} in). Set corner_scope: box to cut the cabinet too."))
     return out
 
 

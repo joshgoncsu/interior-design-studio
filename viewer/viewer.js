@@ -794,7 +794,8 @@ async function startThree() {
   scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 0.95));
   const sun = new T.DirectionalLight(0xffffff, 0.55); sun.position.set(-400, 900, 600); scene.add(sun);
   Object.assign(three, {T, renderer, scene, camera, controls, group: null, walls: [], picks: [], home: null});
-  controls.addEventListener('change', () => { three.needs = true; });
+  if (three.move) setMoveMode(true);   // move mode chosen before the 3D view finished loading
+  controls.addEventListener('change', () => { keepTargetOnFloor(); three.needs = true; });
   const ro = new ResizeObserver(() => {
     const w = fig.clientWidth, h = fig.clientHeight;
     if (!w || !h) return;
@@ -949,6 +950,33 @@ three.highlight = (ids) => {
 };
 $('#three-reset').addEventListener('click', () => setCamera('home'));
 $('#three-top').addEventListener('click', () => setCamera('top'));
+// Move mode: one finger (or the left mouse button) slides the view instead of orbiting. Two fingers always slide.
+function setMoveMode(on) {
+  three.move = on;
+  $('#three-move').setAttribute('aria-pressed', String(on));
+  $('#three-hint').textContent = on
+    ? 'Drag to slide · pinch to zoom · tap the move button again to orbit'
+    : 'Drag to orbit · two fingers or the move button to slide · pinch to zoom · tap anything for details';
+  const {T, controls} = three;
+  if (!controls) return;
+  controls.touches.ONE = on ? T.TOUCH.PAN : T.TOUCH.ROTATE;
+  controls.mouseButtons.LEFT = on ? T.MOUSE.PAN : T.MOUSE.ROTATE;
+}
+$('#three-move').addEventListener('click', () => setMoveMode(!three.move));
+// Keep the point the camera circles inside the floor's footprint, so a slide can't lose the house.
+function keepTargetOnFloor() {
+  const {controls, camera, home} = three;
+  if (!home || !home.corners || three.clamping) return;
+  const xs = home.corners.map((c) => c.x), zs = home.corners.map((c) => c.z), ys = home.corners.map((c) => c.y);
+  const t = controls.target, c = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  const nx = c(t.x, Math.min(...xs), Math.max(...xs)), ny = c(t.y, Math.min(...ys), Math.max(...ys)), nz = c(t.z, Math.min(...zs), Math.max(...zs));
+  const dx = nx - t.x, dy = ny - t.y, dz = nz - t.z;
+  if (!dx && !dy && !dz) return;
+  three.clamping = true;
+  t.set(nx, ny, nz); camera.position.x += dx; camera.position.y += dy; camera.position.z += dz;
+  controls.update();
+  three.clamping = false;
+}
 $$('[data-walls]').forEach((b) => b.addEventListener('click', () => {
   state.walls = b.getAttribute('data-walls');
   $$('[data-walls]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));

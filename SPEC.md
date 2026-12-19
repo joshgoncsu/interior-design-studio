@@ -333,7 +333,7 @@ The owner asked for it on 2026-12-07, after spotting cabinets that looked crooke
 ### 7.3 Viewer [D] shape · [DEF] details
 - **Screens:**
   - Plan: 2D, with dimensions that can be toggled on and off.
-  - 3D: orbit view, with a floor toggle.
+  - 3D: orbit view, with a floor toggle. One finger orbits, two fingers slide and pinch zooms; a Move button switches one finger (and the mouse) to sliding. The point the view circles stays inside the floor's bounding box.
   - Detail panel: tap anything to see its dimensions, source, confidence and date.
   - Scenario toggle: as-built / proposed.
   - Findings list: rule ID, severity and message; tapping a finding highlights it.

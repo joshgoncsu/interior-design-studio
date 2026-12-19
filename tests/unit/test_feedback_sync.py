@@ -152,7 +152,8 @@ def test_add_records_a_chat_decision(capsys, house, tmp_path):
     d = log(house)[-1]
     assert d["source"] == "chat" and d["target_kind"] == "item" and d["id"] == "dec-2026-12-16-01"
     assert (d["scenario"], d["option"], d["room"]) == (SCN, "kitchen-shift-a", "kitchen")     # from the log
-    assert d["chips"] == ["wont-fit", "not-practical"] and "updated" not in d and "supersedes" not in d
+    assert d["chips"] == ["wont-fit", "not-practical"] and "supersedes" not in d
+    assert d["updated"].endswith("Z") and fs.ts(d["updated"])
     assert validate.validate(house).errors == []
 
 
@@ -186,3 +187,92 @@ def test_row_schema_matches_the_documented_fields():
     assert set(schema["required"]) == {"target", "target_kind", "verdict", "chips", "scenario", "option", "room", "date", "updated"}
     assert set(schema["properties"]) == set(schema["required"]) | {"note"}
     assert copy.deepcopy(ROW)
+
+
+# --- review fixes: times as times, chat decisions guarded, chains, database export
+
+def test_updated_is_compared_as_a_time_not_as_text(capsys, house, tmp_path):
+    down = {**ROW, "updated": "2026-12-14T10:00:00Z"}
+    up = {**ROW, "verdict": "up", "chips": [], "updated": "2026-12-14T10:00:00.500Z"}
+    run(capsys, house, tmp_path, [up, down])
+    first, second = log(house)
+    assert (first["verdict"], second["verdict"]) == ("down", "up") and second["supersedes"] == first["id"]
+
+
+def test_equal_times_in_other_notations_are_the_same_row(capsys, house, tmp_path):
+    run(capsys, house, tmp_path, [{**ROW, "updated": "2026-12-14T10:00:00+00:00"}])
+    for same in ("2026-12-14T10:00:00Z", "2026-12-14T10:00:00.000Z", "2026-12-14T11:00:00+01:00"):
+        rc, out, _ = run(capsys, house, tmp_path, [{**ROW, "updated": same}])
+        assert rc == 0 and out == "0 new, 1 already logged", same
+    assert len(log(house)) == 1
+
+
+def test_an_unquoted_yaml_timestamp_in_the_log_still_matches(capsys, house, tmp_path):
+    (house / "decisions").mkdir()
+    (house / "decisions/log.yaml").write_text(
+        "decisions:\n  - {id: dec-2026-12-14-01, target: kitchen-island-shift-a, target_kind: scenario, verdict: down, "
+        "chips: [too-modern], user: owner, date: '2026-12-14', updated: 2026-12-14T22:57:00Z, scenario: kitchen-island-shift-a, "
+        "option: kitchen-shift-a, room: kitchen, source: viewer}\n")
+    assert fs.ts(dec.load_log(house)[0]["updated"]) == fs.ts(ROW["updated"])
+    rc, out, _ = run(capsys, house, tmp_path, [ROW])
+    assert rc == 0 and out == "0 new, 1 already logged"
+
+
+def test_two_targets_with_the_same_updated_are_both_logged(capsys, house, tmp_path):
+    rc, out, _ = run(capsys, house, tmp_path, [ROW, {**ITEM_ROW, "updated": ROW["updated"]}])
+    assert rc == 0 and out.startswith("2 new, 0 already logged")
+
+
+def test_a_chain_of_three_changes_supersedes_in_turn(capsys, house, tmp_path):
+    rows = [{**ROW, "updated": f"2026-12-14T1{i}:00:00Z", "verdict": v, "chips": c}
+            for i, (v, c) in enumerate([("down", ["too-modern"]), ("up", ["practical"]), ("down", ["too-busy"])])]
+    run(capsys, house, tmp_path, rows[::-1])
+    a, b, c = log(house)
+    assert "supersedes" not in a and b["supersedes"] == a["id"] and c["supersedes"] == b["id"]
+    assert [d["id"] for d in dec.current(dec.load_log(house))] == [c["id"]]
+    assert validate.validate(house).errors == []
+
+
+def test_mixed_timestamp_formats_order_correctly(capsys, house, tmp_path):
+    rows = [{**ROW, "verdict": "up", "chips": [], "updated": "2026-12-14T09:30:00-05:00"},      # 14:30Z
+            {**ROW, "updated": "2026-12-14T14:00:00.250Z"},
+            {**ROW, "verdict": "up", "chips": ["practical"], "updated": "2026-12-14T15:00:00+00:00"}]
+    run(capsys, house, tmp_path, rows)
+    assert [d["updated"] for d in log(house)] == ["2026-12-14T14:00:00.250Z", "2026-12-14T09:30:00-05:00", "2026-12-14T15:00:00+00:00"]
+
+
+def test_an_older_viewer_row_does_not_land_over_a_chat_decision(capsys, house, tmp_path):
+    assert fs.main([str(house), "--add", "--target", SCN, "--verdict", "up", "--option", "o", "--room", "kitchen"]) == 0
+    capsys.readouterr()
+    rc, out, _ = run(capsys, house, tmp_path, [{**ROW, "updated": "2020-01-01T00:00:00Z"}])
+    assert rc == 0 and out == "0 new, 1 already logged"
+    assert len(log(house)) == 1 and log(house)[0]["source"] == "chat"
+
+
+def test_id_gaps_continue_from_the_highest(capsys, house, tmp_path):
+    (house / "decisions").mkdir()
+    base = "  - {id: %s, target: %s, target_kind: scenario, verdict: up, chips: [], user: owner, date: '2026-12-14', scenario: %s, option: o, room: kitchen, source: chat}\n"
+    (house / "decisions/log.yaml").write_text("decisions:\n" + base % ("dec-2026-12-14-01", "a-b", "a-b") + base % ("dec-2026-12-14-03", "c-d", "c-d"))
+    run(capsys, house, tmp_path, [ROW])
+    assert log(house)[-1]["id"] == "dec-2026-12-14-04"
+
+
+def test_write_undoes_a_batch_that_adds_a_log_error(house):
+    first = {"id": "dec-2026-12-14-01", "target": SCN, "target_kind": "scenario", "verdict": "down", "chips": ["too-modern"],
+             "user": "owner", "date": "2026-12-14", "scenario": SCN, "option": "o", "room": "kitchen", "source": "chat"}
+    fs.write(house, [first])
+    before = (house / "decisions/log.yaml").read_bytes()
+    with pytest.raises(dec.DataError, match="nothing written"):
+        fs.write(house, [dict(first)])                              # same id again: loads fine, but adds a DEC-ID-DUP error
+    assert (house / "decisions/log.yaml").read_bytes() == before
+
+
+def test_database_export_metadata_and_null_notes_are_ignored(capsys, house, tmp_path):
+    noisy = {**ROW, "note": None, "_id": "abc", "_rev": 3, "id": "x", "created_at": "2026-12-14T22:00:00Z",
+             "updated_at": "2026-12-14T22:57:00Z"}
+    rc, out, err = run(capsys, house, tmp_path, [noisy])
+    assert rc == 0 and out.startswith("1 new"), err
+    assert "note" not in log(house)[0]
+    assert fs.clean_row({**ROW, "stars": 5})["stars"] == 5          # a real extra field is still an error
+    rc, _, err = run(capsys, house, tmp_path, [{**ROW, "stars": 5, "updated": "2030-01-01T00:00:00Z"}])
+    assert rc == 2 and "stars" in err

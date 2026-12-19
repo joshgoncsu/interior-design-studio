@@ -5,7 +5,8 @@
   python scripts/feedback_sync.py DATA_REPO --add --target T --verdict up|down [--chips a,b] [--note TEXT]
                                   [--scenario S --option O --room R] [--date YYYY-MM-DD] [--user owner] [--dry-run]
 
-`--input` is a JSON list of feedback rows as the viewer page stores them (schema/feedback-row.schema.json); the
+`--input` is a JSON list of feedback rows from the viewer page's `feedback` collection (schema/feedback-row.schema.json;
+database metadata such as `_id` or `created_at` and a null `note` are dropped before checking); the
 orchestrator fetches them with the artifact database tools and saves them to a file, so this script makes no network
 calls. A row whose target and `updated` time are already in the log is skipped (running it twice changes nothing).
 Every other row is appended to `decisions/log.yaml` as a decision with a fresh id (`dec-<date>-<n>`), `source: viewer`,
@@ -65,6 +66,33 @@ def check_row(row: object, where: str, vocab: dict[str, dict], validator: Draft2
         raise dec.DataError(f"{where}: item target '{row['target']}' is not under scenario '{row['scenario']}'")
 
 
+ROW_FIELDS = {"target", "target_kind", "verdict", "chips", "note", "scenario", "option", "room", "date", "updated"}
+DB_META = {"created_at", "updated_at", "id"}      # what the page's database adds to a document; not row fields
+
+
+def clean_row(row: object) -> object:
+    """A row as the viewer's database export gives it, reduced to the row's own fields: metadata keys go, a null note is absent."""
+    if not isinstance(row, dict):
+        return row
+    out = {k: v for k, v in row.items() if k in ROW_FIELDS or not (k.startswith("_") or k in DB_META)}
+    if out.get("note") is None:
+        out.pop("note", None)
+    return out
+
+
+def ts(value: object) -> dt.datetime:
+    """`updated` as an aware time (naive means UTC): `Z`, an offset, fractional seconds and a YAML datetime all compare alike."""
+    if isinstance(value, dt.datetime):
+        t = value
+    else:
+        text = str(value).strip().replace("Z", "+00:00")
+        m = re.fullmatch(r"(.*T\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)", text)
+        if m:                                                # fromisoformat before 3.11 wants 3 or 6 fractional digits
+            text = m.group(1) + (("." + m.group(2)[:6].ljust(6, "0")) if m.group(2) else "") + m.group(3)
+        t = dt.datetime.fromisoformat(text)
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
 def scalar(value: str) -> str:
     return yaml.safe_dump(value, default_flow_style=True, width=10**6, allow_unicode=True).split("\n...")[0].strip()
 
@@ -94,10 +122,11 @@ def plan(log: list[dict], rows: list[dict], user: str) -> tuple[list[dict], int]
     working = list(log)
     new: list[dict] = []
     skipped = 0
-    for row in sorted(rows, key=lambda r: r["updated"]):
+    for row in sorted(rows, key=lambda r: ts(r["updated"])):
         last = latest_on(working, row["target"])
-        if any(d.get("target") == row["target"] and d.get("updated") == row["updated"] for d in working) or \
-                (last and last.get("updated") and last["updated"] > row["updated"]):
+        when = ts(row["updated"])
+        if any(d.get("target") == row["target"] and d.get("updated") and ts(d["updated"]) == when for d in working) or \
+                (last and last.get("updated") and ts(last["updated"]) > when):
             skipped += 1                                   # already logged, or older than what is logged
             continue
         d = {"id": next_id(working, row["date"]), "target": row["target"], "target_kind": row["target_kind"],
@@ -133,7 +162,7 @@ def chat_decision(log: list[dict], args: argparse.Namespace, vocab: dict[str, di
          "chips": row["chips"]}
     if args.note:
         d["note"] = args.note
-    d.update(user=args.user, date=date, scenario=scenario, option=option, room=room, source="chat")
+    d.update(user=args.user, date=date, updated=row["updated"], scenario=scenario, option=option, room=room, source="chat")
     if last:
         d["supersedes"] = last["id"]
     return d
@@ -188,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise dec.DataError(f"{args.input}: can't read the rows ({exc.__class__.__name__})") from exc
             if not isinstance(rows, list):
                 raise dec.DataError(f"{args.input}: expected a JSON list of feedback rows")
+            rows = [clean_row(r) for r in rows]
             validator = row_validator()
             for i, row in enumerate(rows):
                 check_row(row, f"row {i}", vocab, validator)

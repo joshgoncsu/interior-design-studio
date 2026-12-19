@@ -138,8 +138,11 @@ def validate_log(root: Path) -> list[tuple[str, str, str, str]]:
     vocab = load_vocab()
     briefs = {p.stem for p in (Path(root) / "scenarios").glob("*.yaml")} if (Path(root) / "scenarios").is_dir() else None
     seen: dict[str, int] = {}
+    superseded_by: dict[str, str] = {}
     for i, d in enumerate(data["decisions"]):
         where = f"{rel}#decisions[{i}]"
+        if d.get("supersedes") == d["id"]:
+            problems.append(("ERROR", "DEC-SUPERSEDES", where, f"'{d['id']}' supersedes itself"))
         if d["id"] in seen:
             problems.append(("ERROR", "DEC-ID-DUP", where, f"id '{d['id']}' is already used by decisions[{seen[d['id']]}]"))
         else:
@@ -155,12 +158,24 @@ def validate_log(root: Path) -> list[tuple[str, str, str, str]]:
             problems.append(("ERROR", "DEC-TARGET", where, f"item target '{d['target']}' is not under scenario '{d['scenario']}'"))
         if "supersedes" in d:
             j = seen.get(d["supersedes"])
-            if j is None:
+            if d["supersedes"] == d["id"]:
+                pass
+            elif j is None:
                 problems.append(("ERROR", "DEC-SUPERSEDES", where, f"supersedes '{d['supersedes']}', which is not an earlier decision in the log"))
             elif data["decisions"][j]["target"] != d["target"]:
                 problems.append(("ERROR", "DEC-SUPERSEDES", where, f"supersedes '{d['supersedes']}', which is about another target"))
+            if d["supersedes"] in superseded_by and d["supersedes"] != d["id"]:
+                problems.append(("ERROR", "DEC-FORK", where, f"'{d['supersedes']}' is already superseded by '{superseded_by[d['supersedes']]}'"))
+            superseded_by.setdefault(d["supersedes"], d["id"])
         if briefs is not None and d["scenario"] not in briefs:
             problems.append(("WARN", "DEC-SCENARIO", where, f"scenario '{d['scenario']}' has no brief in scenarios/ on this branch"))
+    heads: dict[str, list[str]] = {}
+    for d in data["decisions"]:
+        if d["id"] not in superseded_by:
+            heads.setdefault(d["target"], []).append(d["id"])
+    for target, ids in heads.items():
+        if len(ids) > 1:
+            problems.append(("ERROR", "DEC-CURRENT", rel, f"target '{target}' has {len(ids)} current decisions ({', '.join(ids)}); a later one should supersede the earlier"))
     return problems
 
 
@@ -173,7 +188,11 @@ def check_proposal(repo: Path, proposal: Any) -> list[str]:
     log = load_log(repo)
     known = {d.get("id") for d in log}
     room = proposal.get("room")
+    if not isinstance(room, str) or not room:
+        raise DataError("the proposal has no `room`")
     ctx = context(repo, room)
+    ctx_ids = {d["id"] for d in ctx}
+    replaced_by = {d.get("supersedes"): d.get("id") for d in log if d.get("supersedes")}
     problems: list[str] = []
     cited = proposal.get("decisions_considered")
     if not isinstance(cited, list):
@@ -198,9 +217,13 @@ def check_proposal(repo: Path, proposal: Any) -> list[str]:
         for dec_id in shaped:
             if dec_id not in known:
                 problems.append(f"option {oid}: shaped_by '{dec_id}' is not in the decision log")
+            elif dec_id in replaced_by:
+                problems.append(f"option {oid}: shaped_by '{dec_id}' is superseded by {replaced_by[dec_id]}")
+            elif dec_id not in ctx_ids:
+                problems.append(f"option {oid}: shaped_by '{dec_id}' is not in the current context for the {room} room")
         if ctx and not shaped:
             problems.append(f"option {oid}: shaped_by is empty, but {len(ctx)} decision(s) apply to the {room} room")
-        tags = {str(t).lower() for t in opt.get("tags") or []}
+        tags = {str(t).strip().lower() for t in opt.get("tags") or []}
         for tag in sorted(tags & avoid.keys()):
             problems.append(f"option {oid}: carries the tag '{tag}', which {', '.join(avoid[tag])} passed on")
     return problems

@@ -89,6 +89,9 @@ def test_a_valid_log_passes_the_validator(house):
     ("supersedes missing", [D(1, supersedes="dec-2026-12-01-09")], "DEC-SUPERSEDES"),
     ("supersedes a later one", [D(1, supersedes="dec-2026-12-14-02"), D(2)], "DEC-SUPERSEDES"),
     ("supersedes another target", [D(1), D(2, target=f"{SCN}/a-b", supersedes="dec-2026-12-14-01")], "DEC-SUPERSEDES"),
+    ("supersedes itself", [D(1, supersedes="dec-2026-12-14-01")], "DEC-SUPERSEDES"),
+    ("fork", [D(1), D(2, supersedes="dec-2026-12-14-01"), D(3, supersedes="dec-2026-12-14-01")], "DEC-FORK"),
+    ("two current on a target", [D(1), D(2)], "DEC-CURRENT"),
     ("scenario target mismatch", [D(1, scenario="other-scn")], "DEC-TARGET"),
     ("item outside scenario", [D(1, target="x-y/a-b", scenario="other-scn", target_kind="scenario")], "DEC-TARGET"),
     ("missing field", [{k: v for k, v in D(1).items() if k != "room"}], "DEC-SCHEMA"),
@@ -198,6 +201,40 @@ def test_an_option_with_empty_shaped_by_needs_an_empty_context(house):
     write_log(house, D(1))
     out = dec.check_proposal(house, proposal([option("a"), option("b", ["dec-2026-12-14-01"])], ["dec-2026-12-14-01"]))
     assert out == ["option a: shaped_by is empty, but 1 decision(s) apply to the kitchen room"]
+
+
+def test_shaped_by_must_be_current_and_in_the_room(house):
+    write_log(house, D(1), D(2, supersedes="dec-2026-12-14-01", chips=("too-busy",)),
+              D(3, target=f"{SCN}/a-b", room="bedroom"))
+    ids = ["dec-2026-12-14-02"]
+    out = dec.check_proposal(house, proposal([option("a", ["dec-2026-12-14-01", "dec-2026-12-14-03", "dec-2026-12-14-02"])], ids))
+    assert out == ["option a: shaped_by 'dec-2026-12-14-01' is superseded by dec-2026-12-14-02",
+                   "option a: shaped_by 'dec-2026-12-14-03' is not in the current context for the kitchen room"]
+
+
+def test_tags_are_stripped_and_lowercased(house):
+    write_log(house, D(1))
+    out = dec.check_proposal(house, proposal([option("a", ["dec-2026-12-14-01"], [" Modern "])], ["dec-2026-12-14-01"]))
+    assert len(out) == 1 and "'modern'" in out[0]
+
+
+def test_a_proposal_without_a_room_is_a_data_error(house, tmp_path, capsys):
+    write_log(house, D(1))
+    p = proposal([option("a")])
+    del p["room"]
+    with pytest.raises(dec.DataError, match="no `room`"):
+        dec.check_proposal(house, p)
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(p))
+    assert dec.main(["check-proposal", str(house), str(f)]) == 2
+    assert capsys.readouterr().err.count("\n") == 1
+
+
+def test_updated_must_be_an_iso_time(house):
+    write_log(house, D(1, updated="yesterday"))
+    assert ("ERROR", "DEC-SCHEMA") in problems(house)
+    write_log(house, D(1, updated="2026-12-14T10:00:00.5+00:00"))
+    assert problems(house) == []
 
 
 def test_missing_decisions_considered_is_a_problem(house):

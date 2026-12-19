@@ -17,23 +17,32 @@ FAKE = """
   const cfg = %s;
   window.__docs = Object.assign({}, cfg.prefill);
   window.__writes = [];
-  window.__reads = 0;
+  window.__subs = 0;
   const snap = (id, d) => ({id, exists: true, data: () => d, metadata: {fromCache: false}});
+  const listeners = [];
+  const docsOf = (name) => Object.entries(window.__docs).filter(([p]) => p.startsWith(name + '/')).map(([p, d]) => snap(p.split('/')[1], d));
+  const deliver = (fn, name, cache) => { const docs = cache ? [] : docsOf(name);
+    fn({docs, size: docs.length, empty: !docs.length, metadata: {fromCache: cache, hasPendingWrites: false}}); };
   const fakeDb = {
-    collection: (name) => ({get: async () => {
-      window.__reads++;
-      if (cfg.get_throws) throw {code: 'unavailable', message: 'no'};
-      const docs = Object.entries(window.__docs).filter(([p]) => p.startsWith(name + '/')).map(([p, d]) => snap(p.split('/')[1], d));
-      return {docs, size: docs.length, empty: !docs.length, metadata: {fromCache: false}};
+    collection: (name) => ({onSnapshot: (fn, err) => {
+      window.__subs++;
+      if (cfg.get_throws) { setTimeout(() => err && err({code: 'unavailable', message: 'no'}), 0); return () => {}; }
+      if (cfg.cache_only) { setTimeout(() => deliver(fn, name, true), 0); return () => {}; }
+      if (cfg.cache_first) setTimeout(() => deliver(fn, name, true), 0);
+      if (cfg.never) return () => {};
+      setTimeout(() => deliver(fn, name, false), cfg.cache_first ? 1500 : 0);
+      listeners.push(() => deliver(fn, name, false));
+      return () => {};
     }}),
     doc: (path) => ({set: async (data) => {
       if (cfg.set_throws) throw {code: 'invalid_argument', message: 'no'};
       await new Promise((r) => setTimeout(r, cfg.set_delay || 0));
       window.__writes.push({path, data: JSON.parse(JSON.stringify(data))});
       window.__docs[path] = data;
+      listeners.forEach((f) => f());
     }}),
   };
-  window.claude = {use: async (n) => (n === 'db' && !cfg.null_db ? fakeDb : null)};
+  window.claude = {use: (n) => (cfg.use_never ? new Promise(() => {}) : Promise.resolve(n === 'db' && !cfg.null_db ? fakeDb : null))};
 })();
 """
 
@@ -59,13 +68,15 @@ def browser():
         b.close()
 
 
-def open_page(browser, url, scheme="light", fake=True, timezone=None, **cfg):
+def open_page(browser, url, scheme="light", fake=True, timezone=None, clock=False, **cfg):
     kw = {"timezone_id": timezone} if timezone else {}
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, color_scheme=scheme, **kw)
     ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith("file://") else r.abort())
     if fake:
         ctx.add_init_script(FAKE % json.dumps(cfg))
     page = ctx.new_page()
+    if clock:
+        page.clock.install()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(url)
@@ -140,7 +151,7 @@ def test_chips_follow_the_verdict_and_save_writes_the_right_document(browser, sc
 
 def test_nothing_is_written_on_load_and_existing_docs_are_read(browser, scenario_url):
     page, _ = open_page(browser, scenario_url, prefill={"feedback/sc-test": ROW})
-    assert page.evaluate("window.__reads") == 1 and writes(page) == []
+    assert page.evaluate("window.__subs") == 1 and writes(page) == []
     to_review(page)
     assert writes(page) == []
     assert page.locator(".fb-thumb.down").get_attribute("aria-pressed") == "true"
@@ -225,8 +236,8 @@ def test_no_control_for_an_as_built_item_in_a_scenario(browser, scenario_url):
     tap = page.locator(f"#plan path.it[data-id='{plain}']").first.bounding_box()
     page.touchscreen.tap(tap["x"] + tap["width"] / 2, tap["y"] + tap["height"] / 2)
     page.wait_for_timeout(300)
-    if page.locator("#sheet:not([hidden])").count():
-        assert page.locator("#sheet .fb").count() == 0
+    page.wait_for_selector("#sheet:not([hidden])")                      # the sheet did open, and has no feedback control
+    assert page.locator("#sheet-title").inner_text() and page.locator("#sheet .fb").count() == 0
 
 
 @pytest.mark.parametrize("cfg", [{"null_db": True}, {"get_throws": True}, {}], ids=["db-null", "read-throws", "no-claude"])
@@ -306,3 +317,137 @@ def test_both_themes_render_without_errors(browser, scenario_url, scheme):
     page.click(".fb-thumb.down")
     assert page.locator(".fb").bounding_box()["width"] <= 390
     assert errors == []
+
+
+# --- review round: what the card does with the database's answers, focus, announcements, the caret
+
+def test_save_without_a_note_has_no_note_key(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url)
+    to_review(page)
+    page.click(".fb-thumb.up")
+    page.click(".fb-save")
+    page.wait_for_function("window.__writes.length === 1")
+    assert "note" not in writes(page)[0]["data"]
+
+
+def test_a_stored_mixed_direction_chip_never_goes_back_out(browser, scenario_url):
+    row = {**ROW, "chips": ["too-modern", "love-the-color"]}
+    page, _ = open_page(browser, scenario_url, prefill={"feedback/sc-test": row})
+    to_review(page)
+    page.click("[data-chip=too-busy]")
+    page.click(".fb-save")
+    page.wait_for_function("window.__writes.length === 1")
+    assert writes(page)[0]["data"]["chips"] == ["too-modern", "too-busy"]
+
+
+def test_a_note_only_edit_enables_save_and_writes_it(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url, prefill={"feedback/sc-test": ROW})
+    to_review(page)
+    assert page.locator(".fb-save").is_disabled()
+    page.fill(".fb-note input", "too glossy")
+    assert page.locator(".fb-save").is_enabled() and page.locator(".fb-status").inner_text() == "Not saved yet"
+    page.click(".fb-save")
+    page.wait_for_function("window.__writes.length === 1")
+    d = writes(page)[0]["data"]
+    assert d["note"] == "too glossy" and d["verdict"] == "down" and d["chips"] == ["too-modern"]
+    page.fill(".fb-note input", "")
+    page.click(".fb-save")
+    page.wait_for_function("window.__writes.length === 2")
+    assert "note" not in writes(page)[1]["data"]
+
+
+def test_typing_mid_string_keeps_the_caret(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url)
+    to_review(page)
+    page.click(".fb-thumb.up")
+    page.click(".fb-note input")
+    page.keyboard.type("abcd")
+    page.keyboard.press("Home")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.type("XY")
+    assert page.locator(".fb-note input").input_value() == "aXYbcd"
+    assert page.evaluate("document.activeElement.selectionStart") == 3
+
+
+def test_a_snapshot_arriving_while_typing_does_not_move_the_caret(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url, cache_first=True)
+    to_review(page)
+    page.wait_for_function("!document.querySelector('.fb-thumb.up').disabled")
+    page.click(".fb-thumb.up")
+    page.click(".fb-note input")
+    page.keyboard.type("abcd")
+    page.keyboard.press("Home")
+    page.keyboard.type("Z")
+    page.evaluate("window.__docs['feedback/other-x'] = %s" % json.dumps({**ROW, "target": "other-x"}))
+    page.keyboard.type("W")
+    assert page.locator(".fb-note input").input_value() == "ZWabcd"
+
+
+def test_use_pending_says_getting_ready_and_a_missing_read_disables_after_ten_seconds(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url, clock=True, use_never=True)
+    to_review(page)
+    page.clock.run_for(30000)
+    assert page.locator(".fb-status").inner_text() == "Getting feedback ready…"          # use() has not answered: not "can't"
+    assert page.locator(".fb-thumb.up").is_disabled()
+    page, _ = open_page(browser, scenario_url, clock=True, never=True)                  # use() answers, the read never does
+    to_review(page)
+    page.clock.run_for(5000)
+    assert page.locator(".fb-status").inner_text() == "Getting feedback ready…"
+    page.clock.run_for(6000)
+    assert page.locator(".fb-status").inner_text() == "Feedback can’t be saved here"
+    assert page.locator(".fb-thumb.up").is_disabled() and page.locator(".fb-save").is_disabled()
+
+
+def test_an_empty_cached_read_does_not_enable_save(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url, cache_only=True, prefill={"feedback/sc-test": ROW})
+    to_review(page)
+    page.wait_for_timeout(500)
+    assert page.locator(".fb-status").inner_text() == "Getting feedback ready…"
+    assert page.locator(".fb-thumb.up").is_disabled() and page.locator(".fb-save").is_disabled()
+    assert page.locator(".fb-thumb.down").get_attribute("aria-pressed") == "false"
+
+
+def test_the_saved_state_waits_for_the_server_copy_after_a_cached_one(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url, cache_first=True, prefill={"feedback/sc-test": ROW})
+    to_review(page)
+    assert page.locator(".fb-thumb.up").is_disabled()                                  # the empty cached copy came first
+    page.wait_for_function("!document.querySelector('.fb-thumb.up').disabled")
+    assert page.locator(".fb-thumb.down").get_attribute("aria-pressed") == "true"
+    assert page.evaluate("window.__subs") == 1                                         # one subscription, ever
+
+
+def test_focus_stays_in_the_card_after_save_and_the_status_is_one_live_region(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url)
+    to_review(page)
+    page.evaluate("document.querySelector('.fb-status').__mark = 1")
+    page.click(".fb-thumb.up")
+    page.click("[data-chip=practical]")
+    page.focus(".fb-save")
+    page.keyboard.press("Enter")
+    page.wait_for_function("window.__writes.length === 1")
+    page.wait_for_function("document.querySelector('.fb-status').textContent.startsWith('Saved')")
+    assert page.evaluate("document.activeElement.classList.contains('fb-status')")
+    assert page.evaluate("document.querySelector('.fb-status').__mark") == 1            # same node: it was updated, not rebuilt
+    assert page.locator(".fb-status").get_attribute("role") == "status"
+
+
+def test_a_stored_row_for_another_option_is_ignored(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url, prefill={"feedback/sc-test": {**ROW, "option": "opt-zzz"}})
+    to_review(page)
+    assert page.locator(".fb-thumb[aria-pressed=true]").count() == 0 and page.locator(".fb-status").inner_text() == ""
+
+
+def test_saving_one_card_leaves_the_other_card_alone(browser, scenario_url):
+    page, _ = open_page(browser, scenario_url)
+    page.click("#scenario-btn")
+    page.click("#scenario-menu [data-scn=sc-test]")
+    page.wait_for_selector("#plan path.it[data-id='kitchen-base-w1']")
+    page.wait_for_timeout(200)
+    b = page.locator("#plan path.it[data-id='kitchen-base-w1']").bounding_box()
+    page.touchscreen.tap(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.wait_for_selector("#sheet .fb")
+    page.evaluate("document.querySelector('#review .fb-thumbs').__mark = 1")
+    page.click("#sheet .fb-thumb.up")
+    page.click("#sheet .fb-save")
+    page.wait_for_function("window.__writes.length === 1")
+    assert page.evaluate("document.querySelector('#review .fb-thumbs').__mark") == 1

@@ -553,14 +553,24 @@ function fbClean(d) {          // a stored document is untrusted text: keep only
   if (!d || typeof d !== 'object' || (d.verdict !== 'up' && d.verdict !== 'down')) return null;
   const ok = chipsFor(d.verdict);
   return {verdict: d.verdict, chips: (Array.isArray(d.chips) ? d.chips : []).filter((c) => ok.has(c)),
-    note: typeof d.note === 'string' ? d.note : '', date: typeof d.date === 'string' ? d.date : ''};
+    note: typeof d.note === 'string' ? d.note : '', date: typeof d.date === 'string' ? d.date : '',
+    option: typeof d.option === 'string' ? d.option : ''};
+}
+function fbSaved(id) {         // what is stored for this target, unless it was saved for another option of the scenario
+  const s = fb.saved.get(id), info = fbTarget(id);
+  return s && info && (!s.option || s.option === info.sc.option) ? s : null;
+}
+function fbPeek(id) {          // the draft if the owner has touched it, else what is saved (nothing is cached until a touch)
+  if (fb.draft.has(id)) return fb.draft.get(id);
+  const s = fbSaved(id);
+  return s ? {verdict: s.verdict, chips: [...s.chips], note: s.note} : {verdict: null, chips: [], note: ''};
 }
 function fbDraft(id) {
-  if (!fb.draft.has(id)) { const s = fb.saved.get(id); fb.draft.set(id, s ? {verdict: s.verdict, chips: [...s.chips], note: s.note} : {verdict: null, chips: [], note: ''}); }
+  if (!fb.draft.has(id)) { const p = fbPeek(id); fb.draft.set(id, {verdict: p.verdict, chips: [...p.chips], note: p.note}); }
   return fb.draft.get(id);
 }
 function fbDirty(id) {
-  const d = fbDraft(id), s = fb.saved.get(id);
+  const d = fbPeek(id), s = fbSaved(id);
   if (!d.verdict) return false;
   if (!s) return true;
   return d.verdict !== s.verdict || [...d.chips].sort().join() !== [...s.chips].sort().join() || d.note.trim() !== s.note.trim();
@@ -569,14 +579,14 @@ function fbStatus(id) {
   if (fb.state === 'wait') return 'Getting feedback ready…';
   if (fb.state === 'off') return 'Feedback can’t be saved here';
   if (fb.saving.has(id)) return 'Saving…';
-  const s = fb.saved.get(id);
+  const s = fbSaved(id);
   if (s && fbDirty(id)) return 'Not saved yet';
   return s ? `Saved ${shortDate(s.date)}`.trim() : '';
 }
-function fbInner(id) {
+function fbBody(id) {
   const info = fbTarget(id);
   if (!info) return '';
-  const d = fbDraft(id), off = fb.state !== 'ready', lock = off || fb.saving.has(id) ? ' disabled' : '';
+  const d = fbPeek(id), lock = fb.state !== 'ready' || fb.saving.has(id) ? ' disabled' : '';
   const thumb = (v, label) => `<button type="button" class="fb-thumb ${v}" data-key="v-${v}" data-v="${v}" aria-pressed="${d.verdict === v}"${lock}>` +
     `<svg viewBox="0 0 24 24" aria-hidden="true">${FB_ICON[v]}</svg>${label}</button>`;
   let html = `<h3>${info.t.kind === 'scenario' ? 'What do you think of this proposal?' : 'What do you think of this item?'}</h3>` +
@@ -586,27 +596,35 @@ function fbInner(id) {
       `<button type="button" class="chip" data-key="c-${esc(c.id)}" data-chip="${esc(c.id)}" aria-pressed="${d.chips.includes(c.id)}"${lock}>${esc(c.label)}</button>`).join('') + '</div>' +
       `<label class="fb-note"><span>Note (optional)</span><input type="text" data-key="note" maxlength="280" enterkeyhint="done" value="${esc(d.note)}"${lock}></label>`;
   }
-  const status = fbStatus(id);
-  return html + `<div class="fb-foot"><button type="button" class="cta fb-save" data-key="save" data-save${lock || !fbDirty(id) ? ' disabled' : ''}>Save</button>` +
-    `<span class="fb-status" role="status">${esc(status)}</span></div>`;
+  return html;
 }
-function renderFb(el) {
-  const key = el.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : null;
-  el.innerHTML = fbInner(el.getAttribute('data-fb'));
-  const again = key && $(`[data-key="${key}"]`, el);
+function renderFb(el) {        // the body is rebuilt; the Save button and the live status stay put, so "Saved" is announced
+  const id = el.getAttribute('data-fb');
+  if (!$('.fb-body', el)) {
+    el.innerHTML = '<div class="fb-body"></div><div class="fb-foot"><button type="button" class="cta fb-save" data-key="save" data-save>Save</button>' +
+      '<span class="fb-status" role="status" tabindex="-1"></span></div>';
+  }
+  const body = $('.fb-body', el), key = body.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : null;
+  if (key === 'note' && fb.draft.has(id)) { syncFb(el); return; }      // never rebuild the field the owner is typing in
+  body.innerHTML = fbBody(id);
+  const again = key && $(`[data-key="${key}"]`, body);
   if (again && !again.disabled) { again.focus({preventScroll: true}); if (again.type === 'text') again.setSelectionRange(again.value.length, again.value.length); }
+  syncFb(el);
 }
 const refreshFb = () => $$('.fb').forEach(renderFb);
-function syncFb(el) {          // typing in the note: update Save and the status without rebuilding the field
+const refreshFbFor = (id) => $$('.fb').filter((el) => el.getAttribute('data-fb') === id).forEach(renderFb);
+function syncFb(el) {          // Save and the status follow the state; typing in the note uses only this
   const id = el.getAttribute('data-fb');
   $('.fb-save', el).disabled = fb.state !== 'ready' || fb.saving.has(id) || !fbDirty(id);
-  $('.fb-status', el).textContent = fbStatus(id);
+  const st = $('.fb-status', el), text = fbStatus(id);
+  if (st.textContent !== text) st.textContent = text;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('.fb button');
   if (!b || b.disabled) return;
-  const el = b.closest('.fb'), id = el.getAttribute('data-fb'), d = fbDraft(id);
+  const el = b.closest('.fb'), id = el.getAttribute('data-fb');
   if (b.hasAttribute('data-save')) { fbSave(id); return; }
+  const d = fbDraft(id);
   if (b.hasAttribute('data-v')) {
     const v = b.getAttribute('data-v');
     if (d.verdict !== v) { d.verdict = v; const ok = chipsFor(v); d.chips = d.chips.filter((c) => ok.has(c)); }
@@ -614,44 +632,64 @@ document.addEventListener('click', (e) => {
     const c = b.getAttribute('data-chip');
     d.chips = d.chips.includes(c) ? d.chips.filter((x) => x !== c) : [...d.chips, c];
   }
-  renderFb(el);
+  refreshFbFor(id);
 });
 document.addEventListener('input', (e) => {
   if (!e.target.matches('.fb input')) return;
-  const el = e.target.closest('.fb');
-  fbDraft(el.getAttribute('data-fb')).note = e.target.value;
-  syncFb(el);
+  const el = e.target.closest('.fb'), id = el.getAttribute('data-fb');
+  fbDraft(id).note = e.target.value;
+  syncFb(el);                              // Save and the status follow; the field itself is never rebuilt while typing
 });
 async function fbSave(id) {
-  const info = fbTarget(id), d = fbDraft(id);
+  const info = fbTarget(id);
   if (!info || fb.state !== 'ready' || fb.saving.has(id) || !fbDirty(id)) return;   // one write at a time per document
-  const {t, sc} = info;
+  const d = fbDraft(id), {t, sc} = info;
   const room = t.kind === 'item' ? (sc.rooms.find((r) => r.items.some((i) => i.id === t.item)) || {room: sc.room}).room : sc.room;
-  const row = {target: t.id, target_kind: t.kind, verdict: d.verdict, chips: CHIPS.filter((c) => d.chips.includes(c.id)).map((c) => c.id),
+  const row = {target: t.id, target_kind: t.kind, verdict: d.verdict,
+    chips: CHIPS.filter((c) => c.verdict === d.verdict && d.chips.includes(c.id)).map((c) => c.id),
     scenario: sc.id, option: sc.option, room, date: localDate(), updated: new Date().toISOString()};
   if (d.note.trim()) row.note = d.note.trim();
-  fb.saving.add(id); refreshFb();
+  fb.saving.add(id); refreshFbFor(id);
   try {
     await fb.db.doc('feedback/' + fbDocId(id)).set(row);
     fb.saved.set(id, fbClean(row));
     fb.draft.delete(id);
   } catch (err) { fb.state = 'off'; }
-  fb.saving.delete(id); refreshFb();
+  fb.saving.delete(id);
+  const hadFocus = $$('.fb').some((el) => el.getAttribute('data-fb') === id && el.contains(document.activeElement));
+  if (fb.state === 'off') refreshFb(); else refreshFbFor(id);
+  if (hadFocus || document.activeElement === document.body) {      // the Save button is now disabled: keep focus in the card
+    const st = $$('.fb').find((el) => el.getAttribute('data-fb') === id);
+    if (st) $('.fb-status', st).focus({preventScroll: true});
+  }
+}
+function fbLoad(snap) {        // a server-confirmed read of the whole collection
+  const next = new Map();
+  for (const doc of snap.docs || []) {
+    const data = doc.exists ? doc.data() : null, row = fbClean(data);
+    if (row && typeof data.target === 'string') next.set(data.target, row);
+  }
+  for (const [id, row] of fb.saved) if (fb.saving.has(id)) next.set(id, row);    // an unconfirmed save of ours stays
+  const changed = [...new Set([...fb.saved.keys(), ...next.keys()])].filter((id) => JSON.stringify(fb.saved.get(id)) !== JSON.stringify(next.get(id)));
+  fb.saved = next;
+  return changed;
 }
 async function fbStart() {
   if (!window.claude || typeof window.claude.use !== 'function') { fb.state = 'off'; refreshFb(); return; }
-  const timer = setTimeout(() => { if (fb.state === 'wait') { fb.state = 'off'; refreshFb(); } }, 10000);
+  let timer = null;
   try {
     const db = await window.claude.use('db');
-    if (!db) { fb.state = 'off'; return; }
-    const snap = await db.collection('feedback').get();
-    for (const doc of snap.docs || []) {
-      const data = doc.exists ? doc.data() : null, row = fbClean(data);
-      if (row && typeof data.target === 'string') fb.saved.set(data.target, row);
-    }
-    fb.db = db; fb.state = 'ready';
-  } catch (err) { fb.state = 'off'; }
-  finally { clearTimeout(timer); refreshFb(); }
+    if (!db) { fb.state = 'off'; refreshFb(); return; }
+    fb.db = db;
+    timer = setTimeout(() => { if (fb.state === 'wait') { fb.state = 'off'; refreshFb(); } }, 10000);   // covers the read
+    db.collection('feedback').onSnapshot((snap) => {       // once, here and nowhere else
+      if (snap.metadata && snap.metadata.fromCache) return;   // a cached or empty-from-cache copy proves nothing
+      clearTimeout(timer);
+      const first = fb.state !== 'ready', changed = fbLoad(snap);
+      fb.state = 'ready';
+      if (first) refreshFb(); else changed.forEach(refreshFbFor);      // later snapshots touch only the cards that changed
+    }, () => { clearTimeout(timer); fb.state = 'off'; refreshFb(); });
+  } catch (err) { clearTimeout(timer); fb.state = 'off'; refreshFb(); }
 }
 
 let reviewRows = [];

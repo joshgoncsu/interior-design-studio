@@ -5,13 +5,16 @@ Runs where Playwright and a Chromium-family browser are installed: CI installs P
 fonts and three.js requests are blocked, so the 3D tab must show its fallback message.
 """
 
+import copy
 import json
+import os
+import pathlib
 import shutil
 
 import pytest
 
 import build_viewer as bv
-from conftest import SAMPLE, make_scenario
+from conftest import SAMPLE, SCENARIO_PROPOSAL, make_scenario
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -39,9 +42,9 @@ def browser():
         b.close()
 
 
-def open_page(browser, url, storage_throws=False):
-    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
-    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith("file://") else r.abort())
+def open_page(browser, url, storage_throws=False, scheme="light", route=None):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, color_scheme=scheme)
+    ctx.route("**/*", route or (lambda r: r.continue_() if r.request.url.startswith("file://") else r.abort()))
     if storage_throws:
         ctx.add_init_script(THROWING_STORAGE)
     page = ctx.new_page()
@@ -363,4 +366,183 @@ def test_move_button_toggles_slide_mode_and_its_hint(browser, page_url):
     assert move.get_attribute("aria-pressed") == "false"
     box = move.bounding_box()
     assert box["width"] >= 44 and box["height"] >= 44
+    assert errors == []
+
+
+# --------------------------------------------------------------------------- corner shapes and ghost labels (SPEC 5.2, 7.3)
+
+CORNER_PROPOSAL = copy.deepcopy(SCENARIO_PROPOSAL)
+CORNER_PROPOSAL["options"][0]["patch"]["add"][0]["corners"] = {"front-right": {"clip": 3}}
+CORNER_PROPOSAL["options"][0]["patch"]["change"][0]["set"]["corners"] = {"front-left": {"clip": 6}, "back-right": {"radius": 5}}
+
+
+@pytest.fixture(scope="module")
+def corner_url(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("corner-viewer")
+    scen = make_scenario(tmp / "scen", CORNER_PROPOSAL, title="Open the west wall")
+    out = tmp / "viewer.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(scen)]) == 0
+    return out
+
+
+def enter_scenario(page):
+    page.click("#scenario-btn")
+    page.click("#scenario-menu [data-scn=sc-test]")
+    page.wait_for_timeout(250)
+
+
+RECTS = """() => {
+  const r = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; };
+  const svg = document.querySelector('#plan').getBoundingClientRect();
+  return {ghost: [...document.querySelectorAll('#plan .ghostlab')].map((e) => ({id: e.getAttribute('data-id'), text: e.textContent, r: r(e)})),
+          labs: [...document.querySelectorAll('#plan .lab')].map(r), svg: [svg.left, svg.top, svg.right, svg.bottom]};
+}"""
+
+
+def overlap(a, b):
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_removed_item_is_labelled_and_the_key_sits_under_the_banner(browser, corner_url, scheme):
+    page, errors = open_page(browser, corner_url.as_uri(), scheme=scheme)
+    assert page.locator("#banner-legend").is_hidden() and page.locator("#plan .ghostlab").count() == 0      # as built: neither
+    enter_scenario(page)
+    legend = page.locator("#banner-legend")
+    assert legend.is_visible() and legend.inner_text() == "Magenta = new or changed · dashed = removed"
+    assert page.evaluate("document.querySelector('#banner').compareDocumentPosition(document.querySelector('#banner-legend')) & 4")   # after it
+    got = page.evaluate(RECTS)
+    assert [(g["id"], g["text"]) for g in got["ghost"]] == [("kitchen-base-e1", "Removed: Base cabinet")]
+    box = got["ghost"][0]["r"]
+    assert box[0] >= got["svg"][0] and box[2] <= got["svg"][2] and box[1] >= got["svg"][1] and box[3] <= got["svg"][3]
+    assert not any(overlap(box, lab) for lab in got["labs"]), "the ghost label sits on another label"
+    # the label is as legible as the others: its text color differs from the halo around it
+    colors = page.eval_on_selector("#plan .ghostlab", "e => { const c = getComputedStyle(e); return [c.fill, c.stroke]; }")
+    assert colors[0] != colors[1]
+    # tapping the label opens the ghost's detail
+    tap_center(page, "#plan .ghostlab")
+    assert page.locator("#sheet-body .tag.removed").inner_text() == "Removed"
+    assert "Not built" in page.locator("#sheet-body").inner_text()
+    assert page.locator("#sheet-title").text_content() == "Base cabinet"
+    page.click("#sheet-close")
+    tap_center(page, "#plan path.it.ghost")                                  # and the ghost itself still does
+    assert page.locator("#sheet-title").text_content() == "Base cabinet"
+    page.click("#banner .link")
+    page.wait_for_timeout(200)
+    assert page.locator("#banner-legend").is_hidden() and page.locator("#plan .ghostlab").count() == 0
+    assert errors == []
+
+
+def test_a_long_ghost_name_stays_on_the_plan_and_clear_of_the_other_labels(browser, tmp_path):
+    scen = make_scenario(tmp_path / "scen", CORNER_PROPOSAL, title="Open the west wall")
+    snap = bv.build_snapshot(SAMPLE, "2026-01-12", scenarios=[scen])
+    room = snap["scenarios"][0]["rooms"][0]
+    room["removed"][0]["name"] = "Very long name for a removed built-in cabinet"
+    out = tmp_path / "v.html"
+    out.write_text(bv.render(snap))
+    page, errors = open_page(browser, out.as_uri())
+    enter_scenario(page)
+    got = page.evaluate(RECTS)
+    box = got["ghost"][0]["r"]
+    assert box[0] >= got["svg"][0] and box[2] <= got["svg"][2]
+    assert not any(overlap(box, lab) for lab in got["labs"])
+    assert errors == []
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_corner_shapes_are_drawn_on_the_plan_and_listed_in_the_detail_panel(browser, corner_url, scheme):
+    page, errors = open_page(browser, corner_url.as_uri(), scheme=scheme)
+    enter_scenario(page)
+    d = page.get_attribute("#plan path.it[data-id='kitchen-island']", "d")
+    assert d.count("L") > 4                                                  # a shaped outline, not four corners
+    assert page.get_attribute("#plan path.it[data-id='kitchen-base-w1']", "d").count("L") == 4     # one clip: five points
+    tap_center(page, "#plan path.it[data-id='kitchen-island']")
+    body = page.locator("#sheet-body").inner_text()
+    assert "Front-left corner: 6 in angled cut" in body and "Back-right corner: 5 in rounded" in body
+    assert "countertop only" in body
+    page.click("#sheet-close")
+    tap_center(page, "#plan path.it[data-id='kitchen-base-w1']")
+    assert "Front-right corner: 3 in angled cut" in page.locator("#sheet-body").inner_text()
+    assert errors == []
+
+
+def test_as_built_items_without_corners_have_no_corner_block(browser, page_url):
+    page, errors = open_page(browser, page_url)
+    tap_center(page, "#plan path.it[data-id='kitchen-island']")
+    assert "corner" not in page.locator("#sheet-body").inner_text().lower()
+    assert errors == []
+
+
+# 3D with the real three.js, where it is unpacked (the release the page pins); skipped elsewhere so CI needs no network
+THREE_DIR = pathlib.Path(os.environ.get("IDS_THREEJS_DIR", "/tmp/three-pkg/package"))
+THREE_FILES = {"three.min.js": "build/three.min.js", "OrbitControls.js": "examples/js/controls/OrbitControls.js"}
+
+
+def local_three(route):
+    url = route.request.url
+    if url.startswith("file://"):
+        return route.continue_()
+    for name, rel in THREE_FILES.items():
+        if url.endswith(name) and "cdn.jsdelivr.net" in url:
+            return route.fulfill(path=str(THREE_DIR / rel), headers={"access-control-allow-origin": "*"}, content_type="application/javascript")
+    return route.abort()
+
+
+@pytest.fixture
+def three_browser(browser):
+    if not all((THREE_DIR / rel).exists() for rel in THREE_FILES.values()):
+        pytest.skip("no local three.js (set IDS_THREEJS_DIR to an unpacked three@0.147.0)")
+    exe = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+    try:        # software GL, on the playwright instance the module's browser came from (only one may run per process)
+        b = browser.browser_type.launch(executable_path=exe, args=["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+    except Exception as exc:
+        pytest.skip(f"no headless Chromium with software GL: {exc}")
+    yield b
+    b.close()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_3d_draws_the_cut_countertop_translucent_ghost_and_keeps_picking(three_browser, corner_url, tmp_path, scheme):
+    html = corner_url.read_text()
+    marker = "const three = {started: false, ready: false, needs: true};"
+    assert marker in html
+    page_file = tmp_path / "v.html"
+    page_file.write_text(html.replace(marker, marker + " window.three = three;"))
+    page, errors = open_page(three_browser, page_file.as_uri(), scheme=scheme, route=local_three)
+    enter_scenario(page)
+    page.click("a[data-tab='3d']")
+    page.wait_for_function("window.three && window.three.ready", timeout=20000)
+    page.wait_for_timeout(800)
+    info = page.evaluate("""() => {
+      const T = three.T, out = {};
+      for (const m of three.picks) {
+        const id = m.userData.id;
+        if (!['kitchen-island', 'kitchen-base-e1', 'kitchen-base-w1'].includes(id)) continue;
+        m.geometry.computeBoundingBox();
+        const b = m.geometry.boundingBox, size = b.getSize(new T.Vector3());
+        (out[id] = out[id] || []).push({slab: !!m.userData.slab, h: size.y, opacity: m.material.opacity, transparent: m.material.transparent,
+                                        verts: m.geometry.attributes.position.count});
+      }
+      return out;
+    }""")
+    island = sorted(info["kitchen-island"], key=lambda m: m["slab"])
+    assert [m["slab"] for m in island] == [False, True]                      # the cabinet below, then the countertop slab
+    assert island[1]["h"] == pytest.approx(1.5) and island[0]["h"] == pytest.approx(36 - 1.5)
+    assert island[1]["verts"] > island[0]["verts"]                           # the cut and the rounding add edges to the top
+    assert len(info["kitchen-base-w1"]) == 2 and len(info["kitchen-base-e1"]) == 1
+    ghost = info["kitchen-base-e1"][0]
+    assert ghost["transparent"] and ghost["opacity"] < 0.5                   # the removed cabinet stays a translucent box
+    # picking: a tap on the countertop selects the island, both of its meshes
+    pos = page.evaluate("""() => {
+      const T = three.T, m = three.picks.find((x) => x.userData.id === 'kitchen-island' && x.userData.slab);
+      const c = new T.Box3().setFromObject(m).getCenter(new T.Vector3()).project(three.camera);
+      const r = three.renderer.domElement.getBoundingClientRect();
+      return [r.left + (c.x + 1) / 2 * r.width, r.top + (1 - c.y) / 2 * r.height];
+    }""")
+    page.touchscreen.tap(*pos)
+    page.wait_for_timeout(300)
+    assert page.locator("#sheet-title").text_content() == "Island"
+    assert "Front-left corner: 6 in angled cut" in page.locator("#sheet-body").inner_text()
+    mats = page.evaluate("three.picks.filter((m) => m.userData.id === 'kitchen-island').map((m) => m.material === three.mats.get('sel'))")
+    assert mats == [True, True]
     assert errors == []

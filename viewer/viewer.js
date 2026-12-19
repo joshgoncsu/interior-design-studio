@@ -17,6 +17,7 @@ const THREE_SRC = [
   ['https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js', 'sha384-vV17nr/rMaJqmeZkFUzXLpHdQ+ME5QHKdydaqqN+3Ga39RJlNrTatJxHwGV4ml2C'],
   ['https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js', 'sha384-I0DMsfimAPIqWT8lF+oA997gRgdUi3jhidoTq3fN0zmn35smXZukD01FLnsPRU9i'],
 ];
+const TOP_IN = 1.5;   // countertop slab drawn over a cabinet whose top is cut
 const CUT_IN = 30;   // cutaway wall height
 const SEVERITIES = ['ERROR', 'WARN', 'INFO', 'SKIP'];
 const SEV_GROUP = {ERROR: 'Errors', WARN: 'Warnings', INFO: 'For your information', SKIP: 'Not checked'};
@@ -115,6 +116,7 @@ function renderScenarioUi() {
   $('#scenario-menu').innerHTML = [[null, 'As-built', 'the house as it stands'], ...SCENARIOS.map((x) => [x.id, scnLabel(x), 'proposed, not built'])].map(([id, name, sub]) =>
     `<button type="button" role="menuitemradio" data-scn="${esc(id ?? '')}" aria-checked="${(id ?? null) === state.scn}"><span>${esc(name)}</span><small>${esc(sub)}</small></button>`).join('');
   banner.hidden = !sc;
+  $('#banner-legend').hidden = !sc;
   banner.innerHTML = sc ? `<span>Proposed: ${esc(scnLabel(sc))} — not built</span><button type="button" class="link" data-scn="" aria-label="Back to as-built">‹ As-built</button>` : '';
 }
 function setScenario(id) {
@@ -179,13 +181,14 @@ function drawPlan() {
     } else out.push(`<path class="zone z-other" data-id="${esc(r.id)}" data-v="${esc(r.id)}" d="${path(r.outline)}"/>`);
   }
   for (const r of fl.rooms) {
-    for (const it of r.ghosts || []) out.push(`<path class="it ghost" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+    for (const it of r.ghosts || []) out.push(`<path class="it ghost" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.outline || it.footprint)}"/>`);
     const items = [...r.items].sort((a, c) => (a.z0 >= 40) - (c.z0 >= 40) || (a.cls === 'fixture') - (c.cls === 'fixture'));
     for (const it of items) {
       const cls = it.z0 >= 40 ? 'upper' : it.cls === 'object' ? 'object' : APPLIANCES.has(it.kind) ? 'appl' : 'fixture';
       const plan = it.plan ? ` planned" data-plan="${it.plan}` : '';
-      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}${plan}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.footprint)}"/>`);
+      out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}${plan}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.outline || it.footprint)}"/>`);
     }
+    const taken = [];   // label boxes already placed on the plan: [x0, y0, x1, y1]
     for (const it of r.items) {
       const lab = LABELS[it.kind];
       const fp = it.footprint.map((p) => P(p[0], p[1]));
@@ -194,6 +197,59 @@ function drawPlan() {
       const [cx, cy] = centroid(fp);
       const dark = APPLIANCES.has(it.kind) && state.mode === 'zones' ? ' on-dark' : '';
       out.push(`<text class="lab${dark}" x="${cx.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="middle">${lab}</text>`);
+      const hw = lab.length * 3.4 + 2;
+      taken.push([cx - hw, cy - 8, cx + hw, cy + 5]);
+    }
+    const bodies = r.items.filter((it) => it.z0 < 40).map((it) => {
+      const q = (it.outline || it.footprint).map((p) => P(p[0], p[1]));
+      return [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))];
+    });
+    for (const w of r.walls) {   // a wall is no place for a label either
+      const [ax, ay] = P(...w.a), [bx, by] = P(...w.b);
+      taken.push([Math.min(ax, bx) - 3, Math.min(ay, by) - 3, Math.max(ax, bx) + 3, Math.max(ay, by) + 3]);
+    }
+    if (state.dims) for (const w of r.walls) {   // nor the wall-length strings beside the walls (same placement as below)
+      if (w.length.v < 30 || Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) * s < 48) continue;
+      const [x1, y1] = P(...w.a), [x2, y2] = P(...w.b), nx = w.out[0], ny = -w.out[1];
+      const mx = (x1 + x2) / 2 + nx * 15, my = (y1 + y2) / 2 + ny * 15, ang = Math.atan2(y2 - y1, x2 - x1);
+      const hx = Math.abs(Math.cos(ang)) * 22 + Math.abs(Math.sin(ang)) * 7, hy = Math.abs(Math.sin(ang)) * 22 + Math.abs(Math.cos(ang)) * 7;
+      taken.push([mx - hx, my - hy, mx + hx, my + hy]);
+    }
+    const rb = [P(r.bounds[0], r.bounds[3]), P(r.bounds[2], r.bounds[1])];   // the room's own box on screen: labels belong inside it
+    const hit = (a, c) => Math.max(0, Math.min(a[2], c[2]) - Math.max(a[0], c[0])) * Math.max(0, Math.min(a[3], c[3]) - Math.max(a[1], c[1]));
+    for (const it of r.ghosts || []) {   // "Removed: <name>": inside the ghost when it fits, else where it covers the least
+      const fp = (it.outline || it.footprint).map((p) => P(p[0], p[1]));
+      const x0 = Math.min(...fp.map((p) => p[0])), x1 = Math.max(...fp.map((p) => p[0]));
+      const y0 = Math.min(...fp.map((p) => p[1])), y1 = Math.max(...fp.map((p) => p[1]));
+      const full = `Removed: ${it.name}`, room = Math.max(12, Math.floor((W - 12) / 6.1));   // ~6.1 px a character at 10.5 px, semibold
+      const text = full.length > room ? full.slice(0, room - 1) + '…' : full;
+      const hw = text.length * 3.05 + 3, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      const box = ([x, y]) => [x - hw, y - 10, x + hw, y + 4];
+      const inside = (x1 - x0) >= 2 * hw + 4 && (y1 - y0) >= 16;
+      const spots = [];
+      const cx = Math.min(Math.max(mx, hw + 2), W - hw - 2);   // a long label slides along the row rather than off the plan
+      for (const d of inside ? [0] : [12, 26, 40, 64, 90]) {
+        const ring = d ? [[cx, y1 + d], [cx, y0 - d + 7], [x1 + hw + d - 9, my + 3.5], [x0 - hw - d + 9, my + 3.5],
+          [x1 + hw + d - 9, y1 + d], [x0 - hw - d + 9, y1 + d], [x1 + hw + d - 9, y0 - d + 7], [x0 - hw - d + 9, y0 - d + 7]] : [[mx, my + 3.5]];
+        for (const c of ring) spots.push([c, d]);
+      }
+      let best = null;
+      for (const [c, d] of spots) {
+        const q = box(c);
+        if (q[0] < 2 || q[2] > W - 2 || q[1] < 2 || q[3] > H - 2) continue;
+        const out = q[0] < rb[0][0] || q[2] > rb[1][0] || q[1] < rb[0][1] || q[3] > rb[1][1];
+        const cost = 1000 * taken.reduce((n, t) => n + (hit(q, t) > 0), 0) + 0.08 * bodies.reduce((n, t) => n + hit(q, t), 0) + d + (out ? 150 : 0);
+        if (!best || cost < best.cost) best = {c, d, cost};
+      }
+      const [lx, ly] = best ? [best.c[0], best.c[1]] : [Math.min(Math.max(mx, hw + 2), W - hw - 2), Math.min(y1 + 12, H - 6)];
+      taken.push(box([lx, ly]));
+      const near = lx + hw >= x0 - 8 && lx - hw <= x1 + 8 && ly + 4 >= y0 - 8 && ly - 10 <= y1 + 8;
+      if (!near) {   // a thin leader from the label to its ghost
+        const cl = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+        const ex = cl(lx, x0, x1), ey = cl(ly - 3.5, y0, y1), tx = cl(ex, lx - hw, lx + hw), ty = cl(ey, ly - 10, ly + 4);
+        out.push(`<line class="ghostlead" x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}"/>`);
+      }
+      out.push(`<text class="ghostlab" data-id="${esc(it.id)}" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle">${esc(text)}</text>`);
     }
     for (const w of r.walls) out.push(`<line class="wall c${w.length.conflict ? 'X' : w.conf}" data-v="${esc(w.id)}" x1="${P(...w.a)[0].toFixed(1)}" y1="${P(...w.a)[1].toFixed(1)}" x2="${P(...w.b)[0].toFixed(1)}" y2="${P(...w.b)[1].toFixed(1)}"/>`);
     const openHits = [];
@@ -374,6 +430,10 @@ function provBlock(p) {
     (ev && p.src !== 'tape' && ev.title ? `<dt>Record</dt><dd>${esc(ev.title)}</dd>` : '') +
     (p.note ? `<dt>Note</dt><dd>${esc(p.note)}</dd>` : '') + '</dl>';
 }
+function cornerText(c) {
+  const name = c.corner;
+  return `${name[0].toUpperCase()}${name.slice(1)} corner: ${+c.size.toFixed(2)} in ${c.shape === 'clip' ? 'angled cut' : 'rounded'}`;
+}
 function zoneName(room, zid) { const z = room.zones.find((x) => x.id === zid); return z ? z.name : null; }
 
 function openSheet(id) {
@@ -387,7 +447,7 @@ function openSheet(id) {
     const it = obj;
     title = it.name;
     sub = [zoneName(room, it.zone) && `${zoneName(room, it.zone)} zone`, it.cls === 'fixture' ? 'built-in' : 'movable'].filter(Boolean).join(' · ');
-    const mark = e.ghost ? ['removed', 'Removed', 'Taken out in this proposal; shown as a ghost on the plan.']
+    const mark = e.ghost ? ['removed', 'Removed', 'Removed in this proposal; shown as a dashed ghost on the plan.']
       : it.plan ? [it.plan, it.plan === 'added' ? 'New' : 'Changed', it.plan === 'added' ? 'Added in this proposal.' : 'Edited in this proposal.'] : null;
     if (mark) body += `<p class="note"><span class="tag ${mark[0]}">${mark[1]}</span> ${mark[2]} <b>Not built.</b></p>`;
     const [l1, l2] = it.kind === 'island' || it.kind === 'peninsula' ? ['Length', 'Width'] : ['Width', 'Depth'];
@@ -397,6 +457,11 @@ function openSheet(id) {
     body += provBlock(it.prov);
     if (it.label && !it.label.startsWith('RoomPlan') && it.label !== it.name) body += `<p class="note">${esc(it.label)}</p>`;
     if (it.notes) body += `<p class="note">${esc(it.notes)}</p>`;
+    if (it.corners && it.corners.length) {
+      body += '<div class="block"><h3>Corners</h3><div class="rows">' + it.corners.map((c) =>
+        `<div><span>${esc(cornerText(c))}</span><span>${c.scope === 'top' ? 'countertop only' : 'whole unit'}</span></div>`).join('') +
+        (it.corners.some((c) => c.scope === 'top') ? '<p class="note" style="margin-top:6px">The cabinet below stays square; only the countertop is shaped.</p>' : '') + '</div></div>';
+    }
     if (it.clearances && it.clearances.length) {
       body += '<div class="block"><h3>Clearances</h3><div class="rows">' + it.clearances.map((c) =>
         `<div><span>${esc(c.label)}</span><span><span class="num">${f1(c.value.v)} in</span> ${confBadge(c.value)}</span></div>` +
@@ -881,14 +946,27 @@ function buildThree(keepView) {
       three.walls.push({segs, mid, out: w.out});
     }
     for (const [it, ghost] of [...r.items.map((x) => [x, false]), ...(r.ghosts || []).map((x) => [x, true])]) {
-      const geo = new T.ExtrudeGeometry(shapeOf(it.footprint), {depth: Math.max(0.5, it.z1 - it.z0), bevelEnabled: false});
+      const topCut = !!(it.outline && it.corners && it.corners[0].scope === 'top');   // a cut countertop on a square cabinet
+      const full = Math.max(0.5, it.z1 - it.z0), slab = topCut ? Math.min(TOP_IN, full / 2) : 0;
+      const geo = new T.ExtrudeGeometry(shapeOf(it.outline && !topCut ? it.outline : it.footprint), {depth: full - slab, bevelEnabled: false});
       geo.rotateX(-Math.PI / 2);
       const upper = it.z0 >= 40, kind = it.plan ? 'plan' : it.cls === 'object' ? 'obj' : APPLIANCES.has(it.kind) ? 'app' : upper ? 'up' : 'fix';
       const color = {plan: cssColor('--plan'), obj: cssColor('--obj'), app: cssColor('--app'), up: cssColor('--card'), fix: cssColor('--fix')}[kind];
-      const m = new T.Mesh(geo, ghost ? mat('ghost', cssColor('--muted'), {transparent: true, opacity: 0.2, depthWrite: false}) : mat(kind, color));
+      const top = ghost ? mat('ghost', cssColor('--muted'), {transparent: true, opacity: 0.2, depthWrite: false}) : mat(kind, color);
+      // under a cut countertop the cabinet stays square: shade it darker so the cut reads from above
+      const body = topCut && !ghost ? mat(kind + '-body', new T.Color(color).multiplyScalar(0.72)) : top;
+      const m = new T.Mesh(geo, body);
       m.position.y = it.z0; m.userData.id = it.id;
       m.add(new T.LineSegments(new T.EdgesGeometry(geo), ghost ? ghostEdge : edgeMat));
       g.add(m); three.picks.push(m);
+      if (topCut) {
+        const sg = new T.ExtrudeGeometry(shapeOf(it.outline), {depth: slab, bevelEnabled: false});
+        sg.rotateX(-Math.PI / 2);
+        const sm = new T.Mesh(sg, top);
+        sm.position.y = it.z0 + full - slab; sm.userData.id = it.id; sm.userData.slab = true;
+        sm.add(new T.LineSegments(new T.EdgesGeometry(sg), edgeMat));
+        g.add(sm); three.picks.push(sm);
+      }
     }
   }
   scene.add(g);

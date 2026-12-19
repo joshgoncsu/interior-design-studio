@@ -65,12 +65,15 @@
           <button type="button" class="fab" id="three-reset" aria-label="Reset the view">
             <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/></svg>
           </button>
+          <button type="button" class="fab" id="three-move" aria-pressed="false" aria-label="Move mode: one finger slides the view">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
+          </button>
           <button type="button" class="fab" id="three-top" aria-label="Look straight down">
             <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 12h16M12 4v16"/></svg>
           </button>
         </div>
       </div>
-      <p class="hint">Drag to orbit · pinch to zoom · tap anything for details</p>
+      <p class="hint" id="three-hint">Drag to orbit · two fingers or the move button to slide · pinch to zoom · tap anything for details</p>
     </section>
 
     <section class="view" id="view-review" aria-label="Review: rules findings" hidden>

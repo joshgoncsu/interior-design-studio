@@ -438,11 +438,14 @@ function openSheet(id) {
     }
   }
   if (type === 'zone') links.push(`<button type="button" class="cta alt" data-open="${esc(room.id)}">Whole room: ceiling, area, checklist</button>`);
+  const fbId = type === 'item' && obj.plan && scenario() ? `${scenario().id}/${obj.id}` : null;
+  if (fbId && fbTarget(fbId)) body += `<div class="fb compact" data-fb="${esc(fbId)}"></div>`;
   if (links.length) body += `<div class="links">${links.join('')}</div>`;
   body += `<p class="note">ID for chat: <span class="num">${esc(id)}</span></p>`;
   $('#sheet-title').textContent = title;
   $('#sheet-sub').textContent = sub;
   $('#sheet-body').innerHTML = body;
+  refreshFb();
   if ($('#sheet').hidden) returnFocus = document.activeElement;
   $('#sheet').hidden = false;
   $('#sheet-close').focus({preventScroll: true});
@@ -526,6 +529,169 @@ function flashItem() {
 }
 
 // ------------------------------------------------------------------ review (rules findings)
+// ------------------------------------------------------------------ feedback (SPEC §7.2, §7.3)
+// One document per target in the page's database, collection `feedback`. Nothing is written on load, only on Save.
+const CHIPS = (SNAP.feedback && SNAP.feedback.chips) || [];
+const fb = {db: null, state: 'wait', saved: new Map(), draft: new Map(), saving: new Set()};   // state: wait | ready | off
+const FB_ICON = {
+  up: '<path d="M3 10h4v10H3z"/><path d="m7 10 4-7c1.6 0 2.6 1.1 2.3 2.7L12.6 9H19a2 2 0 0 1 2 2.4l-1.3 6.8A2 2 0 0 1 17.7 20H7"/>',
+  down: '<g transform="translate(0 24) scale(1 -1)"><path d="M3 10h4v10H3z"/><path d="m7 10 4-7c1.6 0 2.6 1.1 2.3 2.7L12.6 9H19a2 2 0 0 1 2 2.4l-1.3 6.8A2 2 0 0 1 17.7 20H7"/></g>'};
+const fbDocId = (id) => id.replace(/\//g, '__');
+const pad2 = (n) => String(n).padStart(2, '0');
+const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+function shortDate(d) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || '');
+  if (!m) return '';
+  return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}${Number(m[1]) === new Date().getFullYear() ? '' : `, ${m[1]}`}`;
+}
+function fbTarget(id) {
+  for (const sc of SCENARIOS) { const t = (sc.targets || []).find((x) => x.id === id); if (t) return {t, sc}; }
+  return null;
+}
+const chipsFor = (verdict) => new Set(CHIPS.filter((c) => c.verdict === verdict).map((c) => c.id));
+function fbClean(d) {          // a stored document is untrusted text: keep only what we know how to show
+  if (!d || typeof d !== 'object' || (d.verdict !== 'up' && d.verdict !== 'down')) return null;
+  const ok = chipsFor(d.verdict);
+  return {verdict: d.verdict, chips: (Array.isArray(d.chips) ? d.chips : []).filter((c) => ok.has(c)),
+    note: typeof d.note === 'string' ? d.note : '', date: typeof d.date === 'string' ? d.date : '',
+    option: typeof d.option === 'string' ? d.option : ''};
+}
+function fbSaved(id) {         // what is stored for this target, unless it was saved for another option of the scenario
+  const s = fb.saved.get(id), info = fbTarget(id);
+  return s && info && (!s.option || s.option === info.sc.option) ? s : null;
+}
+function fbPeek(id) {          // the draft if the owner has touched it, else what is saved (nothing is cached until a touch)
+  if (fb.draft.has(id)) return fb.draft.get(id);
+  const s = fbSaved(id);
+  return s ? {verdict: s.verdict, chips: [...s.chips], note: s.note} : {verdict: null, chips: [], note: ''};
+}
+function fbDraft(id) {
+  if (!fb.draft.has(id)) { const p = fbPeek(id); fb.draft.set(id, {verdict: p.verdict, chips: [...p.chips], note: p.note}); }
+  return fb.draft.get(id);
+}
+function fbDirty(id) {
+  const d = fbPeek(id), s = fbSaved(id);
+  if (!d.verdict) return false;
+  if (!s) return true;
+  return d.verdict !== s.verdict || [...d.chips].sort().join() !== [...s.chips].sort().join() || d.note.trim() !== s.note.trim();
+}
+function fbStatus(id) {
+  if (fb.state === 'wait') return 'Getting feedback ready…';
+  if (fb.state === 'off') return 'Feedback can’t be saved here';
+  if (fb.saving.has(id)) return 'Saving…';
+  const s = fbSaved(id);
+  if (s && fbDirty(id)) return 'Not saved yet';
+  return s ? `Saved ${shortDate(s.date)}`.trim() : '';
+}
+function fbBody(id) {
+  const info = fbTarget(id);
+  if (!info) return '';
+  const d = fbPeek(id), lock = fb.state !== 'ready' || fb.saving.has(id) ? ' disabled' : '';
+  const thumb = (v, label) => `<button type="button" class="fb-thumb ${v}" data-key="v-${v}" data-v="${v}" aria-pressed="${d.verdict === v}"${lock}>` +
+    `<svg viewBox="0 0 24 24" aria-hidden="true">${FB_ICON[v]}</svg>${label}</button>`;
+  let html = `<h3>${info.t.kind === 'scenario' ? 'What do you think of this proposal?' : 'What do you think of this item?'}</h3>` +
+    `<div class="fb-thumbs" role="group" aria-label="Your verdict">${thumb('up', 'Thumbs up')}${thumb('down', 'Thumbs down')}</div>`;
+  if (d.verdict) {
+    html += `<div class="fb-chips" role="group" aria-label="Why? Optional">` + CHIPS.filter((c) => c.verdict === d.verdict).map((c) =>
+      `<button type="button" class="chip" data-key="c-${esc(c.id)}" data-chip="${esc(c.id)}" aria-pressed="${d.chips.includes(c.id)}"${lock}>${esc(c.label)}</button>`).join('') + '</div>' +
+      `<label class="fb-note"><span>Note (optional)</span><input type="text" data-key="note" maxlength="280" enterkeyhint="done" value="${esc(d.note)}"${lock}></label>`;
+  }
+  return html;
+}
+function renderFb(el) {        // the body is rebuilt; the Save button and the live status stay put, so "Saved" is announced
+  const id = el.getAttribute('data-fb');
+  if (!$('.fb-body', el)) {
+    el.innerHTML = '<div class="fb-body"></div><div class="fb-foot"><button type="button" class="cta fb-save" data-key="save" data-save>Save</button>' +
+      '<span class="fb-status" role="status" tabindex="-1"></span></div>';
+  }
+  const body = $('.fb-body', el), key = body.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : null;
+  if (key === 'note' && fb.draft.has(id)) { syncFb(el); return; }      // never rebuild the field the owner is typing in
+  body.innerHTML = fbBody(id);
+  const again = key && $(`[data-key="${key}"]`, body);
+  if (again && !again.disabled) { again.focus({preventScroll: true}); if (again.type === 'text') again.setSelectionRange(again.value.length, again.value.length); }
+  syncFb(el);
+}
+const refreshFb = () => $$('.fb').forEach(renderFb);
+const refreshFbFor = (id) => $$('.fb').filter((el) => el.getAttribute('data-fb') === id).forEach(renderFb);
+function syncFb(el) {          // Save and the status follow the state; typing in the note uses only this
+  const id = el.getAttribute('data-fb');
+  $('.fb-save', el).disabled = fb.state !== 'ready' || fb.saving.has(id) || !fbDirty(id);
+  const st = $('.fb-status', el), text = fbStatus(id);
+  if (st.textContent !== text) st.textContent = text;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.fb button');
+  if (!b || b.disabled) return;
+  const el = b.closest('.fb'), id = el.getAttribute('data-fb');
+  if (b.hasAttribute('data-save')) { fbSave(id); return; }
+  const d = fbDraft(id);
+  if (b.hasAttribute('data-v')) {
+    const v = b.getAttribute('data-v');
+    if (d.verdict !== v) { d.verdict = v; const ok = chipsFor(v); d.chips = d.chips.filter((c) => ok.has(c)); }
+  } else if (b.hasAttribute('data-chip')) {
+    const c = b.getAttribute('data-chip');
+    d.chips = d.chips.includes(c) ? d.chips.filter((x) => x !== c) : [...d.chips, c];
+  }
+  refreshFbFor(id);
+});
+document.addEventListener('input', (e) => {
+  if (!e.target.matches('.fb input')) return;
+  const el = e.target.closest('.fb'), id = el.getAttribute('data-fb');
+  fbDraft(id).note = e.target.value;
+  syncFb(el);                              // Save and the status follow; the field itself is never rebuilt while typing
+});
+async function fbSave(id) {
+  const info = fbTarget(id);
+  if (!info || fb.state !== 'ready' || fb.saving.has(id) || !fbDirty(id)) return;   // one write at a time per document
+  const d = fbDraft(id), {t, sc} = info;
+  const room = t.kind === 'item' ? (sc.rooms.find((r) => r.items.some((i) => i.id === t.item)) || {room: sc.room}).room : sc.room;
+  const row = {target: t.id, target_kind: t.kind, verdict: d.verdict,
+    chips: CHIPS.filter((c) => c.verdict === d.verdict && d.chips.includes(c.id)).map((c) => c.id),
+    scenario: sc.id, option: sc.option, room, date: localDate(), updated: new Date().toISOString()};
+  if (d.note.trim()) row.note = d.note.trim();
+  fb.saving.add(id); refreshFbFor(id);
+  try {
+    await fb.db.doc('feedback/' + fbDocId(id)).set(row);
+    fb.saved.set(id, fbClean(row));
+    fb.draft.delete(id);
+  } catch (err) { fb.state = 'off'; }
+  fb.saving.delete(id);
+  const hadFocus = $$('.fb').some((el) => el.getAttribute('data-fb') === id && el.contains(document.activeElement));
+  if (fb.state === 'off') refreshFb(); else refreshFbFor(id);
+  if (hadFocus || document.activeElement === document.body) {      // the Save button is now disabled: keep focus in the card
+    const st = $$('.fb').find((el) => el.getAttribute('data-fb') === id);
+    if (st) $('.fb-status', st).focus({preventScroll: true});
+  }
+}
+function fbLoad(snap) {        // a server-confirmed read of the whole collection
+  const next = new Map();
+  for (const doc of snap.docs || []) {
+    const data = doc.exists ? doc.data() : null, row = fbClean(data);
+    if (row && typeof data.target === 'string') next.set(data.target, row);
+  }
+  for (const [id, row] of fb.saved) if (fb.saving.has(id)) next.set(id, row);    // an unconfirmed save of ours stays
+  const changed = [...new Set([...fb.saved.keys(), ...next.keys()])].filter((id) => JSON.stringify(fb.saved.get(id)) !== JSON.stringify(next.get(id)));
+  fb.saved = next;
+  return changed;
+}
+async function fbStart() {
+  if (!window.claude || typeof window.claude.use !== 'function') { fb.state = 'off'; refreshFb(); return; }
+  let timer = null;
+  try {
+    const db = await window.claude.use('db');
+    if (!db) { fb.state = 'off'; refreshFb(); return; }
+    fb.db = db;
+    timer = setTimeout(() => { if (fb.state === 'wait') { fb.state = 'off'; refreshFb(); } }, 10000);   // covers the read
+    db.collection('feedback').onSnapshot((snap) => {       // once, here and nowhere else
+      if (snap.metadata && snap.metadata.fromCache) return;   // a cached or empty-from-cache copy proves nothing
+      clearTimeout(timer);
+      const first = fb.state !== 'ready', changed = fbLoad(snap);
+      fb.state = 'ready';
+      if (first) refreshFb(); else changed.forEach(refreshFbFor);      // later snapshots touch only the cards that changed
+    }, () => { clearTimeout(timer); fb.state = 'off'; refreshFb(); });
+  } catch (err) { clearTimeout(timer); fb.state = 'off'; refreshFb(); }
+}
+
 let reviewRows = [];
 function renderReview() {
   const sc = scenario();
@@ -556,9 +722,10 @@ function renderReview() {
   }).join('');
   const gone = rows.map((r, i) => [r, i]).filter(([r]) => r.mark === 'gone');
   const goneHtml = gone.length ? `<details class="group GONE" open><summary>Gone in this proposal <span class="n">${gone.length}</span></summary><ul>${gone.map(([r, i]) => rowHtml(r, i)).join('')}</ul></details>` : '';
-  $('#review').innerHTML = `<div class="rev-head"><h2>${sc ? `Proposed: ${esc(scnLabel(sc))}` : 'House as built'}</h2>` +
+  $('#review').innerHTML = (sc ? `<div class="fb" data-fb="${esc(sc.id)}"></div>` : '') + `<div class="rev-head"><h2>${sc ? `Proposed: ${esc(scnLabel(sc))}` : 'House as built'}</h2>` +
     `<p class="note">Rule findings for ${sc ? 'this proposal, which is not built' : 'the model as it stands'}. Tap one to see it on the plan.</p>${head}</div>` +
     (groups || goneHtml ? groups + goneHtml : '<p class="empty">No findings.</p>');
+  refreshFb();
   const n = findings().filter((f) => f.severity === 'ERROR' || f.severity === 'WARN').length;
   const badge = $('#review-badge');
   badge.hidden = !n; badge.textContent = n;
@@ -627,7 +794,8 @@ async function startThree() {
   scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 0.95));
   const sun = new T.DirectionalLight(0xffffff, 0.55); sun.position.set(-400, 900, 600); scene.add(sun);
   Object.assign(three, {T, renderer, scene, camera, controls, group: null, walls: [], picks: [], home: null});
-  controls.addEventListener('change', () => { three.needs = true; });
+  if (three.move) setMoveMode(true);   // move mode chosen before the 3D view finished loading
+  controls.addEventListener('change', () => { keepTargetOnFloor(); three.needs = true; });
   const ro = new ResizeObserver(() => {
     const w = fig.clientWidth, h = fig.clientHeight;
     if (!w || !h) return;
@@ -735,7 +903,7 @@ function buildThree(keepView) {
   if (!keepView) {
     three.fitted = false;
     if (three.sized) { setCamera('home'); three.fitted = true; }
-  }
+  } else keepTargetOnFloor();   // a kept view stays over the (possibly changed) floor
   three.needs = true;
   three.highlight && three.highlight(selIds());
 }
@@ -782,6 +950,32 @@ three.highlight = (ids) => {
 };
 $('#three-reset').addEventListener('click', () => setCamera('home'));
 $('#three-top').addEventListener('click', () => setCamera('top'));
+// Move mode: one finger (or the left mouse button) slides the view instead of orbiting. Two fingers always slide.
+function setMoveMode(on) {
+  three.move = on;
+  $('#three-move').setAttribute('aria-pressed', String(on));
+  $('#three-hint').textContent = on
+    ? 'Drag to slide · pinch to zoom · tap anything for details · tap the move button again to orbit'
+    : 'Drag to orbit · two fingers or the move button to slide · pinch to zoom · tap anything for details';
+  const {T, controls} = three;
+  if (!controls) return;
+  controls.touches.ONE = on ? T.TOUCH.PAN : T.TOUCH.ROTATE;
+  controls.mouseButtons.LEFT = on ? T.MOUSE.PAN : T.MOUSE.ROTATE;
+}
+$('#three-move').addEventListener('click', () => setMoveMode(!three.move));
+// Keep the point the camera circles inside the floor's bounding box, so a slide can't lose the house.
+function keepTargetOnFloor() {
+  const {controls, camera, home} = three;
+  if (!home || !home.corners || three.clamping) return;
+  const xs = home.corners.map((c) => c.x), zs = home.corners.map((c) => c.z), ys = home.corners.map((c) => c.y);
+  const t = controls.target, c = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  const nx = c(t.x, Math.min(...xs), Math.max(...xs)), ny = c(t.y, Math.min(...ys), Math.max(...ys)), nz = c(t.z, Math.min(...zs), Math.max(...zs));
+  const dx = nx - t.x, dy = ny - t.y, dz = nz - t.z;
+  if (!dx && !dy && !dz) return;
+  three.clamping = true;
+  t.set(nx, ny, nz); camera.position.x += dx; camera.position.y += dy; camera.position.z += dz;   // same view direction
+  three.clamping = false;
+}
 $$('[data-walls]').forEach((b) => b.addEventListener('click', () => {
   state.walls = b.getAttribute('data-walls');
   $$('[data-walls]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
@@ -826,4 +1020,5 @@ renderLegend();
 renderCapture();
 renderReview();
 route();
+fbStart();
 }

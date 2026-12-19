@@ -154,7 +154,7 @@ def test_writes_to_a_file_outside_the_engine(house, tmp_path):
     out = tmp_path / "snap.json"
     assert bs.main([str(house), "--out", str(out), "--built", "2026-01-12"]) == 0
     data = json.loads(out.read_text())
-    assert data["snapshot"] == 2 and data["built"] == "2026-01-12"
+    assert data["snapshot"] == 3 and data["built"] == "2026-01-12"
     assert data["tape"] == {"sessions": 1, "checks": 6}
 
 
@@ -196,7 +196,7 @@ def check(s):
 
 def test_snapshot_without_scenarios_has_findings_and_no_scenarios_key():
     s = snap()
-    assert "scenarios" not in s and s["snapshot"] == 2
+    assert "scenarios" not in s and s["snapshot"] == 3
     rules = {f["rule"] for f in s["findings"]}
     assert {"KIT-01", "KIT-05", "KIT-10"} <= rules
     f = next(f for f in s["findings"] if f["rule"] == "KIT-10")
@@ -401,3 +401,36 @@ def test_planned_is_left_off_a_finding_that_names_no_planned_item(scenario_dir):
     plain_findings = [f for f in sc["findings"] if not planned & set(f["entities"])]
     assert plain_findings and all("planned" not in f for f in plain_findings)
     assert all(f.get("planned") is True for f in sc["findings"] if planned & set(f["entities"]))
+
+
+# --- feedback: the chip vocabulary and each scenario's targets (SPEC §7.2, §7.3)
+
+def test_snapshot_carries_the_chip_vocabulary():
+    import decisions
+    chips = snap()["feedback"]["chips"]
+    assert [c["id"] for c in chips] == list(decisions.load_vocab())
+    assert {c["verdict"] for c in chips} == {"up", "down"}
+    assert next(c for c in chips if c["id"] == "too-modern") == {"id": "too-modern", "verdict": "down", "label": "Too modern"}
+    assert all(set(c) == {"id", "verdict", "label"} for c in chips)
+
+
+def test_scenario_targets_are_the_scenario_and_each_planned_item(scenario_dir):
+    sc = bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])["scenarios"][0]
+    assert [(t["id"], t["kind"]) for t in sc["targets"]] == [
+        ("sc-test", "scenario"), ("sc-test/kitchen-island", "item"), ("sc-test/kitchen-base-w1", "item")]     # room order
+    assert sc["targets"][0]["label"] == "Open the west wall"
+    assert sc["targets"][2]["item"] == "kitchen-base-w1" and sc["targets"][2]["label"]
+    assert "kitchen-base-e1" not in " ".join(t["id"] for t in sc["targets"])        # a removed item isn't a target
+    assert check(bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])) == []
+
+
+def test_snapshot_schema_requires_feedback_and_targets(scenario_dir):
+    s = bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])
+    no_fb = json.loads(json.dumps(s))
+    del no_fb["feedback"]
+    assert check(no_fb)
+    no_targets = json.loads(json.dumps(s))
+    del no_targets["scenarios"][0]["targets"]
+    assert check(no_targets)
+    no_targets["scenarios"][0]["targets"] = []
+    assert check(no_targets)

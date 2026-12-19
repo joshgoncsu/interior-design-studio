@@ -347,3 +347,20 @@ def test_scenario_plan_details_clear_button_ghost_and_dimension_order(browser, s
     page.wait_for_timeout(200)
     assert page.locator("#flag-clear").bounding_box()["height"] >= 44
     assert errors == []
+
+
+def test_move_button_toggles_slide_mode_and_its_hint(browser, page_url):
+    # three.js is blocked here, so this checks the control itself; the slide was checked by hand with three.js loaded
+    page, errors = open_page(browser, page_url)
+    page.click("a[data-tab='3d']")
+    move = page.locator("#three-move")
+    assert move.get_attribute("aria-pressed") == "false"
+    assert "two fingers or the move button to slide" in page.locator("#three-hint").text_content()
+    move.click()
+    assert move.get_attribute("aria-pressed") == "true"
+    assert page.locator("#three-hint").text_content().startswith("Drag to slide")
+    move.click()
+    assert move.get_attribute("aria-pressed") == "false"
+    box = move.bounding_box()
+    assert box["width"] >= 44 and box["height"] >= 44
+    assert errors == []

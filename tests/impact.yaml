@@ -58,6 +58,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   rules/general.yaml:
     - tests/golden/test_gt01_closure.py
@@ -86,6 +87,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   rules/kitchen.yaml:
     - tests/golden/test_gt01_closure.py
@@ -115,6 +117,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   rules/scan.yaml:
     - tests/golden/test_gt01_closure.py
@@ -143,6 +146,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/agents/doc-extractor.output.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -175,6 +179,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/agents/layout-drafter.output.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -207,6 +212,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/agents/photo-extractor.output.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -239,6 +245,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/agents/reviewer.output.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -271,6 +278,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/common.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -303,6 +311,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/decision.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -335,6 +344,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/evidence.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -367,6 +377,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/feedback-row.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -399,6 +410,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/floor.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -431,6 +443,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/house.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -463,6 +476,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/measurement.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -495,6 +509,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/room.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -527,6 +542,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/scenario.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -559,6 +575,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/system.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -591,6 +608,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   schema/viewer-snapshot.schema.json:
     - tests/golden/test_gt01_closure.py
@@ -623,15 +641,18 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/build_snapshot.py:
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/build_viewer.py:
     - tests/unit/test_build_viewer.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/capture_checklist.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -651,6 +672,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/check_rules.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -664,6 +686,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/counters.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -683,6 +706,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/decisions.py:
     - tests/golden/test_gt01_closure.py
@@ -710,6 +734,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/facing.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -729,6 +754,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/feedback_sync.py:
     - tests/golden/test_gt07_feedback.py
@@ -754,6 +780,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/make_fingerprints.py:
     - tests/unit/test_make_fingerprints.py
@@ -775,6 +802,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/names.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -794,6 +822,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/privacy_guard.py:
     - tests/golden/test_gt08_privacy.py
@@ -823,6 +852,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/scan_mesh.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -842,6 +872,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/scan_review.py:
     - tests/golden/test_gt03_gt05_rules.py
@@ -861,6 +892,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/scenario.py:
     - tests/golden/test_gt07_feedback.py
@@ -870,6 +902,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/test_select.py:
     - tests/unit/test_git_isolation.py
@@ -901,6 +934,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/yamlio.py:
     - tests/golden/test_gt01_closure.py
@@ -929,6 +963,7 @@ map:
     - tests/unit/test_scenario.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
+    - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
     - tests/unit/test_yamlio.py
   tests/golden/registry.yaml:

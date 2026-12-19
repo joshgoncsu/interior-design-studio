@@ -56,7 +56,8 @@ main{position:relative;overflow:hidden}
 .fabs{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:8px;z-index:2}
 .fab{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;cursor:pointer}
 #plan-fit{position:absolute;right:10px;bottom:10px}
-.fab[hidden]{display:none}
+.fab[hidden],.loading[hidden]{display:none}
+.fab[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .hint{margin:8px 16px 10px;font-size:13px;color:var(--muted);text-align:center}
 .legend{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:6px 16px 10px;font-size:13px;color:var(--muted)}
 .legend .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px;border:1px solid var(--line)}
@@ -199,3 +200,24 @@ main{position:relative;overflow:hidden}
 .mark.gone,.mark.plan{background:transparent;color:var(--plan);border-color:var(--plan)}
 .mark.gone{border-style:dashed}
 .f-text{overflow-wrap:anywhere}
+
+/* feedback: thumbs, chips and a note on a proposal or a planned item (SPEC §7.3) */
+.fb{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:4px 0 14px;display:flex;flex-direction:column;gap:10px}
+.fb.compact{margin:0;background:var(--bg)}
+.fb h3{margin:0;font-size:14px;font-weight:700}
+.fb-thumbs{display:flex;gap:8px}
+.fb-thumb{flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:12px;border:1px solid var(--line);
+  background:var(--card);font-size:14px;font-weight:600;cursor:pointer}
+.fb.compact .fb-thumb:not([aria-pressed=true]){background:var(--card)}
+.fb-thumb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.fb-thumb[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.fb-chips{display:flex;flex-wrap:wrap;gap:8px}
+.fb-note{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--muted)}
+.fb-note input{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:15px;font-weight:400}
+.fb-foot{display:flex;align-items:center;gap:12px}
+.fb-save{border:0;cursor:pointer;flex:none;min-width:96px}
+.fb button:disabled,.fb input:disabled{opacity:.5;cursor:default}
+.fb-status{font-size:13px;color:var(--muted);min-height:20px}
+.fb-status:focus{outline:none}
+.fb-status:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
+.fb-body{display:flex;flex-direction:column;gap:10px}

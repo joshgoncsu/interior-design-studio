@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/decision.schema.json",
+  "title": "decisions/log.yaml: the decision log (SPEC \u00a77.2)",
+  "description": "Thumbs and chips, one record each. A later decision on the same target names the earlier one in `supersedes`. Chips, ids and references are checked by validate.py.",
+  "type": "object",
+  "required": [
+    "decisions"
+  ],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/decision"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "target": {
+      "description": "<scenario-id> for a whole option, <scenario-id>/<item-id> for one planned item.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)?$"
+    },
+    "decision": {
+      "type": "object",
+      "required": [
+        "id",
+        "target",
+        "target_kind",
+        "verdict",
+        "chips",
+        "user",
+        "date",
+        "scenario",
+        "option",
+        "room",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/decision_id"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "target_kind": {
+          "enum": [
+            "scenario",
+            "item"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "up",
+            "down"
+          ]
+        },
+        "chips": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1
+        },
+        "date": {
+          "$ref": "common.schema.json#/$defs/date"
+        },
+        "updated": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+        },
+        "scenario": {
+          "$ref": "common.schema.json#/$defs/id"
+        },
+        "option": {
+          "$ref": "common.schema.json#/$defs/id"
+        },
+        "room": {
+          "$ref": "common.schema.json#/$defs/id"
+        },
+        "source": {
+          "enum": [
+            "viewer",
+            "chat"
+          ]
+        },
+        "supersedes": {
+          "$ref": "#/$defs/decision_id"
+        }
+      },
+      "additionalProperties": false
+    },
+    "decision_id": {
+      "type": "string",
+      "pattern": "^dec-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+$"
+    }
+  }
+}

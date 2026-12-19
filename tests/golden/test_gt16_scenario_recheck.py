@@ -12,13 +12,12 @@ import shutil
 
 import scenario as sc
 
-OPTION = {"title": "t", "rationale": "r", "decisions_considered": [], "decisions_note": "no decisions apply to this synthetic test",
-          "expected_findings": [], "structural": []}
+OPTION = {"title": "t", "rationale": "r", "shaped_by": [], "expected_findings": [], "structural": []}
 AISLE_CABINET = {"list": "fixtures", "id": "kitchen-base-aisle", "kind": "base-cabinet", "position": [122, 60],
                  "rotation": 90, "width": 24, "depth": 24, "height": 36}
 FREE_WALL_COUNTER = {"list": "fixtures", "id": "kitchen-base-w1", "kind": "base-cabinet", "wall": "kitchen-w4",
                      "offset": 24, "width": 12, "depth": 24, "height": 36}
-PROPOSAL = {"room": "kitchen", "scenario": "gt16", "options": [
+PROPOSAL = {"room": "kitchen", "scenario": "gt16", "decisions_considered": [], "options": [
     {**OPTION, "id": "gt16-aisle", "patch": {"add": [AISLE_CABINET], "remove": [], "change": []}},
     {**OPTION, "id": "gt16-free-wall", "patch": {"add": [FREE_WALL_COUNTER], "remove": [], "change": []}},
     {**OPTION, "id": "gt16-ghost", "patch": {"add": [], "remove": ["kitchen-no-such-cabinet"], "change": []}},

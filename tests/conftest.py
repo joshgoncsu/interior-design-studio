@@ -86,17 +86,17 @@ def memo_register(request, monkeypatch):
 
 # --- a scenario branch of the sample house (SPEC §8.4), made in a temp dir
 SCENARIO_PROPOSAL = {
-    "room": "kitchen", "scenario": "sc-test",
+    "room": "kitchen", "scenario": "sc-test", "decisions_considered": [],
     "options": [
-        {"id": "opt-a", "title": "Cabinet on the west wall", "rationale": "Adds storage.", "decisions_considered": [],
-         "decisions_note": "none yet", "expected_findings": [], "structural": [],
+        {"id": "opt-a", "title": "Cabinet on the west wall", "rationale": "Adds storage.", "shaped_by": [],
+         "expected_findings": [], "structural": [],
          "patch": {"add": [{"list": "fixtures", "id": "kitchen-base-w1", "kind": "base-cabinet", "wall": "kitchen-w4",
                             "offset": 60, "width": 24, "depth": 24, "height": 36,
                             "notes": "Finished end panel on the open side."}],
                    "remove": ["kitchen-base-e1"],
                    "change": [{"id": "kitchen-island", "set": {"position": [72, 54], "notes": "Moved 6 in toward the north wall."}}]}},
-        {"id": "opt-b", "title": "Drop one cabinet", "rationale": "Opens the east run.", "decisions_considered": [],
-         "decisions_note": "none yet", "expected_findings": [], "structural": [],
+        {"id": "opt-b", "title": "Drop one cabinet", "rationale": "Opens the east run.", "shaped_by": [],
+         "expected_findings": [], "structural": [],
          "patch": {"add": [], "remove": ["kitchen-base-e1"], "change": []}},
     ],
 }

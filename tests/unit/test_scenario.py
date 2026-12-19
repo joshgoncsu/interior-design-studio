@@ -19,7 +19,7 @@ WEST_CABINET = {"list": "fixtures", "id": "kitchen-base-w1", "kind": "base-cabin
 
 
 def option(oid="opt-a", add=(), remove=(), change=(), **extra):
-    o = {"id": oid, "title": "t", "rationale": "r", "decisions_considered": [], "decisions_note": "none yet",
+    o = {"id": oid, "title": "t", "rationale": "r", "shaped_by": [],
          "expected_findings": [], "structural": [],
          "patch": {"add": copy.deepcopy(list(add)), "remove": list(remove), "change": copy.deepcopy(list(change))}}
     o.update(extra)
@@ -27,7 +27,7 @@ def option(oid="opt-a", add=(), remove=(), change=(), **extra):
 
 
 def proposal(*options, room="kitchen"):
-    return {"room": room, "scenario": "sc-test", "options": list(options) or [option(add=[WEST_CABINET]), option("opt-b", add=[AISLE_CABINET])]}
+    return {"room": room, "scenario": "sc-test", "decisions_considered": [], "options": list(options) or [option(add=[WEST_CABINET]), option("opt-b", add=[AISLE_CABINET])]}
 
 
 def write(tmp_path, prop, name="p.json"):
@@ -77,24 +77,28 @@ def test_proposal_schema_accepts_a_good_proposal():
     lambda p: p["options"][0]["patch"]["add"][0].update(kind="sofa"),
     lambda p: p["options"][0]["patch"]["add"][0].pop("depth"),
     lambda p: p["options"][0]["patch"]["add"][0].pop("offset"),                # neither wall+offset nor position
-    lambda p: p["options"][0].pop("decisions_note"),                           # empty decisions need a note
+    lambda p: p["options"][0].pop("shaped_by"),                                # every option says what shaped it
+    lambda p: p.pop("decisions_considered"),
+    lambda p: p["options"][0].update(shaped_by=["not-a-decision"]),
+    lambda p: p["options"][0].update(tags=["Not Kebab"]),
     lambda p: p["options"][0].pop("structural"),
     lambda p: p["options"][0].update(extra=1),
     lambda p: p["options"][0]["patch"]["change"].append({"id": "kitchen-island", "set": {}}),
     lambda p: p["options"][0]["patch"]["change"].append({"id": "kitchen-island", "set": {"kind": "sink"}}),
     lambda p: p["options"][0]["patch"]["change"].append({"id": "kitchen-island", "set": {"width": -1}}),
     lambda p: p["options"][0].update(id="Not Kebab"),
-], ids=range(15))
+], ids=range(18))
 def test_proposal_schema_rejects(mutate):
     p = proposal()
     mutate(p)
     assert list(sc.proposal_validator().iter_errors(p))
 
 
-def test_decisions_note_is_optional_when_decisions_are_cited():
-    o = option(add=[WEST_CABINET], decisions_considered=["dec-2026-12-10-03"])
-    del o["decisions_note"]
-    assert list(sc.proposal_validator().iter_errors(proposal(o, option("opt-b", add=[AISLE_CABINET])))) == []
+def test_options_may_cite_decisions_and_carry_style_tags():
+    o = option(add=[WEST_CABINET], shaped_by=["dec-2026-12-10-03"], tags=["farmhouse", "warm"])
+    p = proposal(o, option("opt-b", add=[AISLE_CABINET]))
+    p["decisions_considered"] = ["dec-2026-12-10-03"]
+    assert list(sc.proposal_validator().iter_errors(p)) == []
 
 
 def test_object_add_needs_position_and_no_list_mixups():

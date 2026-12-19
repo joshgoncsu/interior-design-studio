@@ -4,10 +4,32 @@
   "title": "Viewer snapshot",
   "description": "What scripts/build_snapshot.py hands the viewer page (SPEC §7.3): the model's geometry, ready to draw, with every value's resolved source, date and confidence. Units are inches; x = plan east, y = plan north, z = up from the floor.",
   "type": "object",
-  "required": ["snapshot", "built", "house", "evidence", "floors", "checklists", "tape", "findings"],
+  "required": ["snapshot", "built", "house", "evidence", "floors", "checklists", "tape", "findings", "feedback"],
   "additionalProperties": false,
   "properties": {
-    "snapshot": { "description": "Format version. 2 added findings and scenarios.", "const": 2 },
+    "snapshot": { "description": "Format version. 2 added findings and scenarios; 3 added the feedback vocabulary and each scenario's targets.", "const": 3 },
+    "feedback": {
+      "description": "The chip vocabulary (rules/feedback.yaml) for the viewer's thumbs and chips (SPEC §7.2, §7.3).",
+      "type": "object",
+      "required": ["chips"],
+      "properties": {
+        "chips": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "verdict", "label"],
+            "properties": {
+              "id": { "$ref": "common.schema.json#/$defs/id" },
+              "verdict": { "enum": ["up", "down"] },
+              "label": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "built": { "$ref": "common.schema.json#/$defs/date" },
     "source": {
       "description": "Short commit hashes the snapshot was built from, when known.",
@@ -76,12 +98,28 @@
     },
     "scenario": {
       "type": "object",
-      "required": ["id", "title", "option", "room", "rooms", "findings", "gone", "recheck"],
+      "required": ["id", "title", "option", "room", "targets", "rooms", "findings", "gone", "recheck"],
       "properties": {
         "id": { "type": "string" },
         "title": { "description": "The brief's title.", "type": "string" },
         "option": { "description": "The applied option's ID.", "type": "string" },
         "room": { "description": "The room the brief is about.", "type": "string" },
+        "targets": {
+          "description": "What the owner can give feedback on (SPEC §7.2): the scenario itself (`<scenario-id>`) and each planned (added or changed) item (`<scenario-id>/<item-id>`).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "label"],
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "enum": ["scenario", "item"] },
+              "item": { "type": "string" },
+              "label": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
         "base": { "description": "The main commit the branch was cut from, when the brief records it.", "type": "string" },
         "rooms": {
           "description": "Only the rooms whose items differ from as-built. In a scenario the viewer draws these rooms' `items` in place of the as-built ones, and `removed` as ghosts.",

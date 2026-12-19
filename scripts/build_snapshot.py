@@ -41,12 +41,13 @@ from typing import Any
 from shapely.geometry import Point, Polygon
 
 import check_rules
+import decisions
 import scenario as scen_mod
 from capture_checklist import CONF_RANK, build as build_checklist, footprint, island_aisles
 from mesh_glb import GlbError
 from validate import DEFAULT_TOLERANCE_IN, ENGINE_ROOT, build_validators, load_yaml, num, polygon_area, validate
 
-SNAPSHOT_VERSION = 2   # 2: findings, and scenarios (optional)
+SNAPSHOT_VERSION = 3   # 2: findings, and scenarios (optional). 3: the feedback chip vocabulary and each scenario's feedback targets
 TAPE = "tape"          # provenance source for values taken from tape or laser sessions
 DERIVED = "derived"    # provenance source for values computed from other values
 SAMPLE_HOUSE = ENGINE_ROOT / "sample-house"
@@ -395,8 +396,12 @@ def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict]
         queue = marks.get(key(row))
         findings.append({**row, **(queue.pop(0) if queue else {"change": "same"})})
     gone = [finding_row(rid, f, base.planned.get(rid)) for rid, d in diff.items() for f in d["gone"]]
+    targets = [{"id": brief["id"], "kind": "scenario", "label": brief["title"]}]
+    for r in rooms:                                 # each planned item, in the order the room lists them
+        targets += [{"id": f"{brief['id']}/{it['id']}", "kind": "item", "item": it["id"], "label": it.get("label") or it["name"]}
+                    for it in r["items"] if it.get("plan")]
     out = {"id": brief["id"], "title": brief["title"], "option": brief["option"], "room": brief["room"],
-           "rooms": rooms, "findings": findings, "gone": gone,
+           "targets": targets, "rooms": rooms, "findings": findings, "gone": gone,
            "recheck": {"new": sum(len(d["new"]) for d in diff.values()), "gone": len(gone),
                        "changed": sum(len(d["changed"]) for d in diff.values()),
                        "unchanged": sum(d["unchanged"] for d in diff.values())}}
@@ -445,6 +450,7 @@ def build(model_dir: Path, built: str | None = None, meshes: dict[str, str] | No
         "checklists": checklists,
         "tape": {"sessions": sessions, "checks": checks},
         "findings": room_findings(base),
+        "feedback": {"chips": [{"id": c["id"], "verdict": c["verdict"], "label": c["label"]} for c in decisions.load_vocab().values()]},
     }
     if scenarios:
         seen = [Path(d).resolve() for d in scenarios]

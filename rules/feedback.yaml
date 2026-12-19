@@ -1,0 +1,20 @@
+# Feedback vocabulary (SPEC §7.2). The single source for the chips: the sync script, the decision-log validator, the
+# proposal checker and the viewer (through the snapshot) all read this file.
+# Each chip has a stable id (stored in decisions), a label (shown to the owner) and a direction (the verdict it goes with).
+# A down chip with `style_tag` names a style tag: after a current thumbs-down carrying that chip, no option of the
+# next proposals for the room may carry the tag (`scripts/decisions.py check-proposal`, GT-07).
+version: 0
+chips:
+  - {id: too-modern,       verdict: down, label: Too modern,       style_tag: modern}
+  - {id: too-traditional,  verdict: down, label: Too traditional,  style_tag: traditional}
+  - {id: too-pricey,       verdict: down, label: Too pricey}
+  - {id: too-busy,         verdict: down, label: Too busy,         style_tag: busy}
+  - {id: wrong-color,      verdict: down, label: Wrong color}
+  - {id: wont-fit,         verdict: down, label: Won't fit}
+  - {id: not-practical,    verdict: down, label: Not practical}
+  - {id: dont-need,        verdict: down, label: Don't need}
+  - {id: love-the-color,   verdict: up,   label: Love the color}
+  - {id: love-the-style,   verdict: up,   label: Love the style}
+  - {id: great-value,      verdict: up,   label: Great value}
+  - {id: practical,        verdict: up,   label: Practical}
+  - {id: more-like-this,   verdict: up,   label: More like this}

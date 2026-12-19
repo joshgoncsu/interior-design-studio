@@ -6,6 +6,7 @@
   "required": [
     "room",
     "scenario",
+    "decisions_considered",
     "options"
   ],
   "properties": {
@@ -14,6 +15,14 @@
     },
     "scenario": {
       "$ref": "../common.schema.json#/$defs/id"
+    },
+    "decisions_considered": {
+      "description": "Every current decision of this room's context (scripts/decisions.py context), by id. Empty only when the context is empty.",
+      "type": "array",
+      "items": {
+        "$ref": "../decision.schema.json#/$defs/decision_id"
+      },
+      "uniqueItems": true
     },
     "options": {
       "type": "array",
@@ -32,7 +41,7 @@
         "id",
         "title",
         "rationale",
-        "decisions_considered",
+        "shaped_by",
         "expected_findings",
         "structural",
         "patch"
@@ -49,15 +58,25 @@
           "type": "string",
           "minLength": 1
         },
-        "decisions_considered": {
+        "shaped_by": {
+          "description": "Ids of the decisions that shaped this option. May be empty only when the decision context is empty.",
           "type": "array",
           "items": {
-            "$ref": "../common.schema.json#/$defs/id"
-          }
+            "$ref": "../decision.schema.json#/$defs/decision_id"
+          },
+          "uniqueItems": true
         },
         "decisions_note": {
           "type": "string",
           "minLength": 1
+        },
+        "tags": {
+          "description": "Style tags for the option (e.g. modern, traditional, farmhouse). An option can't carry a tag that a current thumbs-down named through a style chip (rules/feedback.yaml).",
+          "type": "array",
+          "items": {
+            "$ref": "../common.schema.json#/$defs/id"
+          },
+          "uniqueItems": true
         },
         "expected_findings": {
           "type": "array",
@@ -77,22 +96,7 @@
           "$ref": "#/$defs/patch"
         }
       },
-      "additionalProperties": false,
-      "if": {
-        "properties": {
-          "decisions_considered": {
-            "maxItems": 0
-          }
-        },
-        "required": [
-          "decisions_considered"
-        ]
-      },
-      "then": {
-        "required": [
-          "decisions_note"
-        ]
-      }
+      "additionalProperties": false
     },
     "patch": {
       "type": "object",

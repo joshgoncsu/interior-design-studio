@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.interior-design-studio.dev/v1/feedback-row.schema.json",
+  "title": "A feedback row as the viewer page stores it (SPEC §7.2)",
+  "description": "One document per target in the page's `feedback` collection. `scripts/feedback_sync.py` reads a JSON list of these. Chips are checked against rules/feedback.yaml by the script, not here.",
+  "type": "object",
+  "required": ["target", "target_kind", "verdict", "chips", "scenario", "option", "room", "date", "updated"],
+  "properties": {
+    "target": { "$ref": "decision.schema.json#/$defs/target" },
+    "target_kind": { "enum": ["scenario", "item"] },
+    "verdict": { "enum": ["up", "down"] },
+    "chips": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" }, "uniqueItems": true },
+    "note": { "type": "string", "maxLength": 280 },
+    "scenario": { "$ref": "common.schema.json#/$defs/id" },
+    "option": { "$ref": "common.schema.json#/$defs/id" },
+    "room": { "$ref": "common.schema.json#/$defs/id" },
+    "date": { "$ref": "common.schema.json#/$defs/date" },
+    "updated": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" }
+  },
+  "additionalProperties": false
+}

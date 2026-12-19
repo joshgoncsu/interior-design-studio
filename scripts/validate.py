@@ -39,6 +39,8 @@ from referencing import Registry, Resource
 from shapely.geometry import Point, Polygon
 from shapely.validation import explain_validity
 
+import decisions
+
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = ENGINE_ROOT / "schema"
 
@@ -529,6 +531,8 @@ def validate(root: Path, tolerance: float = DEFAULT_TOLERANCE_IN) -> Report:
     check_references(valid, ids, report)
     facts = check_provenance(docs, report)
     rooms = [check_room_geometry(d, tolerance, report) for d in valid if d.kind == "room"]
+    for severity, code, where, detail in decisions.validate_log(root):    # decisions/log.yaml (SPEC §7.2)
+        report.add(severity, code, where, detail)
     missing_prov = sum(1 for f in report.findings if f.code == "VAL-PROV")
     report.summary = {
         "files": len(docs),

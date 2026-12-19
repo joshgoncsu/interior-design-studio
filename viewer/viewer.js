@@ -903,7 +903,7 @@ function buildThree(keepView) {
   if (!keepView) {
     three.fitted = false;
     if (three.sized) { setCamera('home'); three.fitted = true; }
-  }
+  } else keepTargetOnFloor();   // a kept view stays over the (possibly changed) floor
   three.needs = true;
   three.highlight && three.highlight(selIds());
 }
@@ -955,7 +955,7 @@ function setMoveMode(on) {
   three.move = on;
   $('#three-move').setAttribute('aria-pressed', String(on));
   $('#three-hint').textContent = on
-    ? 'Drag to slide · pinch to zoom · tap the move button again to orbit'
+    ? 'Drag to slide · pinch to zoom · tap anything for details · tap the move button again to orbit'
     : 'Drag to orbit · two fingers or the move button to slide · pinch to zoom · tap anything for details';
   const {T, controls} = three;
   if (!controls) return;
@@ -963,7 +963,7 @@ function setMoveMode(on) {
   controls.mouseButtons.LEFT = on ? T.MOUSE.PAN : T.MOUSE.ROTATE;
 }
 $('#three-move').addEventListener('click', () => setMoveMode(!three.move));
-// Keep the point the camera circles inside the floor's footprint, so a slide can't lose the house.
+// Keep the point the camera circles inside the floor's bounding box, so a slide can't lose the house.
 function keepTargetOnFloor() {
   const {controls, camera, home} = three;
   if (!home || !home.corners || three.clamping) return;
@@ -973,8 +973,7 @@ function keepTargetOnFloor() {
   const dx = nx - t.x, dy = ny - t.y, dz = nz - t.z;
   if (!dx && !dy && !dz) return;
   three.clamping = true;
-  t.set(nx, ny, nz); camera.position.x += dx; camera.position.y += dy; camera.position.z += dz;
-  controls.update();
+  t.set(nx, ny, nz); camera.position.x += dx; camera.position.y += dy; camera.position.z += dz;   // same view direction
   three.clamping = false;
 }
 $$('[data-walls]').forEach((b) => b.addEventListener('click', () => {

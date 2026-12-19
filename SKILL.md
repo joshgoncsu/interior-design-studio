@@ -29,7 +29,7 @@ You are the **orchestrator** of a studio that keeps an accurate, living model of
 ## Starting a session
 
 1. Pull both repos, side by side. In the engine clone, run `git config core.hooksPath .githooks` once so the privacy guard checks every commit and commit message (it finds the denylist in the data repo next door). Run `python scripts/validate.py <data-repo>`, and fix or report any ERROR before anything else.
-2. Once the feedback loop exists (Phase 4), run `sync`: pull new thumbs and chips from the viewer into `decisions/log.yaml`.
+2. Run `sync`: pull new thumbs and chips from the viewer into `decisions/log.yaml` (see the command table).
 3. Read `decisions/log.yaml` and `decisions/lessons.yaml` in the data repo before you suggest anything.
 4. Say in one line where things stand (phase, open PRs, what's waiting on the owner).
 
@@ -49,7 +49,8 @@ The owner has 1–2 hours a week, mostly on a phone. Every question must be easy
 - Every suggestion (layout, product, color, idea) gets an ID and is shown with thumbs up/down and optional chips.
 - **Down:** too modern · too traditional · too pricey · too busy · wrong color · won't fit · not practical · don't need
 - **Up:** love the color · love the style · great value · practical · more like this
-- Record each as `{id, target, verdict, chips[], note?, user, date, scenario}` in `decisions/log.yaml`.
+- The chips are in `rules/feedback.yaml` (stable ids, labels, direction). Record each as a decision in `decisions/log.yaml` (`schema/decision.schema.json`: `{id, target, target_kind, verdict, chips[], note?, user, date, scenario, option, room, source, supersedes?}`): from the viewer with `sync`, from chat with `python scripts/feedback_sync.py <data-repo> --add --target <scenario-id>[/<item-id>] --verdict up|down --chips <id,id> [--note TEXT]`. A later decision on the same target supersedes the earlier one; only the current ones count.
+- **Before drafting**, run `python scripts/decisions.py context <data-repo> --room <room>` and give its output to the `layout-drafter`. **Before applying**, run `python scripts/decisions.py check-proposal <data-repo> <proposal.json>` (exit 1, one line per problem: a decision left out of `decisions_considered`, an unknown `shaped_by` id, or an option tagged with a style the owner passed on). Send the problems back to the drafter for one retry.
 - **Every new suggestion set says which past decisions shaped it**, e.g. "Leaving out glossy white because you passed on X as 'too modern'."
 
 ## Importing a scan (Phase 1)
@@ -129,9 +130,9 @@ Run only what a change needs; CI runs the rest.
 | `capture` | Produce the next capture checklist (≤10 items, about 15 min): `scripts/capture_checklist.py <data-repo> --room <id> --scan-review [--mesh <evidence-id>]` | Phase 1 |
 | `publish` | Rebuild the viewer page and republish the owner's private viewer artifact (the same one each time; its link is in the data repo's README): `scripts/build_viewer.py <data-repo> --out <workspace>/viewer.html`, adding `--scenario <dir>` for each accepted or presented scenario branch (check each `scenario/<id>` branch out into its own folder first, a full copy of the data repo whose `scenarios/<id>.yaml` records the applied option; the builder runs no git). The page then offers them in the scenario menu and lists the rules findings in its Review tab. Never write it inside the engine repo. Do this after every model commit (SPEC §7.3). | Phase 2 |
 | `check [<scenario>]` | Run `scripts/validate.py <model>`, then `scripts/check_rules.py <model> [--room <id>]` on the data repo's model and report the findings grouped by severity (ERROR, WARN, INFO, SKIP), each with its rule ID (see "Checking the rules"). With a scenario, check out its branch and run `scripts/scenario.py check <model>` instead: new, gone and changed findings against its base | Phase 3 |
-| `propose <room>` | Write the brief, have the `layout-drafter` return 2–3 options, lint (`--dry-run`), apply each on its own branch, re-check, send each to the reviewer, then present, worst new findings first, each with its rule ID (see "Scenarios") | Phase 3 |
+| `propose <room>` | Write the brief, get the decision context (`python scripts/decisions.py context <data-repo> --room <room>`), have the `layout-drafter` return 2–3 options, lint (`scenario.py apply ... --dry-run`), check the log was honoured (`python scripts/decisions.py check-proposal <data-repo> <proposal.json>`), apply each on its own branch, re-check, send each to the reviewer, then present, worst new findings first, each with its rule ID (see "Scenarios") | Phase 3 |
 | `review` | Send the latest proposal or PR to the reviewer | Phase 3 |
-| `sync` | Pull viewer feedback into the decision log | Phase 4 |
+| `sync` | Pull viewer feedback into the decision log: save the viewer's feedback rows as JSON (`rows.json`), then `python scripts/feedback_sync.py <data-repo> --input rows.json [--dry-run]` (prints `N new, M already logged`; running it twice is harmless; exit 2 and nothing written on an unknown chip or a malformed row), validate, and commit `decisions/log.yaml` with the dates in the message. Feedback given in chat: `--add` (see Feedback) | Phase 4 |
 
 Later releases add `ask`, `idea`, `fit` and `roadmap` (SPEC §9).
 

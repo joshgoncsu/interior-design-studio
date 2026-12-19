@@ -41,6 +41,7 @@ from typing import Any
 from shapely.geometry import Point, Polygon
 
 import check_rules
+import corners as corner_shapes
 import decisions
 import scenario as scen_mod
 from capture_checklist import CONF_RANK, build as build_checklist, footprint, island_aisles
@@ -215,7 +216,15 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
                 print(f"WARN SNAP-SKIP: {it['id']}: no footprint (needs width, depth and a position or wall + offset)",
                       file=sys.stderr)
                 continue
-            out["items"].append(build_item(cls, it, shape, rp, taped, clearances.get(it["id"], [])))
+            item = build_item(cls, it, shape, rp, taped, clearances.get(it["id"], []))
+            if cls == "fixture":
+                cut = corner_shapes.outline(it, walls_by_id, room_poly)
+                if cut:
+                    scope = corner_shapes.scope_of(it["kind"])
+                    item["outline"] = cut           # the shaped outline; `footprint` stays the rectangle
+                    item["corners"] = [{"corner": name, "shape": shape_name, "size": r2(size), "scope": scope}
+                                       for name, (shape_name, size) in corner_shapes.corner_specs(it).items()]
+            out["items"].append(item)
     return out
 
 

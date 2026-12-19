@@ -38,6 +38,7 @@ Shared definitions (IDs, dates, provenance, measured values) are in `common.sche
 | VAL-LEN | WARN | A measured wall length disagrees with the geometry by more than the tolerance (default ±1 in) |
 | VAL-OPEN | ERROR / WARN | An opening doesn't fit its wall, or its sill/head heights don't make sense |
 | VAL-FIX | ERROR | A wall-mounted fixture runs past the end of its wall |
+| VAL-CORNER | ERROR | A fixture's corner has a size of 0 or less, more than half its width or depth, or both `clip` and `radius` |
 | VAL-ZONE | ERROR / WARN | A zone outline isn't a simple shape (ERROR); a zone extends past the room outline, two zones overlap, or an item's center sits outside its zone (WARN) |
 
 ## Agent output schemas

@@ -318,6 +318,25 @@
         "zone": { "type": ["string", "null"] },
         "wall": { "type": ["string", "null"] },
         "footprint": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 4, "maxItems": 4 },
+        "outline": {
+          "description": "The shaped outline when the fixture has cut or rounded corners (SPEC 5.2); `footprint` stays the full rectangle the rules use. For a counter-type fixture the outline is the countertop's; the cabinet below stays the rectangle.",
+          "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 5
+        },
+        "corners": {
+          "description": "The corners behind `outline`, for the detail panel. `scope` is `top` (countertop only) or `box` (the whole fixture).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["corner", "shape", "size", "scope"],
+            "properties": {
+              "corner": { "enum": ["front-left", "front-right", "back-left", "back-right"] },
+              "shape": { "enum": ["clip", "radius"] },
+              "size": { "type": "number" },
+              "scope": { "enum": ["top", "box"] }
+            },
+            "additionalProperties": false
+          }
+        },
         "z0": { "type": "number" },
         "z1": { "type": "number" },
         "height_known": { "type": "boolean" },

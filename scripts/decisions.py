@@ -69,6 +69,8 @@ def load_log_text(text: str | None) -> list[dict]:
         data = _plain(yamlio.load(text))
     except yaml.YAMLError as exc:
         raise DataError(f"{LOG_PATH}: not valid YAML") from exc
+    except ValueError as exc:   # an unquoted timestamp YAML can't turn into a date, e.g. month 19
+        raise DataError(f"{LOG_PATH}: a value isn't a real date or time ({exc}); quote it or fix it") from exc
     if data is None:
         return []
     if not isinstance(data, dict) or not isinstance(data.get("decisions") or [], list):

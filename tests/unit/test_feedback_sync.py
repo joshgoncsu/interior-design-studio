@@ -299,6 +299,17 @@ def test_a_bad_updated_time_in_the_log_is_one_line(capsys, house, tmp_path):
     assert (house / "decisions/log.yaml").read_text() == text
 
 
+def test_an_unquoted_impossible_time_in_a_hand_edited_log_is_one_line(capsys, house, tmp_path):
+    (house / "decisions").mkdir()
+    text = ("decisions:\n  - {id: dec-2026-12-14-01, target: kitchen-island-shift-a, target_kind: scenario, verdict: down, "
+            "chips: [too-modern], user: owner, date: '2026-12-14', updated: 2026-19-99T10:00:00Z, "
+            "scenario: kitchen-island-shift-a, option: kitchen-shift-a, room: kitchen, source: viewer}\n")
+    (house / "decisions/log.yaml").write_text(text)
+    rc, out, err = run(capsys, house, tmp_path, [ROW])
+    assert rc == 2 and out == "" and "\n" not in err and "isn't a real date or time" in err
+    assert (house / "decisions/log.yaml").read_text() == text
+
+
 def test_a_chat_note_is_stored(capsys, house, tmp_path):
     assert fs.main([str(house), "--add", "--target", SCN, "--verdict", "up", "--option", "o", "--room", "kitchen",
                     "--note", "love the angled end", "--date", "2026-12-16"]) == 0

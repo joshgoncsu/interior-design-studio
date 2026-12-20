@@ -94,6 +94,7 @@ def test_a_valid_log_passes_the_validator(house):
     ("two current on a target", [D(1), D(2)], "DEC-CURRENT"),
     ("scenario target mismatch", [D(1, scenario="other-scn")], "DEC-TARGET"),
     ("item outside scenario", [D(1, target="x-y/a-b", scenario="other-scn", target_kind="scenario")], "DEC-TARGET"),
+    ("item under a scenario that only shares a prefix", [D(1, target="bev-bar/x", scenario="bev")], "DEC-TARGET"),
     ("missing field", [{k: v for k, v in D(1).items() if k != "room"}], "DEC-SCHEMA"),
     ("bad source", [D(1, source="phone")], "DEC-SCHEMA"),
     ("bad id", [D(1, id="decision-1")], "DEC-SCHEMA"),

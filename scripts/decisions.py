@@ -116,6 +116,22 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(schema, registry=registry, format_checker=FormatChecker())
 
 
+def link_problems(d: dict, vocab: dict[str, dict]) -> list[tuple[str, str]]:
+    """(code, one-line message) for a decision or feedback row whose chips don't fit the vocabulary and verdict, or whose
+    target doesn't belong to its scenario. One definition for the log's checks and the feedback sync (SPEC §7.2)."""
+    out: list[tuple[str, str]] = []
+    for chip in d["chips"]:
+        if chip not in vocab:
+            out.append(("DEC-CHIP", f"unknown chip '{chip}' (not in rules/feedback.yaml)"))
+        elif vocab[chip]["verdict"] != d["verdict"]:
+            out.append(("DEC-CHIP", f"chip '{chip}' goes with a thumbs {vocab[chip]['verdict']}, not {d['verdict']}"))
+    if d["target_kind"] == "scenario" and d["target"] != d["scenario"]:
+        out.append(("DEC-TARGET", f"target '{d['target']}' is not the scenario '{d['scenario']}'"))
+    if d["target_kind"] == "item" and not d["target"].startswith(d["scenario"] + "/"):
+        out.append(("DEC-TARGET", f"item target '{d['target']}' is not under scenario '{d['scenario']}'"))
+    return out
+
+
 def validate_log(root: Path) -> list[tuple[str, str, str, str]]:
     """(severity, code, where, detail) for decisions/log.yaml under `root`; [] when there is no log."""
     path = Path(root) / LOG_PATH
@@ -147,20 +163,11 @@ def validate_log(root: Path) -> list[tuple[str, str, str, str]]:
             problems.append(("ERROR", "DEC-ID-DUP", where, f"id '{d['id']}' is already used by decisions[{seen[d['id']]}]"))
         else:
             seen[d["id"]] = i
-        for chip in d["chips"]:
-            if chip not in vocab:
-                problems.append(("ERROR", "DEC-CHIP", where, f"chip '{chip}' is not in rules/feedback.yaml"))
-            elif vocab[chip]["verdict"] != d["verdict"]:
-                problems.append(("ERROR", "DEC-CHIP", where, f"chip '{chip}' goes with a thumbs {vocab[chip]['verdict']}, not {d['verdict']}"))
-        if d["target_kind"] == "scenario" and d["target"] != d["scenario"]:
-            problems.append(("ERROR", "DEC-TARGET", where, f"target '{d['target']}' is not the scenario '{d['scenario']}'"))
-        if d["target_kind"] == "item" and not d["target"].startswith(d["scenario"] + "/"):
-            problems.append(("ERROR", "DEC-TARGET", where, f"item target '{d['target']}' is not under scenario '{d['scenario']}'"))
+        for code, msg in link_problems(d, vocab):
+            problems.append(("ERROR", code, where, msg))
         if "supersedes" in d:
             j = seen.get(d["supersedes"])
-            if d["supersedes"] == d["id"]:
-                pass
-            elif j is None:
+            if j is None:
                 problems.append(("ERROR", "DEC-SUPERSEDES", where, f"supersedes '{d['supersedes']}', which is not an earlier decision in the log"))
             elif data["decisions"][j]["target"] != d["target"]:
                 problems.append(("ERROR", "DEC-SUPERSEDES", where, f"supersedes '{d['supersedes']}', which is about another target"))

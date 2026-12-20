@@ -276,3 +276,50 @@ def test_database_export_metadata_and_null_notes_are_ignored(capsys, house, tmp_
     assert fs.clean_row({**ROW, "stars": 5})["stars"] == 5          # a real extra field is still an error
     rc, _, err = run(capsys, house, tmp_path, [{**ROW, "stars": 5, "updated": "2030-01-01T00:00:00Z"}])
     assert rc == 2 and "stars" in err
+
+
+# --- end-of-phase review (Phases 3-4)
+
+def test_a_bad_updated_time_is_one_line_and_writes_nothing(capsys, house, tmp_path):
+    run(capsys, house, tmp_path, [ROW])
+    before = (house / "decisions/log.yaml").read_bytes()
+    rc, out, err = run(capsys, house, tmp_path, [{**ITEM_ROW, "updated": "2026-19-99T10:00:00Z"}])
+    assert rc == 2 and out == "" and "\n" not in err and "not a time" in err and err.startswith("row 0")
+    assert (house / "decisions/log.yaml").read_bytes() == before
+
+
+def test_a_bad_updated_time_in_the_log_is_one_line(capsys, house, tmp_path):
+    (house / "decisions").mkdir()
+    text = ("decisions:\n  - {id: dec-2026-12-14-01, target: kitchen-island-shift-a, target_kind: scenario, verdict: down, "
+            "chips: [too-modern], user: owner, date: '2026-12-14', updated: '2026-19-99T10:00:00Z', "
+            "scenario: kitchen-island-shift-a, option: kitchen-shift-a, room: kitchen, source: viewer}\n")
+    (house / "decisions/log.yaml").write_text(text)
+    rc, out, err = run(capsys, house, tmp_path, [ROW])
+    assert rc == 2 and out == "" and "\n" not in err and "dec-2026-12-14-01" in err
+    assert (house / "decisions/log.yaml").read_text() == text
+
+
+def test_a_chat_note_is_stored(capsys, house, tmp_path):
+    assert fs.main([str(house), "--add", "--target", SCN, "--verdict", "up", "--option", "o", "--room", "kitchen",
+                    "--note", "love the angled end", "--date", "2026-12-16"]) == 0
+    assert log(house)[-1]["note"] == "love the angled end"
+
+
+def test_a_failed_write_removes_a_log_it_created(monkeypatch, house):
+    assert not (house / "decisions/log.yaml").exists()
+    monkeypatch.setattr(dec, "load_log", lambda repo: [])         # the new file then reads back short: the write is judged bad
+    with pytest.raises(dec.DataError, match="nothing written"):
+        fs.write(house, [{"id": "dec-2026-12-14-01", "target": SCN, "target_kind": "scenario", "verdict": "up", "chips": [],
+                          "user": "owner", "date": "2026-12-14", "updated": "2026-12-14T10:00:00Z", "scenario": SCN,
+                          "option": "o", "room": "kitchen", "source": "viewer"}])
+    assert not (house / "decisions/log.yaml").exists()
+
+
+def test_a_scenario_whose_name_is_a_prefix_of_another_does_not_own_its_items(capsys, house, tmp_path):
+    bad = {**ITEM_ROW, "scenario": "bev", "target": "bev-bar/island"}
+    rc, _, err = run(capsys, house, tmp_path, [bad])
+    assert rc == 2 and "not under scenario 'bev'" in err and "\n" not in err
+    ok = {**ITEM_ROW, "scenario": "bev", "target": "bev/island"}
+    assert run(capsys, house, tmp_path, [ok])[0] == 0
+    rc, _, err = run(capsys, house, tmp_path, [{**ITEM_ROW, "scenario": "bev", "target": "bevx"}])
+    assert rc == 2

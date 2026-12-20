@@ -55,15 +55,9 @@ def check_row(row: object, where: str, vocab: dict[str, dict], validator: Draft2
         loc = "/".join(str(p) for p in err.absolute_path)
         msg = err.message if len(err.message) <= 120 else err.message[:119] + "…"
         raise dec.DataError(f"{where}: {(loc + ': ') if loc else ''}{msg}")
-    for chip in row["chips"]:
-        if chip not in vocab:
-            raise dec.DataError(f"{where}: unknown chip '{chip}' (rules/feedback.yaml)")
-        if vocab[chip]["verdict"] != row["verdict"]:
-            raise dec.DataError(f"{where}: chip '{chip}' goes with a thumbs {vocab[chip]['verdict']}, not {row['verdict']}")
-    if row["target_kind"] == "scenario" and row["target"] != row["scenario"]:
-        raise dec.DataError(f"{where}: target '{row['target']}' is not the scenario '{row['scenario']}'")
-    if row["target_kind"] == "item" and not row["target"].startswith(row["scenario"] + "/"):
-        raise dec.DataError(f"{where}: item target '{row['target']}' is not under scenario '{row['scenario']}'")
+    when(row["updated"], where)
+    for _code, msg in dec.link_problems(row, vocab):
+        raise dec.DataError(f"{where}: {msg}")
 
 
 ROW_FIELDS = {"target", "target_kind", "verdict", "chips", "note", "scenario", "option", "room", "date", "updated"}
@@ -91,6 +85,14 @@ def ts(value: object) -> dt.datetime:
             text = m.group(1) + (("." + m.group(2)[:6].ljust(6, "0")) if m.group(2) else "") + m.group(3)
         t = dt.datetime.fromisoformat(text)
     return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def when(value: object, where: str) -> dt.datetime:
+    """`ts`, but a value that isn't a time is a DataError (one line) naming `where`."""
+    try:
+        return ts(value)
+    except ValueError:
+        raise dec.DataError(f"{where}: updated: '{value}' is not a time") from None
 
 
 def scalar(value: str) -> str:
@@ -122,11 +124,15 @@ def plan(log: list[dict], rows: list[dict], user: str) -> tuple[list[dict], int]
     working = list(log)
     new: list[dict] = []
     skipped = 0
+    logged = f"{dec.LOG_PATH}"
+    for d in log:
+        if d.get("updated"):
+            when(d["updated"], f"{logged}: {d.get('id')}")
     for row in sorted(rows, key=lambda r: ts(r["updated"])):
         last = latest_on(working, row["target"])
-        when = ts(row["updated"])
-        if any(d.get("target") == row["target"] and d.get("updated") and ts(d["updated"]) == when for d in working) or \
-                (last and last.get("updated") and ts(last["updated"]) > when):
+        at = ts(row["updated"])
+        if any(d.get("target") == row["target"] and d.get("updated") and ts(d["updated"]) == at for d in working) or \
+                (last and last.get("updated") and ts(last["updated"]) > at):
             skipped += 1                                   # already logged, or older than what is logged
             continue
         d = {"id": next_id(working, row["date"]), "target": row["target"], "target_kind": row["target_kind"],

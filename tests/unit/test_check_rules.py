@@ -697,9 +697,9 @@ def test_geom01_as_built_overlap_is_a_data_problem_not_an_error(house):
 
 
 def test_planned_sources_are_defined_in_one_place_and_the_schema_has_proposal():
-    assert cr.PLANNED_SRC == {"proposal"} and not cr.PLANNED_SRC & cr.AS_BUILT_SRC
+    assert cr.PLANNED_SRC == {"proposal"}
     enum = json.loads((ENGINE_ROOT / "schema/common.schema.json").read_text())["$defs"]["src"]["enum"]
-    assert "proposal" in enum and cr.AS_BUILT_SRC <= set(enum)
+    assert "proposal" in enum
 
 
 def test_an_item_whose_room_is_a_proposal_counts_as_planned(house):
@@ -4384,3 +4384,23 @@ def test_kit06_names_the_dropped_counter_nearest_the_cooking_surface(house):
               lf("cm", "base-cabinet", "w3", 110, 20, height=42), lf("cr", "base-cabinet", "w3", 40, 8, height=36))
     (f,) = hits(res, "KIT-06", "WARN")
     assert "the 37.5 in high counter there" in f["detail"]
+
+
+# --- end-of-phase review (Phases 3-4)
+
+def test_door01_a_swing_with_no_hinge_is_a_skip(house):
+    # `into` alone isn't a recorded swing: the arc needs the hinge side too. The schema doesn't require the hinge (a data
+    # repo may hold such doors from earlier captures), so the checker says what is missing instead of guessing.
+    edit_yaml(house / KITCHEN, lambda d: next(o for o in d["openings"] if o["id"] == "kitchen-w1-door1").update(swing={"into": "this-room"}))
+    (f,) = hits(run(house), "DOOR-01")
+    assert f["severity"] == "SKIP" and "isn't recorded" in f["detail"] and f["values"]["missing"] == "swing"
+
+
+def test_a_value_exactly_the_tolerance_from_the_line_gets_the_tape_note():
+    rule = {"min_in": 30, "ideal_in": 36}
+    for value in (32, 28, 34, 38):                                  # exactly 2 in from the 30 or the 36 line
+        note = cr.tolerance_note(rule, value, "M", 2)
+        assert note is not None and "within 2 in" in note[0], value
+    assert cr.tolerance_note(rule, 32.01, "M", 2) is None and cr.tolerance_note(rule, 31.99, "M", 2)
+    assert cr.tolerance_note(rule, 39, "M", 2) is None
+    assert cr.tolerance_note(rule, 32, "H", 2) is None

@@ -842,7 +842,7 @@ def test_collinear_island_pieces_that_touch_are_one_run_and_a_sink_between_them_
 def test_an_item_that_stands_in_no_run_has_no_sides():
     fx = [piece("c", "w1", 0, 60), box("f", "refrigerator", 100, 75, 30, 30, h=70)]
     runs, *_ = build(fx)
-    assert runs.sides(fx[1]) is None and not runs.in_run(fx[1])
+    assert runs.sides(fx[1]) is None and runs.placed(fx[1]) is None
     assert runs.under(fx[1]).length == 0 and runs.straight(fx[1], "left", 36).length == 0
 
 
@@ -1057,7 +1057,7 @@ def test_a_wall_that_doubles_back_on_another_is_not_a_corner():
 def test_an_unplaced_item_set_into_an_island_is_placed_in_it_though_it_is_not_a_piece():
     fx = [box("i", "island", 100, 75, 80, 36), box("mw", "microwave", 100, 75, 20, 18, h=12)]      # no mount height: not a piece
     runs, *_ = build(fx)
-    assert "mw" not in runs.pieces and runs.in_run(fx[1]) and runs.host_of(fx[1]).id == "i"
+    assert "mw" not in runs.pieces and runs.placed(fx[1]) is not None and runs.host_of(fx[1]).id == "i"
 
 
 def test_straight_on_a_side_the_run_does_not_have_is_empty():
@@ -1220,7 +1220,7 @@ def test_freestanding_pieces_of_different_depths_are_one_run_by_the_shallower_de
 def test_a_tall_island_off_the_floor_tagged_to_a_wall_it_does_not_stand_against_is_in_no_run():
     fx = [box("i", "island", 100, 40, 30, 24, wall="w1", mount_height=50)]
     runs, *_ = build(fx)
-    assert not runs.in_run(fx[0])
+    assert runs.placed(fx[0]) is None
 
 
 def test_an_oven_inside_a_longer_counter_slab_is_carried_and_a_unit_outside_it_is_not():

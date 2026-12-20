@@ -121,6 +121,7 @@
           }
         },
         "base": { "description": "The main commit the branch was cut from, when the brief records it.", "type": "string" },
+        "base_note": { "description": "One line, only when the re-check could not use the brief's base commit (the scenario folder isn't a git checkout) and used the model as built instead.", "type": "string" },
         "rooms": {
           "description": "Only the rooms whose items differ from as-built. In a scenario the viewer draws these rooms' `items` in place of the as-built ones, and `removed` as ghosts.",
           "type": "array",

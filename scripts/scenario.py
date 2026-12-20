@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +42,8 @@ from check_rules import LEGEND, SEVERITIES, DataError, has_proposal
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
 PROPOSAL_SCHEMA = ENGINE_ROOT / "schema" / "agents" / "layout-drafter.output.schema.json"
 LISTS = ("fixtures", "objects")
+PLAN_LISTS = (*LISTS, "openings")        # where an item can carry `src: proposal`
 NUMBER_FIELDS = ("width", "depth", "height", "mount_height", "offset")     # plain or measured lengths in the room schema
-LENGTH_SIDES = "nesw"
 GIT_ENV_DROP = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_PREFIX")
 
 
@@ -153,7 +153,8 @@ def resolve_base(model: Path, base: str | None, tmp: Path) -> tuple[Path, str]:
 @dataclass
 class Snapshot:
     results: dict[str, dict]      # room id -> check_rules result
-    planned: dict[str, set[str]]  # room id -> ids of items carrying src: proposal
+    planned: dict[str, set[str]]  # room id -> ids of the items the model plans (see planned_items)
+    rooms: dict[str, dict] = field(default_factory=dict)   # room id -> the room as the model records it
 
 
 def validation_errors(model: Path, briefs: bool = True) -> list[str]:
@@ -162,14 +163,44 @@ def validation_errors(model: Path, briefs: bool = True) -> list[str]:
     return [f.line() for f in validate.validate(model).errors if briefs or not f.where.startswith("scenarios/")]
 
 
-def snapshot(model: Path, rooms: list[str] | None = None) -> Snapshot:
+def plain(v: Any, notes: bool = True) -> Any:
+    """An item as the geometry and text it records, with provenance left out: `prov` blocks and the stamps on a
+    measured value ({v, src, ref, date, conf}, which count as just v). `notes` can be left out too (a notes-only
+    change is not a planned edit, SPEC §8.4)."""
+    if isinstance(v, dict):
+        if "v" in v and "src" in v:
+            return plain(v["v"], notes)
+        return {k: plain(x, notes) for k, x in v.items() if k != "prov" and (notes or k != "notes")}
+    if isinstance(v, list):
+        return [plain(x, notes) for x in v]
+    return v
+
+
+def planned_items(room: dict, base_room: dict | None = None) -> dict[str, str]:
+    """The one definition of a planned item (SPEC §8.4), as {id: 'added' | 'changed'}: `src: proposal` anywhere inside
+    the item (the checker's has_proposal) and, when a base room is given, a real difference from the base's item (notes
+    aside). A proposal the scenario inherited from its base and didn't touch is not planned. With no base room every
+    proposal counts as added. The viewer's snapshot and `scenario.py check` both use this."""
+    base = {it["id"]: it for coll in PLAN_LISTS for it in (base_room or {}).get(coll) or []}
+    out: dict[str, str] = {}
+    for coll in PLAN_LISTS:
+        for it in room.get(coll) or []:
+            if not has_proposal(it):
+                continue
+            if it["id"] not in base:
+                out[it["id"]] = "added"
+            elif plain(it, notes=False) != plain(base[it["id"]], notes=False):
+                out[it["id"]] = "changed"
+    return out
+
+
+def snapshot(model: Path, rooms: list[str] | None = None, against: Snapshot | None = None) -> Snapshot:
+    """The checker's results for `model` and which items it plans. `against` is the base's snapshot: only what differs
+    from it counts as planned."""
     results = check_rules.run(model, rooms)
     _, room_data = check_rules.load_model(model)
-    planned: dict[str, set[str]] = {}
-    for rid, room in room_data.items():
-        planned[rid] = {it["id"] for coll in ("fixtures", "objects", "openings") for it in room.get(coll) or []
-                        if has_proposal(it)}
-    return Snapshot({r["room"]: r for r in results}, planned)
+    planned = {rid: set(planned_items(room, (against.rooms.get(rid) if against else None))) for rid, room in room_data.items()}
+    return Snapshot({r["room"]: r for r in results}, planned, room_data)
 
 
 def key_of(room: str, f: dict) -> tuple:
@@ -289,8 +320,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             errs = validation_errors(d, briefs=d is model)
             if errs:
                 raise DataError(f"the {label} model has {len(errs)} validation error(s); first: {errs[0]}")
-        scen = snapshot(model, args.room)
         base = snapshot(base_dir)
+        scen = snapshot(model, args.room, against=base)
     diff = compare(base, scen, args.room)
     errors = scenario_errors(scen, args.room)
     if args.format == "json":
@@ -617,7 +648,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
             errs = validation_errors(work)
             if errs:
                 raise DataError(f"the edit fails validation ({len(errs)} error(s)), nothing changed; first: {errs[0]}")
-            scen = snapshot(work)
+            scen = snapshot(work, against=base)
         except BaseException:
             write_atomic(path, original)
             raise

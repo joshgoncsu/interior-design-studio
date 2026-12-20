@@ -130,11 +130,6 @@ def test_countertop_kinds_shape_the_top_and_the_rest_the_box():
         assert cs.scope_of(k) == "box"
 
 
-def test_describe_matches_the_viewer_wording():
-    assert cs.describe("front-right", "clip", 3) == "Front-right corner: 3 in angled cut"
-    assert cs.describe("back-left", "radius", 2.5) == "Back-left corner: 2.5 in rounded"
-
-
 # --------------------------------------------------------------------------- the model, the snapshot and the rules
 
 def kitchen_edit(house, fn):
@@ -276,12 +271,13 @@ def test_the_sides_of_a_corner_are_found_in_compass_terms(wall, front, left):
     flagged = lambda ovh: [n for n, _ in cs.standouts({**base, "overhang": ovh}, WALLS, ROOM)]       # noqa: E731
     other = next(c for c in "nesw" if c not in (front, left))
     assert flagged({}) == ["front-left"]
-    assert flagged({front: 3}) == [] and flagged({left: 3}) == []          # either of the corner's own two sides is enough
+    assert flagged({front: 3}) == [] and flagged({left: 3}) == []          # either of the corner's own two sides can cover a 3 in cut
     assert flagged({other: 9}) == ["front-left"]                            # another side's overhang doesn't help
-    assert flagged({front: 2, left: 2.9}) == ["front-left"]                 # both short
+    assert flagged({front: 1, left: 1.9}) == ["front-left"]                 # a clip needs front + side of at least its size: 2.9 < 3
+    assert flagged({front: 1, left: 2}) == []                               # exactly 3: the cabinet corner sits on the cut line
 
 
-def test_a_standout_needs_both_sides_to_be_short():
+def test_a_standout_depends_on_both_sides_together():
     fx = {"id": "i", "kind": "island", "position": [60, 50], "rotation": 0, "width": 40, "depth": 20, "corners": {"front-right": {"radius": 5}}}
     assert [n for n, _ in cs.standouts(fx, WALLS, ROOM)] == ["front-right"]               # no overhang at all
     assert cs.standouts({**fx, "overhang": {"s": measured(5)}}, WALLS, ROOM) == []         # front is south at rotation 0
@@ -290,6 +286,25 @@ def test_a_standout_needs_both_sides_to_be_short():
     assert cs.standouts({**fx, "corner_scope": "box"}, WALLS, ROOM) == []                  # a whole-unit cut leaves nothing standing out
     line = cs.standouts(fx, WALLS, ROOM)[0][1]
     assert "Front-right corner" in line and "stands out past the 5 in rounding" in line and "corner_scope: box" in line
+    assert "0 in at the front, 0 in at the right" in line
+    # a rounding: front 1.4 + side 1.4 still leaves the corner out (3.6^2 * 2 = 25.9 > 25), 1.5 + 1.5 covers it (24.5)
+    assert cs.standouts({**fx, "overhang": {"s": 1.4, "e": 1.4}}, WALLS, ROOM) != []
+    assert cs.standouts({**fx, "overhang": {"s": 1.5, "e": 1.5}}, WALLS, ROOM) == []
+
+
+@pytest.mark.parametrize("shape, size, front, side, out", [
+    # a clip: the cabinet corner is covered when front + side >= size
+    ("clip", 4, 0, 0, True), ("clip", 4, 1, 2.9, True), ("clip", 4, 1, 3, False), ("clip", 4, 4, 0, False),
+    ("clip", 4, 2, 2, False), ("clip", 4, 0, 5, False),
+    # a radius of 5: centre at (5, 5) from the corner; the corner square is where the rounding can leave the cabinet out
+    ("radius", 5, 0, 0, True), ("radius", 5, 1.4, 1.4, True), ("radius", 5, 1.5, 1.5, False), ("radius", 5, 3, 3, False),
+    ("radius", 5, 0, 4, True),                  # (5)^2 + (1)^2 = 26 > 25: still outside the rounded top
+    ("radius", 5, 0, 5, False), ("radius", 5, 5, 0, False), ("radius", 5, 0, 8, False),   # a side as long as the radius: straight edge
+    ("radius", 5, 2, 4, False),                 # 3^2 + 1^2 = 10 <= 25
+])
+def test_pokes_out_for_a_clip_and_for_a_radius(shape, size, front, side, out):
+    assert cs.pokes_out(shape, size, front, side) is out
+    assert cs.pokes_out(shape, size, side, front) is out                  # the two sides are interchangeable
 
 
 def test_a_box_scope_on_a_counter_kind_validates_and_reaches_the_snapshot(house):

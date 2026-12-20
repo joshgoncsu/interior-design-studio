@@ -17,7 +17,6 @@ SHAPES = ("clip", "radius")
 # the countertop alone takes the corner on these; any other fixture's whole box does
 TOP_KINDS = frozenset({"base-cabinet", "counter", "island", "peninsula", "vanity"})
 ARC_STEPS = 6                       # segments in a rounded corner
-TOP_THICKNESS_IN = 1.5              # the slab drawn in 3D over a cabinet whose top is cut
 
 
 def num(v: Any) -> float | None:
@@ -163,9 +162,26 @@ def compass(v: tuple[float, float]) -> str:
     return max(COMPASS, key=lambda c: v[0] * c[1][0] + v[1] * c[1][1])[0]
 
 
+def pokes_out(shape: str, size: float, front: float, side: float) -> bool:
+    """Whether the square cabinet corner stands out past a countertop corner cut or rounded by `size` when the top
+    overhangs the cabinet by `front` and `side` (inches, measured inward from the top's two edges at that corner).
+    With the top's corner at the origin and its edges along the axes, the cabinet corner is at (side, front).
+    A clip's cut line is x + y = size, so the cabinet corner is clear of the top only when side + front >= size.
+    A radius rounds the corner with a circle of radius `size` centred at (size, size); the cabinet corner is outside
+    the top when it lies in the corner square (side < size and front < size) and farther than `size` from that centre:
+    (size - side)^2 + (size - front)^2 > size^2."""
+    eps = 1e-9
+    if shape == "clip":
+        return side + front < size - eps
+    if side >= size - eps or front >= size - eps:
+        return False
+    return (size - side) ** 2 + (size - front) ** 2 > size ** 2 + eps
+
+
 def standouts(fx: dict, walls: dict[str, dict], room_poly: Polygon) -> list[tuple[str, str]]:
-    """[(corner name, owner-facing line)] for each countertop-only corner larger than the recorded overhang on both of its
-    sides: the square cabinet corner then stands out past the cut. A side with no recorded overhang counts as none."""
+    """[(corner name, owner-facing line)] for each countertop-only corner whose square cabinet corner stands out past the
+    cut or rounding, given the recorded overhang on that corner's two sides (see pokes_out). A side with no recorded
+    overhang counts as none."""
     fr = frame(fx, walls, room_poly)
     if fr is None or scope_of(fx) != "top":
         return []
@@ -174,15 +190,10 @@ def standouts(fx: dict, walls: dict[str, dict], room_poly: Polygon) -> list[tupl
     out = []
     for name, (shape, size) in corner_specs(fx).items():
         a, b = name.split("-")
-        have = max(num((fx.get("overhang") or {}).get(side[k])) or 0.0 for k in (a, b))
-        if size > have + 1e-9:
+        over = {k: num((fx.get("overhang") or {}).get(side[k])) or 0.0 for k in (a, b)}
+        if pokes_out(shape, size, over[a], over[b]):
             word = "cut" if shape == "clip" else "rounding"
             out.append((name, f"{name.capitalize()} corner: the square cabinet corner stands out past the {size:g} in {word} "
-                              f"(overhang on those sides: {have:g} in). Set corner_scope: box to cut the cabinet too."))
+                              f"(overhang there: {over[a]:g} in at the {a}, {over[b]:g} in at the {b}). "
+                              f"Set corner_scope: box to cut the cabinet too."))
     return out
-
-
-def describe(name: str, shape: str, size: float) -> str:
-    """'Front-right corner: 3 in angled cut' (owner-facing)."""
-    n = f"{size:g}"
-    return f"{name.capitalize()} corner: {n} in " + ("angled cut" if shape == "clip" else "rounded")

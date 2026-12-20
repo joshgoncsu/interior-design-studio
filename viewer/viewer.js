@@ -228,9 +228,9 @@ function drawPlan() {
     const rb = [P(r.bounds[0], r.bounds[3]), P(r.bounds[2], r.bounds[1])];   // the room's own box on screen: labels belong inside it
     for (const it of r.ghosts || []) {   // "Removed: <name>": inside the ghost when it fits, else where it covers least
       const [x0, y0, x1, y1] = boxOf(it);
-      const full = `Removed: ${it.name}`, room = Math.max(12, Math.floor((W - 12) / 6.1));   // ~6.1 px a character at 10.5 px, semibold
+      const full = `Removed: ${it.name}`, room = Math.max(12, Math.floor((W - 12) / 6.6));   // ~6.1 px a character at 10.5 px, semibold; room for wider fonts
       const text = full.length > room ? full.slice(0, room - 1) + '…' : full;
-      const hw = text.length * 3.05 + 3, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      const hw = text.length * 3.3 + 3, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;   // half width, with slack for wider fonts
       const box = ([x, y]) => [x - hw, y - 10, x + hw, y + 4];
       const inside = (x1 - x0) >= 2 * hw + 4 && (y1 - y0) >= 16;
       const cl = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -312,6 +312,11 @@ function drawPlan() {
   const north = `<g class="north" aria-hidden="true" transform="translate(${W - 20} 18)"><path d="M0,-10 L6,6 L0,2 L-6,6 Z"/><text y="18" text-anchor="middle">N</text></g>`;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = `<g id="pz" class="${state.mode === 'conf' ? 'conf' : ''}">${out.join('')}${dimsOut.join('')}</g>${north}`;
+  for (const t of svg.querySelectorAll('.ghostlab')) {   // fonts differ: measure, and nudge a label back inside the plan
+    let b; try { b = t.getBBox(); } catch (e) { continue; }
+    const dx = b.x < 2 ? 2 - b.x : (b.x + b.width > W - 2 ? (W - 2) - (b.x + b.width) : 0);
+    if (dx) t.setAttribute('x', (parseFloat(t.getAttribute('x')) + dx).toFixed(1));
+  }
   applyView();
   markSelected();
 }

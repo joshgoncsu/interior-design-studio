@@ -721,3 +721,19 @@ def test_a_removed_label_covers_no_item_when_a_clear_spot_exists(browser, tmp_pa
     assert not any(overlap(label["r"], b) for b in bodies), "the label covers an item"
     assert not any(overlap(label["r"], lab) for lab in got["labs"])
     assert errors == []
+
+
+def test_a_wider_font_still_keeps_every_removed_label_on_the_plan(browser, tmp_path):
+    # label widths are estimated before drawing; a wider font (CI's, or a phone's) is measured after and nudged back in
+    scen = make_scenario(tmp_path / "scen", CROWD)
+    out = tmp_path / "v.html"
+    assert bv.main([str(SAMPLE), "--out", str(out), "--built", "2026-01-12", "--scenario", str(scen)]) == 0
+    page, errors = open_page(browser, out.as_uri())
+    page.add_style_tag(content="#plan .ghostlab{letter-spacing:1.5px}")
+    enter_scenario(page)
+    got = page.evaluate(CROWD_RECTS)
+    svg = got["svg"]
+    for g in got["ghostLabels"]:
+        r = g["r"]
+        assert r[0] >= svg[0] - 0.5 and r[2] <= svg[2] + 0.5, g["id"]
+    assert errors == []

@@ -434,3 +434,94 @@ def test_snapshot_schema_requires_feedback_and_targets(scenario_dir):
     assert check(no_targets)
     no_targets["scenarios"][0]["targets"] = []
     assert check(no_targets)
+
+
+# --- end-of-phase review (Phases 3-4): the re-check baseline, one-line refusals
+
+def test_a_brief_room_that_isnt_in_the_model_is_one_line_exit_2(scenario_dir, tmp_path, capsys):
+    # the brief's room is real in the scenario folder but the model passed in doesn't have it
+    path = scenario_dir / "scenarios/sc-test.yaml"
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "room": "dining"}, sort_keys=False))
+    model = tmp_path / "model"
+    shutil.copytree(SAMPLE, model)
+    (model / "rooms/dining.yaml").unlink()
+    edit_yaml(model / "rooms/kitchen.yaml", lambda r: [o.pop("to", None) for o in r["openings"]])
+    with pytest.raises(bs.ScenarioError, match="scenario room 'dining' isn't in the model"):
+        bs.build(model, built="2026-01-12", scenarios=[scenario_dir])
+    rc = bs.main([str(model), "--scenario", str(scenario_dir)])
+    err = capsys.readouterr().err.strip()
+    assert rc == 2 and "\n" not in err and "dining" in err and err.startswith("snapshot not built")
+
+
+def test_a_scenario_folder_that_is_not_a_checkout_says_which_baseline_it_used(scenario_dir):
+    sc = bs.build(SAMPLE, built="2026-01-12", scenarios=[scenario_dir])["scenarios"][0]
+    assert sc["base"] == "abc1234"
+    assert sc["base_note"].startswith("Re-checked against the model as built") and "isn't a git checkout" in sc["base_note"]
+    assert "\n" not in sc["base_note"]
+    assert check({**snap(), "scenarios": [sc]}) == []
+
+
+def test_a_brief_without_a_base_has_no_note(tmp_path):
+    d = scenario_of(tmp_path, lambda r: None)
+    edit_yaml(d / "scenarios/sc-x.yaml", lambda b: b.pop("base"))
+    sc = bs.build(SAMPLE, built="2026-01-12", scenarios=[d])["scenarios"][0]
+    assert "base_note" not in sc and "base" not in sc
+
+
+def git_scenario(tmp_path):
+    """A scenario checkout whose brief's base is the commit before the option was applied."""
+    import os
+    import subprocess
+    import scenario as scen
+    ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+    def git(*args):
+        p = subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, env={**os.environ, **ident})
+        assert p.returncode == 0, p.stderr
+        return p.stdout.strip()
+    from conftest import SCENARIO_PROPOSAL, write_brief
+    d = tmp_path / "checkout"
+    shutil.copytree(SAMPLE, d)
+    git("init", "-q", "-b", "scenario/sc-test")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    prop = tmp_path / "proposal.json"
+    prop.write_text(json.dumps(SCENARIO_PROPOSAL))
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert scen.main(["apply", str(d), "--proposal", str(prop), "--option", "opt-a", "--date", "2026-01-12"]) in (0, 1)
+    write_brief(d, "sc-test")
+    edit_yaml(d / "scenarios/sc-test.yaml", lambda b: b.update(base=base))
+    return d, base
+
+
+def test_the_recheck_uses_the_briefs_base_commit_when_the_folder_is_a_checkout(tmp_path):
+    d, base = git_scenario(tmp_path)
+    as_built = tmp_path / "as-built"                       # a model that has already lost the cabinet the option removes
+    shutil.copytree(SAMPLE, as_built)
+    edit_yaml(as_built / "rooms/kitchen.yaml", lambda r: r["fixtures"].remove(next(f for f in r["fixtures"] if f["id"] == "kitchen-base-e1")))
+    sc = bs.build(as_built, built="2026-01-12", scenarios=[d])["scenarios"][0]
+    assert sc["base"] == base and "base_note" not in sc
+    assert [i["id"] for i in sc["rooms"][0]["removed"]] == ["kitchen-base-e1"]       # from the base commit, not from the model passed in
+    assert check({**snap(as_built), "scenarios": [sc]}) == []
+
+
+def test_a_base_commit_missing_from_the_checkout_is_one_line_exit_2(tmp_path, capsys):
+    d, _ = git_scenario(tmp_path)
+    edit_yaml(d / "scenarios/sc-test.yaml", lambda b: b.update(base="0" * 40))
+    with pytest.raises(bs.ScenarioError, match="isn't in this checkout"):
+        bs.build(SAMPLE, built="2026-01-12", scenarios=[d])
+
+
+def test_planned_items_has_one_definition_for_the_checker_and_the_viewer(scenario_dir):
+    import scenario as scen
+    room_data = yamlio.load(scenario_dir / "rooms/kitchen.yaml")
+    base_room = yamlio.load(SAMPLE / "rooms/kitchen.yaml")
+    assert scen.planned_items(room_data, base_room) == {"kitchen-base-w1": "added", "kitchen-island": "changed"}
+    assert set(scen.planned_items(room_data)) == {"kitchen-base-w1", "kitchen-island"}      # no base room: every proposal is added
+    assert scen.planned_items(room_data, room_data) == {}                                   # inherited and untouched
+    assert scen.snapshot(scenario_dir).planned["kitchen"] == {"kitchen-base-w1", "kitchen-island"}
+    assert scen.snapshot(scenario_dir, against=scen.snapshot(SAMPLE)).planned["kitchen"] == {"kitchen-base-w1", "kitchen-island"}
+    assert scen.snapshot(scenario_dir, against=scen.snapshot(scenario_dir)).planned["kitchen"] == set()

@@ -806,7 +806,7 @@ function renderReview() {
   let head = '';
   if (sc) {
     const c = sc.recheck;
-    head = `<p class="recheck"><b>Re-check against as-built:</b> ${c.new} new · ${c.gone} gone · ${c.changed} changed · ${c.unchanged} unchanged</p>`;
+    head = `<p class="recheck"><b>Re-check against the base:</b> ${c.new} new · ${c.gone} gone · ${c.changed} changed · ${c.unchanged} unchanged</p>${sc.base_note ? `<p class="note">${esc(sc.base_note)}</p>` : ''}`;
   }
   const groups = SEVERITIES.map((name) => {
     const list = rows.map((r, i) => [r, i]).filter(([r]) => r.f.severity === name && r.mark !== 'gone');

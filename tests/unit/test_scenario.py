@@ -191,11 +191,11 @@ def test_restores_even_when_the_rules_check_blows_up(capsys, house, tmp_path, mo
     calls = []
     real = sc.snapshot
 
-    def flaky(model, rooms=None):
+    def flaky(model, rooms=None, against=None):
         calls.append(1)
         if len(calls) == 2:                                # the after-edit snapshot
             raise sc.DataError("boom")
-        return real(model, rooms)
+        return real(model, rooms, against)
     monkeypatch.setattr(sc, "snapshot", flaky)
     rc, _, err = apply(capsys, house, tmp_path, proposal())
     assert rc == 2 and "boom" in err

@@ -35,6 +35,7 @@ import json
 import math
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -337,37 +338,35 @@ def raw_items(room: dict) -> dict[str, dict]:
     return {it["id"]: it for coll in ("fixtures", "objects") for it in room.get(coll) or []}
 
 
-def plain(v: Any, notes: bool = True) -> Any:
-    """An item as the geometry and text it records, with provenance left out: `prov` blocks and the stamps on a
-    measured value ({v, src, ref, date, conf}, which count as just v). `notes` can be left out too (a notes-only
-    change is not a planned edit, SPEC §8.4)."""
-    if isinstance(v, dict):
-        if "v" in v and "src" in v:
-            return plain(v["v"], notes)
-        return {k: plain(x, notes) for k, x in v.items() if k != "prov" and (notes or k != "notes")}
-    if isinstance(v, list):
-        return [plain(x, notes) for x in v]
-    return v
+def scenario_baseline(scen_dir: Path, brief: dict, base: "scen_mod.Snapshot", tmp: Path) -> tuple["scen_mod.Snapshot", Path | None, str | None]:
+    """What the scenario is re-checked against: the brief's `base` commit, resolved as `scenario.py check` does (SPEC
+    §7.3), as (snapshot, folder of that export or None for the as-built model, note). With no base in the brief the
+    as-built model is the baseline. When the folder isn't a git checkout the commit can't be read, so the as-built model
+    passed in stands in and the note says so. A checkout that lacks the commit is an error, as it is for `check`."""
+    ref = brief.get("base")
+    if not ref or str(ref) in ("null", "~"):
+        return base, None, None
+    ref = str(ref)
+    if not scen_mod.in_work_tree(scen_dir):
+        return base, None, (f"Re-checked against the model as built: base commit {ref[:12]} can't be read because the "
+                            f"scenario folder isn't a git checkout.")
+    commit = scen_mod.resolve_commit(scen_dir, ref)
+    if not commit:
+        raise ScenarioError(f"{scen_dir}: base commit '{ref}' isn't in this checkout (fetch it, or the brief's base is wrong)")
+    dest = tmp / "base"
+    dest.mkdir()
+    try:
+        scen_mod.export_ref(scen_dir, commit, dest)
+    except check_rules.DataError as exc:
+        raise ScenarioError(f"{scen_dir}: {exc}") from exc
+    errs = scen_mod.validation_errors(dest, briefs=False)
+    if errs:
+        raise ScenarioError(f"{scen_dir}: the base model has {len(errs)} validation error(s); first: {errs[0]}")
+    return scen_mod.snapshot(dest), dest, None
 
 
-def planned_ids(room: dict, base_room: dict | None = None) -> dict[str, str]:
-    """Items this scenario plans, as {id: 'added' | 'changed'}. Planned means `src: proposal` anywhere inside the
-    item (the checker's has_proposal, SPEC §8.2) and, for an item the base has, a real difference from it: a
-    proposal the scenario inherited from its base and didn't touch is not a change."""
-    base = raw_items(base_room or {})
-    out = {}
-    for iid, it in raw_items(room).items():
-        if not check_rules.has_proposal(it):
-            continue
-        if iid not in base:
-            out[iid] = "added"
-        elif plain(it, notes=False) != plain(base[iid], notes=False):
-            out[iid] = "changed"
-    return out
-
-
-def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict], base: "scen_mod.Snapshot", house_id: str) -> dict:
-    """One scenario: the rooms it changes, its findings and the re-check against as-built."""
+def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict], as_built: "scen_mod.Snapshot", house_id: str) -> dict:
+    """One scenario: the rooms it changes, its findings and the re-check against its base (see scenario_baseline)."""
     scen_dir = Path(scen_dir)
     brief = scenario_brief(scen_dir)
     if load_yaml(scen_dir / "house.yaml")["id"] != house_id:
@@ -375,17 +374,24 @@ def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict]
     if brief["room"] not in built_rooms:
         raise ScenarioError(f"{scen_dir}: scenario room '{brief['room']}' isn't in the model")
     taped, _, _ = tape_values(scen_dir)
-    base_raw, scen_raw = raw_rooms(model_dir), raw_rooms(scen_dir)
+    with tempfile.TemporaryDirectory() as t:
+        base, base_dir, note = scenario_baseline(scen_dir, brief, as_built, Path(t))
+        base_raw, scen_raw = base.rooms, raw_rooms(scen_dir)
+        before_rooms = built_rooms
+        if base_dir is not None:                    # the rooms as they stood at the base, for what the scenario removes
+            base_taped, _, _ = tape_values(base_dir)
+            before_rooms = {rid: build_room(base_dir, r, base_taped) for rid, r in raw_rooms(base_dir).items()}
+        snap = scen_mod.snapshot(scen_dir, against=base)
     rooms = []
     for rid, raw in scen_raw.items():
         if rid not in built_rooms:
             raise ScenarioError(f"{scen_dir}: room '{rid}' isn't in the model")
-        planned = planned_ids(raw, base_raw[rid])
-        old, new = raw_items(base_raw[rid]), raw_items(raw)
-        if old.keys() == new.keys() and all(plain(old[i]) == plain(new[i]) for i in new):
+        planned = scen_mod.planned_items(raw, base_raw.get(rid))
+        old, new = raw_items(base_raw.get(rid) or {}), raw_items(raw)
+        if old.keys() == new.keys() and all(scen_mod.plain(old[i]) == scen_mod.plain(new[i]) for i in new):
             continue            # nothing in the room differs from as built
         built = build_room(scen_dir, raw, taped)
-        before = {it["id"]: it for it in built_rooms[rid]["items"]}
+        before = {it["id"]: it for it in before_rooms.get(rid, {"items": []})["items"]}
         items = []
         for it in built["items"]:
             if it["id"] in planned:
@@ -393,7 +399,6 @@ def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict]
             items.append(it)
         removed = [it for iid, it in before.items() if iid not in {i["id"] for i in built["items"]}]
         rooms.append({"room": rid, "items": items, "removed": removed})
-    snap = scen_mod.snapshot(scen_dir)
     diff = {d["room"]: d for d in scen_mod.compare(base, snap)}
     key = lambda f: (f["room"], f["rule"], tuple(sorted(f["entities"])), f["severity"], f["detail"])   # noqa: E731
     marks: dict[tuple, list[dict]] = {}
@@ -419,6 +424,8 @@ def build_scenario(scen_dir: Path, model_dir: Path, built_rooms: dict[str, dict]
                        "unchanged": sum(d["unchanged"] for d in diff.values())}}
     if brief.get("base"):
         out["base"] = brief["base"]
+    if note:
+        out["base_note"] = note
     return out
 
 

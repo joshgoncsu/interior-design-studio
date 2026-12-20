@@ -734,9 +734,6 @@ class Runs:
         best = min(found)
         return best[3], not best[0]
 
-    def in_run(self, item: dict) -> bool:
-        return self._place(item) is not None
-
     def placed(self, item: dict) -> Placed | None:
         """Where an item stands: its run, its interval along it, its depth and its front line (see Placed)."""
         got = self._place(item)
@@ -787,12 +784,12 @@ class Runs:
         within join_gap_in of each other in plan, as the walk of the landing frontage requires of its end pieces. A piece
         tagged to the other wall that stands in the corner square isn't a piece of this wall's run seen from here (it is the
         corner itself), so it doesn't count; one beyond the corner square does, whichever wall it is tagged to."""
-        def nearest(r: Run, at: str, o: Run, o_at: str):
+        def nearest(r: Run, at: str, o: Run):
             mine = [p for p in self.pieces.values() if p.run is r]
             mine += [q for q in (*r.pieces, *r.blockers) if self.pieces.get(q.id) is not q
                      and not self._in_square(q.shape, r, at, o)]
             return min(mine, key=lambda p: max((r.length - p.s1) if at == "high" else p.s0, 0.0), default=None)
-        pa, pb = nearest(run, end, other, o_end), nearest(other, o_end, run, end)
+        pa, pb = nearest(run, end, other), nearest(other, o_end, run)
         return pa is not None and pb is not None and pa.shape.distance(pb.shape) <= self.gap + EPS
 
     def route(self, a: dict, b: dict) -> Route | None:

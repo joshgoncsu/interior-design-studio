@@ -44,6 +44,13 @@ def test_gt03_a_34_in_aisle_is_an_error(house):
     assert cr.main([str(house), "--room", "kitchen"]) == 1
 
 
+def test_gt03_an_aisle_of_exactly_36_in_is_a_warn_not_an_error(house):
+    set_aisle(house, 36)                                   # the ERROR line is "below 36 in", so 36 itself passes it
+    (f,) = of(check(house), "KIT-01")
+    assert f["severity"] == "WARN" and f["values"]["clear_in"] == 36
+    assert cr.main([str(house), "--room", "kitchen"]) == 0
+
+
 def test_gt04_missing_appliance_door_data_is_a_skip_never_an_error(house):
     def strip(d):
         for f in d["fixtures"]:

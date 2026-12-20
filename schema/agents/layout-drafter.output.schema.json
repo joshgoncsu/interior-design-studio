@@ -249,6 +249,12 @@
         "overhang": {
           "$ref": "../room.schema.json#/$defs/fixture/properties/overhang"
         },
+        "corners": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/corners"
+        },
+        "corner_scope": {
+          "$ref": "../room.schema.json#/$defs/fixture/properties/corner_scope"
+        },
         "zone": {
           "$ref": "../room.schema.json#/$defs/fixture/properties/zone"
         },
@@ -383,6 +389,21 @@
                   "type": "number",
                   "minimum": 0
                 }
+              }
+            },
+            "corner_scope": {
+              "$ref": "../room.schema.json#/$defs/fixture/properties/corner_scope"
+            },
+            "corners": {
+              "description": "Merged corner by corner: a corner not named keeps its shape; a named corner is replaced whole (clip or radius, in inches).",
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "front-left": {"type": "object", "additionalProperties": false, "properties": {"clip": {"type": "number", "exclusiveMinimum": 0}, "radius": {"type": "number", "exclusiveMinimum": 0}}, "oneOf": [{"required": ["clip"]}, {"required": ["radius"]}]},
+                "front-right": {"type": "object", "additionalProperties": false, "properties": {"clip": {"type": "number", "exclusiveMinimum": 0}, "radius": {"type": "number", "exclusiveMinimum": 0}}, "oneOf": [{"required": ["clip"]}, {"required": ["radius"]}]},
+                "back-left": {"type": "object", "additionalProperties": false, "properties": {"clip": {"type": "number", "exclusiveMinimum": 0}, "radius": {"type": "number", "exclusiveMinimum": 0}}, "oneOf": [{"required": ["clip"]}, {"required": ["radius"]}]},
+                "back-right": {"type": "object", "additionalProperties": false, "properties": {"clip": {"type": "number", "exclusiveMinimum": 0}, "radius": {"type": "number", "exclusiveMinimum": 0}}, "oneOf": [{"required": ["clip"]}, {"required": ["radius"]}]}
               }
             },
             "offset": {

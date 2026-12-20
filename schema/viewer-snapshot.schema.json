@@ -121,6 +121,7 @@
           }
         },
         "base": { "description": "The main commit the branch was cut from, when the brief records it.", "type": "string" },
+        "base_note": { "description": "One line, only when the re-check could not use the brief's base commit (the scenario folder isn't a git checkout) and used the model as built instead.", "type": "string" },
         "rooms": {
           "description": "Only the rooms whose items differ from as-built. In a scenario the viewer draws these rooms' `items` in place of the as-built ones, and `removed` as ghosts.",
           "type": "array",
@@ -318,6 +319,29 @@
         "zone": { "type": ["string", "null"] },
         "wall": { "type": ["string", "null"] },
         "footprint": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 4, "maxItems": 4 },
+        "outline": {
+          "description": "The shaped outline when the fixture has cut or rounded corners (SPEC 5.2); `footprint` stays the full rectangle the rules use. For a counter-type fixture the outline is the countertop's; the cabinet below stays the rectangle.",
+          "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 5
+        },
+        "corners": {
+          "description": "The corners behind `outline`, for the detail panel. `scope` is `top` (countertop only) or `box` (the whole fixture).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["corner", "shape", "size", "scope"],
+            "properties": {
+              "corner": { "enum": ["front-left", "front-right", "back-left", "back-right"] },
+              "shape": { "enum": ["clip", "radius"] },
+              "size": { "type": "number" },
+              "scope": { "enum": ["top", "box"] }
+            },
+            "additionalProperties": false
+          }
+        },
+        "corner_warnings": {
+          "description": "Why a countertop-only corner leaves the square cabinet corner standing out (the same line as the validator's VAL-CORNER-OVERHANG).",
+          "type": "array", "items": { "type": "string" }
+        },
         "z0": { "type": "number" },
         "z1": { "type": "number" },
         "height_known": { "type": "boolean" },

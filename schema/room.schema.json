@@ -104,6 +104,14 @@
       },
       "additionalProperties": false
     },
+    "corner": {
+      "description": "One corner's shape: a 45-degree cut (`clip`, the length of each leg) or a rounded corner (`radius`), not both.",
+      "type": "object",
+      "oneOf": [
+        { "required": ["clip"], "properties": { "clip": { "$ref": "common.schema.json#/$defs/length" } }, "additionalProperties": false },
+        { "required": ["radius"], "properties": { "radius": { "$ref": "common.schema.json#/$defs/length" } }, "additionalProperties": false }
+      ]
+    },
     "fixture": {
       "description": "Built-in: cabinets, counters, appliances, plumbing fixtures. Placed along a wall (wall + offset) or freestanding (position = center).",
       "type": "object",
@@ -159,6 +167,22 @@
             "w": { "$ref": "common.schema.json#/$defs/length" }
           },
           "additionalProperties": false
+        },
+        "corners": {
+          "description": "Cut or rounded corners, named as you see them facing the fixture from its front (the room side; on a wall fixture, as you face the wall): front-left, front-right, back-left, back-right. Each takes one of `clip` (the length of each leg of a 45-degree cut) or `radius` (a rounded corner), in inches, plain or measured; each must be more than 0 and at most half the width and half the depth. What it shapes is `corner_scope`: by default the countertop only on a base cabinet, counter, island, peninsula or vanity (the cabinet below stays square), the whole box on any other fixture. A freestanding fixture's front is its -y side before rotation. The clearance and walkway checks keep using the full rectangle (SPEC 8.4).",
+          "type": "object",
+          "properties": {
+            "front-left": { "$ref": "#/$defs/corner" },
+            "front-right": { "$ref": "#/$defs/corner" },
+            "back-left": { "$ref": "#/$defs/corner" },
+            "back-right": { "$ref": "#/$defs/corner" }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "corner_scope": {
+          "description": "What `corners` shape: `top` (the countertop only; the cabinet below stays square) or `box` (the whole unit, e.g. an angled end cabinet). Left out, a base cabinet, counter, island, peninsula or vanity shapes the top and any other fixture the box. `top` is only for those kinds.",
+          "enum": ["top", "box"]
         },
         "zone": { "$ref": "common.schema.json#/$defs/id", "description": "Zone of this room the item belongs to (optional)." },
         "prov": { "$ref": "common.schema.json#/$defs/prov" },

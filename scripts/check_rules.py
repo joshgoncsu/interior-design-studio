@@ -72,7 +72,7 @@ from typing import Any, Callable
 import shapely
 import yaml
 from shapely.ops import nearest_points
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
@@ -106,7 +106,6 @@ APPLIANCE_DOORS = APPLIANCE_DOOR_KINDS
 # Planned items are proposals (and, later, scenario edits, which use `proposal`); everything else, including
 # assumed and missing, describes the house as built. See Ctx.conflict_severity for how that decides severity.
 PLANNED_SRC = {"proposal"}
-AS_BUILT_SRC = {"scan", "tape", "photo", "doc", "owner", "derived"}
 
 
 class DataError(Exception):

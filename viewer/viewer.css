@@ -39,6 +39,9 @@ h1{margin:0;font-size:20px;line-height:1.25;font-weight:700;text-wrap:balance}
   color:var(--plan);background:color-mix(in srgb,var(--plan) 10%,var(--bg));border-top:1px solid color-mix(in srgb,var(--plan) 35%,transparent)}
 .banner[hidden]{display:none}
 .banner .link{all:unset;box-sizing:border-box;flex:none;min-height:44px;min-width:44px;justify-content:flex-end;display:inline-flex;align-items:center;cursor:pointer;color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.banner-legend{margin:0;padding:3px 16px 5px;font-size:12px;color:var(--muted);background:color-mix(in srgb,var(--plan) 10%,var(--bg))}
+.banner-legend b{color:var(--plan);font-weight:700}
+.banner-legend[hidden]{display:none}
 .banner .link:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 
 main{position:relative;overflow:hidden}
@@ -78,6 +81,8 @@ main{position:relative;overflow:hidden}
 #plan .it.planned{fill:color-mix(in srgb,var(--plan) 22%,var(--card));stroke:var(--plan);stroke-width:2.2;stroke-dasharray:6 3}
 #plan .it.upper.planned{fill:none}
 #plan .it.ghost{fill:transparent;stroke:var(--muted);stroke-width:2;stroke-dasharray:4 3;cursor:pointer}
+#plan .ghostlead{stroke:var(--muted);stroke-width:1;pointer-events:none}
+#plan .ghostlab{font-size:10.5px;font-weight:600;fill:var(--muted);paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round;cursor:pointer}
 .wall{stroke:var(--ink);stroke-width:4;stroke-linecap:square;fill:none}
 .conf .wall.cM{stroke:var(--c-M)}.conf .wall.cL{stroke:var(--c-L);stroke-dasharray:6 4}
 .wall.cX{stroke:var(--c-L);stroke-dasharray:3 3}.conf .it.cX{stroke:var(--c-L);stroke-width:2;fill:var(--card)}
@@ -138,6 +143,7 @@ main{position:relative;overflow:hidden}
 .rows{display:flex;flex-direction:column;gap:6px;font-size:14px}
 .rows div{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .note{margin:0;font-size:13px;color:var(--muted)}
+.note.x{color:var(--t-L)}
 .cta{display:flex;align-items:center;justify-content:center;min-height:46px;border-radius:12px;background:var(--ink);color:var(--bg);
   font-size:15px;font-weight:600;text-decoration:none;padding:0 14px;text-align:center}
 

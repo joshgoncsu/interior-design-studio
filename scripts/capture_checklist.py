@@ -541,6 +541,24 @@ def ceiling(room, zone_name) -> list[Item]:
                  current={target: num(value)} if value is not None else {}, entities=[room["id"]])]
 
 
+def soffit_heights(room, zone_poly, done: set[str] = frozenset()) -> list[Item]:
+    """An untaped soffit decides how tall anything under it can be, so its underside is worth one reading."""
+    items = []
+    for sf in room.get("soffits", []):
+        shape, target = Polygon(sf["polygon"]), f"{sf['id']}.bottom"
+        conf = conf_of(sf["bottom"], sf.get("prov"), room["prov"])
+        if conf == "H" or target in done or (zone_poly is not None and not shape.intersects(zone_poly)):
+            continue
+        walls = room.get("walls", [])
+        near = max(walls, key=lambda w: shape.buffer(1).intersection(LineString([w["from"], w["to"]])).length, default=None)
+        along = f" along wall {wall_label(near['id'])}" if near else ""
+        items.append(Item(targets=[target], what=f"Height under the soffit{along}",
+                          where=f"Floor to the underside of the soffit (the boxed-in part below the ceiling){along}.",
+                          rules=["GEOM-01"], conf=conf, priority=1, minutes=1, tightness=900,
+                          current={target: num(sf["bottom"])}, entities=[sf["id"]]))
+    return items
+
+
 def island_size(room, fixtures, namer, shapes, scope, done: set[str] = frozenset()) -> list[Item]:
     items = []
     steps = {"width": "countertop length", "depth": "countertop width", "height": "floor to the top of the countertop"}
@@ -734,6 +752,7 @@ def build(model_dir: Path, room_id: str, zone_id: str | None = None, max_items: 
              + missing_sink(room, all_fx, shapes, scope)
              + doorways(room, zone_poly, openings, walls, namer, scope)
              + ceiling(room, zone_name)
+             + soffit_heights(room, zone_poly if zone_ids else None, done)
              + door_swings(room, zone_poly, openings, walls, all_fx, namer)
              + appliance_doors(room, fixtures, namer, shapes, scope)
              + kitchen_gaps(room, fixtures, namer, facts, done)

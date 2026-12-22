@@ -737,3 +737,24 @@ def test_a_wider_font_still_keeps_every_removed_label_on_the_plan(browser, tmp_p
         r = g["r"]
         assert r[0] >= svg[0] - 0.5 and r[2] <= svg[2] + 0.5, g["id"]
     assert errors == []
+
+
+def test_soffit_is_drawn_and_opens_its_details(browser, tmp_path):
+    import shutil as sh
+    from conftest import edit_yaml
+    house = tmp_path / "house"
+    sh.copytree(SAMPLE, house)
+
+    def add(d):
+        xs, ys = zip(*d["polygon"])
+        d["soffits"] = [{"id": "kitchen-soffit", "bottom": 82, "polygon": [
+            [min(xs), max(ys) - 20], [max(xs), max(ys) - 20], [max(xs), max(ys)], [min(xs), max(ys)]]}]
+    edit_yaml(house / "rooms/kitchen.yaml", add)
+    out = tmp_path / "v.html"
+    assert bv.main([str(house), "--out", str(out), "--built", "2026-01-12"]) == 0
+    page, errors = open_page(browser, out.as_uri())
+    assert page.locator("#plan path.soffit[data-id='kitchen-soffit']").count() == 1
+    page.evaluate("openSheet('kitchen-soffit')")
+    assert page.locator("#sheet-title").text_content() == "Soffit"
+    assert "82" in page.locator("#sheet-body").inner_text()
+    assert errors == []

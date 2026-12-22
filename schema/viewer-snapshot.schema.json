@@ -257,6 +257,22 @@
             "additionalProperties": false
           }
         },
+        "soffits": {
+          "description": "Dropped soffits: a plan outline and the height of the underside.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "polygon", "bottom", "prov"],
+            "properties": {
+              "id": { "type": "string" },
+              "polygon": { "$ref": "#/$defs/polygon" },
+              "bottom": { "$ref": "#/$defs/value" },
+              "prov": { "$ref": "#/$defs/prov" },
+              "notes": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
         "walls": {
           "type": "array",
           "items": {

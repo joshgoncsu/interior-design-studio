@@ -171,6 +171,14 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
             zone["notes"] = z["notes"]
         out["zones"].append(zone)
 
+    for sf in room.get("soffits", []):
+        soffit = {"id": sf["id"], "polygon": [[r2(x), r2(y)] for x, y in sf["polygon"]],
+                  "bottom": with_tape(f"{sf['id']}.bottom", value(sf["bottom"], sf.get("prov"), rp), taped),
+                  "prov": resolve(sf.get("prov"), rp)}
+        if sf.get("notes"):
+            soffit["notes"] = sf["notes"]
+        out.setdefault("soffits", []).append(soffit)
+
     for w in room.get("walls", []):
         geom = math.dist(w["from"], w["to"])
         wp = w.get("prov")
@@ -235,7 +243,7 @@ def build_room(model_dir: Path, room: dict, taped: dict[str, dict]) -> dict:
 def build_item(cls: str, it: dict, shape: Polygon, rp: dict, taped: dict[str, dict], clearances: list) -> dict:
     ip = it.get("prov")
     dims = {k: with_tape(f"{it['id']}.{k}", value(it.get(k), ip, rp), taped) for k in ("width", "depth", "height")}
-    mount = value(it.get("mount_height"), ip, rp) if cls == "fixture" else None
+    mount = value(it.get("mount_height"), ip, rp)
     if mount is not None:
         dims["mount_height"] = mount
     kind = it["kind"]

@@ -316,3 +316,23 @@ def test_opening_on_a_stub_wall_without_a_center_point(house, tmp_path):
     room = run(house, _write(tmp_path, scan))
     door = by_id(room["openings"])["scanned-w3-door1"]
     assert door["offset"] == pytest.approx(1.0, abs=0.05)              # 3 in along the stub, from the same corner
+
+
+def test_a_box_on_the_wall_keeps_its_height_off_the_floor(house, scan_files, tmp_path):
+    zones = tmp_path / "zones.yaml"                                   # no kitchen zone, so storage stays an object
+    zones.write_text(yaml.safe_dump({"zones": [{"id": "scanned-den", "name": "Den", "kind": "living",
+                                                "polygon": [[0, 0], [180, 0], [180, 240], [0, 240]]}]}))
+    room = run(house, *scan_files, "--zones-from", str(zones))
+    by_label = {o["label"]: o for o in room["objects"]}
+    assert by_label["RoomPlan Storage1"]["mount_height"] == pytest.approx(54, abs=0.01)
+    assert "mount_height" not in by_label["RoomPlan Storage0"]         # standing on the floor
+    assert validate(house).errors == []
+
+
+def test_reimport_keeps_soffits(house, scan_files):
+    run(house, *scan_files)
+    path = house / "rooms/scanned.yaml"
+    room = yaml.safe_load(path.read_text())
+    room["soffits"] = [{"id": "scanned-soffit", "polygon": [[0, 0], [20, 0], [20, 60], [0, 60]], "bottom": 84}]
+    path.write_text(yaml.safe_dump(room))
+    assert run(house, *scan_files)["soffits"] == room["soffits"]

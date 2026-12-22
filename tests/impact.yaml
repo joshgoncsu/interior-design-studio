@@ -39,6 +39,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -55,8 +56,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -69,6 +72,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -85,8 +89,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -100,6 +106,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -116,8 +123,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -130,6 +139,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -146,8 +156,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -161,6 +173,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -180,8 +193,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -195,6 +210,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -214,8 +230,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -229,6 +247,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -248,8 +267,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -263,6 +284,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -282,8 +304,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -297,6 +321,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -316,8 +341,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -331,6 +358,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -350,8 +378,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -365,6 +395,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -384,8 +415,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -399,6 +432,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -418,8 +452,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -433,6 +469,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -452,8 +489,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -467,6 +506,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -486,8 +526,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -501,6 +543,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -520,8 +563,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -535,6 +580,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -554,8 +600,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -569,6 +617,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -588,8 +637,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -603,6 +654,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -622,8 +674,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -637,6 +691,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_agent_contracts.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
@@ -656,8 +711,10 @@ map:
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_privacy_guard.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -668,6 +725,7 @@ map:
     - tests/unit/test_corners.py
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/build_viewer.py:
@@ -680,6 +738,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -693,12 +752,14 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/check_rules.py:
     - tests/golden/test_gt03_gt05_rules.py
     - tests/golden/test_gt07_feedback.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -708,6 +769,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/corners.py:
@@ -718,6 +780,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -733,8 +796,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -745,6 +810,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -758,6 +824,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/decisions.py:
@@ -768,6 +835,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -783,8 +851,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -795,6 +865,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -808,6 +879,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/feedback_sync.py:
@@ -821,6 +893,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -833,8 +906,10 @@ map:
     - tests/unit/test_names.py
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/make_fingerprints.py:
@@ -845,6 +920,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -858,6 +934,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/names.py:
@@ -866,6 +943,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -879,6 +957,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/privacy_guard.py:
@@ -897,6 +976,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -910,6 +990,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/scan_mesh.py:
@@ -918,6 +999,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -931,14 +1013,18 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
+  scripts/scan_photos.py:
+    - tests/unit/test_scan_photos.py
   scripts/scan_review.py:
     - tests/golden/test_gt03_gt05_rules.py
     - tests/golden/test_gt07_feedback.py
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -952,6 +1038,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/scenario.py:
@@ -963,6 +1050,7 @@ map:
     - tests/unit/test_scan_mesh.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_viewer_feedback.py
     - tests/unit/test_viewer_smoke.py
   scripts/test_select.py:
@@ -977,6 +1065,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -992,8 +1081,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -1006,6 +1097,7 @@ map:
     - tests/golden/test_gt10_capture_checklist.py
     - tests/golden/test_gt15_scan_review.py
     - tests/golden/test_gt16_scenario_recheck.py
+    - tests/golden/test_gt17_heights.py
     - tests/unit/test_build_snapshot.py
     - tests/unit/test_build_viewer.py
     - tests/unit/test_capture_checklist.py
@@ -1022,8 +1114,10 @@ map:
     - tests/unit/test_names_fuzz.py
     - tests/unit/test_precommit_hook.py
     - tests/unit/test_scan_mesh.py
+    - tests/unit/test_scan_photos.py
     - tests/unit/test_scan_review.py
     - tests/unit/test_scenario.py
+    - tests/unit/test_soffits.py
     - tests/unit/test_test_select.py
     - tests/unit/test_validate.py
     - tests/unit/test_viewer_feedback.py
@@ -1036,6 +1130,7 @@ map:
   tests/synthetic_scan.py:
     - tests/golden/test_gt01_closure.py
     - tests/unit/test_import_roomtrace.py
+    - tests/unit/test_scan_photos.py
   tests/unit/test_names_fuzz.py:
     - tests/unit/test_names.py
   tests/unit/test_scan_mesh.py:

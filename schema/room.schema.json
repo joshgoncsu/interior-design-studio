@@ -21,6 +21,11 @@
       "type": "array",
       "items": { "$ref": "#/$defs/zone" }
     },
+    "soffits": {
+      "description": "Dropped soffits (boxed-in bulkheads). Optional; the ceiling is ceiling_height everywhere else.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/soffit" }
+    },
     "walls": { "type": "array", "items": { "$ref": "#/$defs/wall" } },
     "openings": { "type": "array", "items": { "$ref": "#/$defs/opening" } },
     "fixtures": { "type": "array", "items": { "$ref": "#/$defs/fixture" } },
@@ -45,6 +50,27 @@
           "type": "array",
           "items": { "$ref": "common.schema.json#/$defs/point2" },
           "minItems": 3
+        },
+        "prov": { "$ref": "common.schema.json#/$defs/prov" },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "soffit": {
+      "description": "A boxed-in bulkhead hanging below the ceiling over part of the room. Nothing under it can be taller than `bottom` (GEOM-01).",
+      "type": "object",
+      "required": ["id", "polygon", "bottom"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "polygon": {
+          "description": "Plan outline as house-frame points in inches, in order, not closed.",
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/point2" },
+          "minItems": 3
+        },
+        "bottom": {
+          "$ref": "common.schema.json#/$defs/length",
+          "description": "Floor to the soffit's underside."
         },
         "prov": { "$ref": "common.schema.json#/$defs/prov" },
         "notes": { "type": "string" }
@@ -207,6 +233,10 @@
         "width": { "$ref": "common.schema.json#/$defs/length" },
         "depth": { "$ref": "common.schema.json#/$defs/length" },
         "height": { "$ref": "common.schema.json#/$defs/length" },
+        "mount_height": {
+          "$ref": "common.schema.json#/$defs/length",
+          "description": "Floor to the underside, for something hung on a wall (a floating shelf). Leave out for anything standing on the floor."
+        },
         "zone": { "$ref": "common.schema.json#/$defs/id", "description": "Zone of this room the item belongs to (optional)." },
         "prov": { "$ref": "common.schema.json#/$defs/prov" },
         "notes": { "type": "string" }

@@ -106,6 +106,7 @@ APPLIANCE_DOORS = APPLIANCE_DOOR_KINDS
 # Planned items are proposals (and, later, scenario edits, which use `proposal`); everything else, including
 # assumed and missing, describes the house as built. See Ctx.conflict_severity for how that decides severity.
 PLANNED_SRC = {"proposal"}
+ALWAYS_HUNG = {"wall-cabinet", "hood", "built-in-shelf"}      # kinds that never stand on the floor: a height check needs their mount_height
 
 
 class DataError(Exception):
@@ -235,11 +236,11 @@ def tolerance_note(rule: dict, value: float, conf: str | None, tol: float) -> tu
 # --------------------------------------------------------------------------- model context
 
 
-def z_overlap(a: dict, b: dict) -> bool:
+def z_overlap(a: dict, b: dict, slack: float = 0.01) -> bool:
     (a0, a1), (b0, b1) = z_range(a), z_range(b)
     if a1 is None or b1 is None:
         return (a0 > 0) == (b0 > 0)         # one hangs on a wall and the other stands: assume they're stacked
-    return a0 < b1 - 0.01 and b0 < a1 - 0.01
+    return a0 < b1 - slack and b0 < a1 - slack
 
 
 def overlap_depth(a: Polygon, b: Polygon) -> float:
@@ -907,6 +908,72 @@ def check_door_swings(ctx: Ctx) -> list[Finding]:
 
 # --------------------------------------------------------------------------- GEOM-01
 
+def soffit_wall(ctx: Ctx, shape: Polygon) -> str | None:
+    """The wall a soffit runs along: the one with the longest stretch of its outline within an inch or so."""
+    best = max(((shape.buffer(ctx.tol).intersection(LineString([w["from"], w["to"]])).length, wid)
+                for wid, w in ctx.walls.items()), default=(0.0, None))
+    return best[1] if best[0] > 0 else None
+
+
+def overhead_limits(ctx: Ctx) -> list[tuple[str, str, Polygon | None, float, bool]]:
+    """What can stop an item going up: (id, name, plan shape or None for the whole room, underside, taped?). A tape
+    reading replaces the model's value."""
+    out = []
+    ceiling = ctx.room.get("ceiling_height")
+    target = f"{ctx.id}.ceiling_height"
+    if ceiling is not None or target in ctx.taped:
+        out.append((ctx.id, "the ceiling", None, ctx.taped.get(target, num(ceiling)),
+                    target in ctx.taped or conf_of(ceiling, ctx.room["prov"]) == "H"))
+    for sf in ctx.room.get("soffits", []):
+        shape, target = Polygon(sf["polygon"]), f"{sf['id']}.bottom"
+        wall = soffit_wall(ctx, shape)
+        out.append((sf["id"], "the soffit" + (f" along wall {wall_label(wall)}" if wall else ""), shape,
+                    ctx.taped.get(target, num(sf["bottom"])),
+                    target in ctx.taped or conf_of(sf["bottom"], sf.get("prov"), ctx.room["prov"]) == "H"))
+    return out
+
+
+def height_findings(ctx: Ctx, rule: dict, items: list[dict]) -> list[Finding]:
+    """Nothing goes up into a soffit or the ceiling: a static conflict. A planned item that only just fits under
+    something nobody has taped is a WARN. One line per item: the limit it breaks by most."""
+    out: list[Finding] = []
+    limits = overhead_limits(ctx)
+    for it in items:
+        missing = [w for k, w, need in (("height", "height", True), ("mount_height", "height off the floor", it["kind"] in ALWAYS_HUNG))
+                   if need and num(it.get(k)) is None]
+        if missing and limits and ctx.planned(it):
+            out.append(Finding("SKIP", "GEOM-01", f"{up(ctx.nice(it, short=True))} has no {' or '.join(missing)}, so whether it fits "
+                               "under the ceiling and any soffit can't be checked.", [it["id"]], {"missing": missing}, rule["source"]))
+            continue
+        top = z_range(it)[1]
+        if top is None:
+            continue
+        # a footprint that only grazes a soffit's edge (less than the noise) isn't under it
+        over = [(top - under, lid, name, under, taped) for lid, name, shape, under, taped in limits
+                if shape is None or overlap_depth(ctx.shapes[it["id"]], shape) > ctx.noise]
+        if not over:
+            continue
+        into, lid, name, under, taped = max(over, key=lambda t: t[0])
+        sev = ctx.conflict_severity([it], into, "static", "GEOM-01")
+        nice, first = ctx.nice(it, short=True), " Tape that height before building." if not taped else ""
+        if sev == "ERROR":
+            detail = f"{up(nice)} is too tall: its top at {fmt(top)} goes {fmt(into)} into {name}, whose underside is at {fmt(under)}.{first}"
+            detail = detail.replace("the ceiling, whose underside is", "the ceiling, which is")
+        elif sev:
+            detail = f"In the model, the top of {nice} goes {fmt(into)} into {name}; {ctx.off_note([it])}."
+        elif ctx.planned(it) and into > LEN_EPS:              # over by less than the noise: still no room for it
+            sev = "WARN"
+            detail = f"{up(nice)} is a hair too tall: its top at {fmt(top)} is over {name} ({fmt(under)}).{first}"
+        elif ctx.planned(it) and not taped and into > -ctx.tol:
+            sev = "WARN"
+            detail = f"{up(nice)} just fits: its top at {fmt(top)} is within {ctx.tol:g} in of {name} ({fmt(under)}), which isn't taped.{first}"
+        else:
+            continue
+        out.append(Finding(sev, "GEOM-01", detail, [it["id"], lid],
+                           rounded({"top_in": top, "limit_in": under, "into_in": into, "planned": ctx.planned(it)}), rule["source"]))
+    return out
+
+
 def check_geometry(ctx: Ctx) -> list[Finding]:
     """No overlaps and nothing outside the outline: static conflicts (two things in one space). Between as-built
     items that is a data problem (INFO: the model is off); it is an ERROR when either item is planned."""
@@ -925,11 +992,12 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
             detail = f"In the model, {name} sticks out of the room outline by {fmt(outside)}; {ctx.off_note([it])}."
         out.append(Finding(sev, "GEOM-01", detail, [it["id"]], rounded({"outside_in": outside, "planned": ctx.planned(it)}),
                            rule["source"]))
+    out += height_findings(ctx, rule, items)
     seen_clusters: set[str] = set()
     seen_pairs: set[frozenset] = set()
     for i, a in enumerate(items):
         for b in items[i + 1:]:
-            if not z_overlap(a, b) or nested(ctx, a, b):
+            if not z_overlap(a, b, max(0.01, ctx.noise)) or nested(ctx, a, b):
                 continue
             seat = lambda x: x in ctx.objects and x["kind"] in SEATING
             tucks = lambda x, y: seat(x) and (y in ctx.fixtures and y["kind"] in ("island", "peninsula", "counter", "base-cabinet")

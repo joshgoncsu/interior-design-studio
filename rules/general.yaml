@@ -62,7 +62,8 @@ rules:
       No two items overlap and nothing sits outside the room outline: a static conflict. ERROR when either item
       is planned (prov src proposal); between as-built items the model is off, so INFO. Items at different
       heights (a wall cabinet over a base cabinet) don't overlap; appliances set inside an island or cabinet are
-      nested, not overlapping.
+      nested, not overlapping. Nothing goes up into a soffit or the ceiling either (same severity); a planned item
+      that fits by less than the scan tolerance under a height nobody has taped is a WARN.
 
   - id: CIRC-01
     name: Main circulation route

@@ -157,6 +157,7 @@ def entity_fields() -> dict[str, set[str]]:
         "fixture": set(room["$defs"]["fixture"]["properties"]),
         "object": set(room["$defs"]["object"]["properties"]),
         "zone": set(room["$defs"]["zone"]["properties"]),
+        "soffit": set(room["$defs"]["soffit"]["properties"]),
         "system": set(s["system.schema.json"]["properties"]),
     }
 
@@ -284,7 +285,7 @@ def iter_refs(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
 
 # --------------------------------------------------------------------------- semantic checks
 
-ROOM_COLLECTIONS = {"zones": "zone", "walls": "wall", "openings": "opening", "fixtures": "fixture", "objects": "object"}
+ROOM_COLLECTIONS = {"zones": "zone", "soffits": "soffit", "walls": "wall", "openings": "opening", "fixtures": "fixture", "objects": "object"}
 
 
 def collect_ids(docs: list[Doc], report: Report) -> dict[str, Entity]:
@@ -462,6 +463,17 @@ def check_room_geometry(doc: Doc, tolerance: float, report: Report) -> dict[str,
         if off + width > L + GEOM_EPS_IN:
             report.add("ERROR", "VAL-FIX", f"{doc.path}#fixtures[{i}]",
                        f"'{fx['id']}' runs to {off + width:g} in but wall '{fx['wall']}' is {L:.2f} in long")
+
+    for i, sf in enumerate(d.get("soffits", [])):
+        where = f"{doc.path}#soffits[{i}]"
+        shape_problem = outline_problem(sf["polygon"])
+        if shape_problem:
+            report.add("ERROR", "VAL-SOFFIT", where, f"soffit '{sf['id']}': {shape_problem}")
+        elif not problem and not Polygon(sf["polygon"]).within(Polygon(poly).buffer(tolerance)):
+            report.add("WARN", "VAL-SOFFIT", where, f"soffit '{sf['id']}' extends outside the room outline")
+        bottom = num(sf["bottom"])
+        if bottom is not None and ceiling is not None and bottom >= ceiling:
+            report.add("ERROR", "VAL-SOFFIT", where, f"soffit '{sf['id']}' underside {bottom:g} is not below the ceiling {ceiling:g}")
 
     zones = d.get("zones", [])
     if zones:

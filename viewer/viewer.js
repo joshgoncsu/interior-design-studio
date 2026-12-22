@@ -61,6 +61,7 @@ function reindex(scId) {
   for (const fl of FLOORS) for (const r of fl.rooms) {
     byId.set(r.id, {type: 'room', room: r, obj: r});
     for (const z of r.zones) byId.set(z.id, {type: 'zone', room: r, obj: z});
+    for (const sf of r.soffits || []) byId.set(sf.id, {type: 'soffit', room: r, obj: sf});
     for (const w of r.walls) byId.set(w.id, {type: 'wall', room: r, obj: w});
     for (const o of r.openings) byId.set(o.id, {type: 'opening', room: r, obj: o});
     for (const it of r.items) byId.set(it.id, {type: 'item', room: r, obj: it});
@@ -272,6 +273,7 @@ function drawPlan() {
       const plan = it.plan ? ` planned" data-plan="${it.plan}` : '';
       out.push(`<path class="it ${cls} c${itemConflict(it) ? 'X' : it.conf}${plan}" data-id="${esc(it.id)}" data-v="${esc(it.id)}" d="${path(it.outline || it.footprint)}"/>`);
     }
+    for (const sf of r.soffits || []) out.push(`<path class="soffit" data-id="${esc(sf.id)}" data-v="${esc(sf.id)}" d="${path(sf.polygon)}"/>`);
     out.push(...(ghostOut.get(r.id) || []));
     for (const w of r.walls) out.push(`<line class="wall c${w.length.conflict ? 'X' : w.conf}" data-v="${esc(w.id)}" x1="${P(...w.a)[0].toFixed(1)}" y1="${P(...w.a)[1].toFixed(1)}" x2="${P(...w.b)[0].toFixed(1)}" y2="${P(...w.b)[1].toFixed(1)}"/>`);
     const openHits = [];
@@ -511,6 +513,12 @@ function openSheet(id) {
       `${o.sill ? dimCell('Sill', o.sill, room.prov) : ''}${o.head ? dimCell('Head', o.head, room.prov) : ''}</div>`;
     body += provBlock(o.width);
     if (o.notes) body += `<p class="note">${esc(o.notes)}</p>`;
+  } else if (type === 'soffit') {
+    title = 'Soffit'; sub = `Boxed-in part below the ceiling · ${room.name}`;
+    body += `<div class="dims">${dimCell('Underside', obj.bottom, room.prov)}${dimCell('Ceiling', room.ceiling, room.prov)}</div>`;
+    body += provBlock(obj.bottom);
+    body += '<p class="note">Nothing under it can be taller than its underside.</p>';
+    if (obj.notes) body += `<p class="note">${esc(obj.notes)}</p>`;
   } else if (type === 'zone') {
     const z = obj;
     title = z.name;
@@ -908,7 +916,10 @@ async function startThree() {
     const rect = renderer.domElement.getBoundingClientRect();
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1), camera);
-    const hit = ray.intersectObjects(three.picks.filter((m) => m.visible), false)[0];
+    const hits = ray.intersectObjects(three.picks.filter((m) => m.visible), false);
+    const typeOf = (h) => (byId.get(h.object.userData.id) || {}).type;
+    // a see-through soffit doesn't take the tap from a cabinet seen through it
+    const hit = hits[0] && typeOf(hits[0]) === 'soffit' ? hits.find((h) => typeOf(h) === 'item') || hits[0] : hits[0];
     if (hit) openSheet(hit.object.userData.id); else closeSheet();
   });
   const tick = () => {
@@ -972,6 +983,15 @@ function buildThree(keepView) {
       }
       const mid = [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2];
       three.walls.push({segs, mid, out: w.out});
+    }
+    for (const sf of r.soffits || []) {
+      const drop = Math.max(0.5, ceiling - sf.bottom.v);
+      const geo = new T.ExtrudeGeometry(shapeOf(sf.polygon), {depth: drop, bevelEnabled: false});
+      geo.rotateX(-Math.PI / 2);
+      const m = new T.Mesh(geo, mat('soffit', cssColor('--line'), {transparent: true, opacity: 0.45, depthWrite: false}));
+      m.position.y = sf.bottom.v; m.userData.id = sf.id;
+      m.add(new T.LineSegments(new T.EdgesGeometry(geo), edgeMat));
+      g.add(m); three.picks.push(m);
     }
     for (const [it, ghost] of [...r.items.map((x) => [x, false]), ...(r.ghosts || []).map((x) => [x, true])]) {
       const topCut = !!(it.outline && it.corners && it.corners[0].scope === 'top');   // a cut countertop on a square cabinet

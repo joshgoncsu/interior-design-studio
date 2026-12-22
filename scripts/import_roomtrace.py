@@ -71,6 +71,7 @@ SCAN_CONF = "M"              # scans start at M until the bake-off promotes an a
 STUB_TOLERANCE_IN = 0.75     # a wall this close to a longer wall's line, and inside its span, is a stub
 WALL_ATTACH_IN = 6.0         # a cabinet whose back is this close to a wall is attached to it
 STOVE_OVEN_MERGE_IN = 8.0
+HUNG_OBJECT_IN = 6.0         # a movable box whose underside is at least this far off the floor hangs on a wall
 
 # RoomPlan categories that map straight to a fixture kind.
 FIXTURE_KINDS = {
@@ -94,6 +95,12 @@ class Frame:
         fx, fy = x, -y
         c, s = math.cos(math.radians(self.rotation_deg)), math.sin(math.radians(self.rotation_deg))
         return (fx * c - fy * s - self.origin[0], fx * s + fy * c - self.origin[1])
+
+    def inverse(self, p: tuple[float, float]) -> tuple[float, float]:
+        """A house-frame point back in the scan plan (the reverse of `point`)."""
+        hx, hy = p[0] + self.origin[0], p[1] + self.origin[1]
+        c, s = math.cos(math.radians(self.rotation_deg)), math.sin(math.radians(self.rotation_deg))
+        return hx * c + hy * s, hx * s - hy * c
 
     def direction(self, dx: float, dy: float) -> tuple[float, float]:
         fx, fy = dx, -dy
@@ -461,7 +468,10 @@ def classify_boxes(boxes: list[Box], floor_z: float | None, frame: Frame, wall_g
             fixtures.append((kind, fx))
         else:
             obj_kind = re.sub(r"[^a-z0-9]+", "-", cat).strip("-") or "object"
-            objects.append((obj_kind, {"kind": obj_kind, "label": label, **base}))
+            obj = {"kind": obj_kind, "label": label, **base}
+            if floor_z is not None and bottom >= HUNG_OBJECT_IN:
+                obj["mount_height"] = r2(bottom)         # a shelf on the wall, not a second unit on the floor
+            objects.append((obj_kind, obj))
     if inferred:
         notes.append(f"{inferred} RoomPlan 'Storage' boxes were typed as cabinets or an island from their size and "
                      "position; other storage boxes stay movable objects")
@@ -522,7 +532,7 @@ def dump_room(room: dict, header: str) -> str:
 CARRIED = {
     "walls": ("notes", "exterior", "thickness"),
     "openings": ("notes", "to", "swing", "operable"),
-    "fixtures": ("notes", "fuel", "door"),
+    "fixtures": ("notes", "fuel", "door", "overhang"),
     "objects": ("notes",),
 }
 GEOMETRY = {"id", "kind", "label", "zone", "from", "to", "polygon", "position", "rotation", "wall", "offset"}
@@ -643,11 +653,14 @@ def carry_annotations(previous: dict, room: dict, notes: list[str]) -> None:
     """Copy hand-added facts and measured values from old items to the new items with the same ID."""
     if isinstance(previous.get("ceiling_height"), dict):
         room["ceiling_height"] = previous["ceiling_height"]
+    if previous.get("soffits"):
+        room["soffits"] = previous["soffits"]            # a RoomPlan scan has no soffits: they are always hand-added
     lost = []
     for coll, keys in CARRIED.items():
         new = {item["id"]: item for item in room.get(coll) or []}
         for before in previous.get(coll) or []:
-            facts = {k: v for k, v in before.items() if k not in GEOMETRY
+            facts = {k: v for k, v in before.items()
+                     if (k not in GEOMETRY or k == "offset" and isinstance(v, dict))     # a measured offset is a fact too
                      and (k in keys or (isinstance(v, dict) and "v" in v and "src" in v))}
             item = new.get(before.get("id"))
             if item is None:

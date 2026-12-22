@@ -161,7 +161,7 @@ def test_refuses_a_bad_date(capsys, house, tmp_path):
     ({"add": [dict(AISLE_CABINET, zone="kitchen-nope")]}, "zone 'kitchen-nope' isn't in room"),
     ({"change": [{"id": "kitchen-island", "set": {"wall": "dining-w1"}}]}, "wall 'dining-w1' isn't in room"),
     ({"change": [{"id": "kitchen-island", "set": {"zone": "dining-zone"}}]}, "zone 'dining-zone' isn't in room"),
-    ({"change": [{"id": "kitchen-stool-1", "set": {"mount_height": 30}}]}, "has no field mount_height"),
+    ({"change": [{"id": "kitchen-stool-1", "set": {"door": {"type": "none"}}}]}, "has no field door"),
 ])
 def test_refuses_a_patch_that_does_not_fit_the_model(capsys, house, tmp_path, patch_item, text):
     o = option(**patch_item) if "add" not in patch_item else option(add=patch_item["add"])

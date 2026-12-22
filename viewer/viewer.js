@@ -916,7 +916,10 @@ async function startThree() {
     const rect = renderer.domElement.getBoundingClientRect();
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1), camera);
-    const hit = ray.intersectObjects(three.picks.filter((m) => m.visible), false)[0];
+    const hits = ray.intersectObjects(three.picks.filter((m) => m.visible), false);
+    const typeOf = (h) => (byId.get(h.object.userData.id) || {}).type;
+    // a see-through soffit doesn't take the tap from a cabinet seen through it
+    const hit = hits[0] && typeOf(hits[0]) === 'soffit' ? hits.find((h) => typeOf(h) === 'item') || hits[0] : hits[0];
     if (hit) openSheet(hit.object.userData.id); else closeSheet();
   });
   const tick = () => {

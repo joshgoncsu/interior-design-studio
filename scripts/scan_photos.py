@@ -12,8 +12,9 @@ where to look, not proof it is visible: something else can stand in front.
 
 `status` compares the room with decisions/photo-checks.yaml in the data repo:
   checks:
-    - {item: <model id>, result: confirmed | corrected | not-visible, photo: <evidence id or file>, date: YYYY-MM-DD}
-It lists every scanned opening and built-in, and every storage box, that nobody has checked.
+    - {item: <model id>, kind: <its kind>, scan: <evidence id of the scan>, result: confirmed | corrected | not-visible,
+       photo: <evidence id or file>, date: YYYY-MM-DD}
+A check counts only for the scan and the kind it was made for, so a rescan or a changed label asks again. It lists every scanned opening and built-in, and every storage box, that nobody has checked.
 
 Exit status: 0 fine (status: everything checked), 1 status found unchecked items, 2 a usage or data problem.
 """
@@ -109,11 +110,11 @@ def extract(scan: dict, out: Path, room: dict | None = None, floor_up_in: float 
     return index
 
 
-def to_check(room: dict) -> list[str]:
+def to_check(room: dict) -> list[tuple[str, str]]:
     """The labels a scan guessed: every opening, built-in and storage box whose own source is the scan."""
     src = lambda it: (it.get("prov") or room["prov"]).get("src")
     items = room.get("openings", []) + room.get("fixtures", []) + [o for o in room.get("objects", []) if o["kind"] == "storage"]
-    return [it["id"] for it in items if src(it) == "scan"]
+    return [(it["id"], it["kind"]) for it in items if src(it) == "scan"]
 
 
 def status(model: Path, room_id: str) -> tuple[list[str], int]:
@@ -121,14 +122,16 @@ def status(model: Path, room_id: str) -> tuple[list[str], int]:
     path = model / "rooms" / f"{room_id}.yaml"
     if not path.is_file():
         raise PhotoError(f"no rooms/{room_id}.yaml in the model")
-    wanted, done = to_check(yamlio.load(path)), set()
+    room, done = yamlio.load(path), set()
+    wanted, scan = to_check(room), room["prov"].get("ref")
     log = model / "decisions" / "photo-checks.yaml"
     checks = (yamlio.load(log) or {}).get("checks") if log.is_file() else []
     for n, c in enumerate(checks or [], start=1):
-        if not isinstance(c, dict) or not isinstance(c.get("item"), str) or c.get("result") not in RESULTS:
-            raise PhotoError(f"photo-checks.yaml entry {n} needs an item and a result ({', '.join(RESULTS)})")
-        done.add(c["item"])
-    return [i for i in wanted if i not in done], len(wanted)
+        if not isinstance(c, dict) or not all(isinstance(c.get(k), str) for k in ("item", "kind", "scan")) or c.get("result") not in RESULTS:
+            raise PhotoError(f"photo-checks.yaml entry {n} needs an item, its kind, the scan and a result ({', '.join(RESULTS)})")
+        if c["scan"] == scan:
+            done.add((c["item"], c["kind"]))
+    return [i for i, kind in wanted if (i, kind) not in done], len(wanted)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -336,3 +336,15 @@ def test_reimport_keeps_soffits(house, scan_files):
     room["soffits"] = [{"id": "scanned-soffit", "polygon": [[0, 0], [20, 0], [20, 60], [0, 60]], "bottom": 84}]
     path.write_text(yaml.safe_dump(room))
     assert run(house, *scan_files)["soffits"] == room["soffits"]
+
+
+def test_reimport_keeps_a_measured_offset_and_the_overhang(house, scan_files):
+    run(house, *scan_files)
+    path = house / "rooms/scanned.yaml"
+    room = yaml.safe_load(path.read_text())
+    room["openings"][0]["offset"] = measured(25)
+    next(f for f in room["fixtures"] if f["kind"] == "island")["overhang"] = {"e": 12}
+    path.write_text(yaml.safe_dump(room))
+    again = run(house, *scan_files)
+    assert again["openings"][0]["offset"]["v"] == 25
+    assert next(f for f in again["fixtures"] if f["kind"] == "island")["overhang"] == {"e": 12}

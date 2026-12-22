@@ -81,8 +81,26 @@ def test_status_lists_unchecked_labels_until_they_are_checked(files, capsys):
     assert len(left) == total and "scanned-w1-door1" in left and "scanned-range" in left and "scanned-chair" not in left
     log = house / "decisions/photo-checks.yaml"
     log.parent.mkdir(exist_ok=True)
-    log.write_text(yaml.safe_dump({"checks": [{"item": i, "result": "confirmed"} for i in left]}))
+    kinds = dict(sp.to_check(yaml.safe_load(files[2].read_text())))
+    checks = [{"item": i, "kind": kinds[i], "scan": "ev-scan-sample", "result": "confirmed"} for i in left]
+    log.write_text(yaml.safe_dump({"checks": checks}))
     assert sp.main(["status", str(house), "--room", "scanned"]) == 0
     log.write_text(yaml.safe_dump({"checks": [{"item": left[0], "result": "yes"}]}))
     assert sp.main(["status", str(house), "--room", "scanned"]) == 2
     assert sp.main(["status", str(house), "--room", "nope"]) == 2
+
+
+def test_a_check_counts_only_for_its_scan_and_kind(files):
+    house, room = files[3], yaml.safe_load(files[2].read_text())
+    log = house / "decisions/photo-checks.yaml"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(yaml.safe_dump({"checks": [{"item": i, "kind": k, "scan": "ev-scan-sample", "result": "confirmed"}
+                                              for i, k in sp.to_check(room)]}))
+    door = next(o for o in room["openings"] if o["kind"] == "door")
+    door["kind"] = "window"
+    files[2].write_text(yaml.safe_dump(room))
+    assert sp.status(house, "scanned")[0] == [door["id"]]
+    room["prov"]["ref"] = "ev-scan-later"
+    files[2].write_text(yaml.safe_dump(room))
+    left, total = sp.status(house, "scanned")
+    assert len(left) == total

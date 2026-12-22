@@ -106,6 +106,7 @@ APPLIANCE_DOORS = APPLIANCE_DOOR_KINDS
 # Planned items are proposals (and, later, scenario edits, which use `proposal`); everything else, including
 # assumed and missing, describes the house as built. See Ctx.conflict_severity for how that decides severity.
 PLANNED_SRC = {"proposal"}
+ALWAYS_HUNG = {"wall-cabinet", "hood", "built-in-shelf"}      # kinds that never stand on the floor: a height check needs their mount_height
 
 
 class DataError(Exception):
@@ -235,11 +236,11 @@ def tolerance_note(rule: dict, value: float, conf: str | None, tol: float) -> tu
 # --------------------------------------------------------------------------- model context
 
 
-def z_overlap(a: dict, b: dict) -> bool:
+def z_overlap(a: dict, b: dict, slack: float = 0.01) -> bool:
     (a0, a1), (b0, b1) = z_range(a), z_range(b)
     if a1 is None or b1 is None:
         return (a0 > 0) == (b0 > 0)         # one hangs on a wall and the other stands: assume they're stacked
-    return a0 < b1 - 0.01 and b0 < a1 - 0.01
+    return a0 < b1 - slack and b0 < a1 - slack
 
 
 def overlap_depth(a: Polygon, b: Polygon) -> float:
@@ -938,6 +939,12 @@ def height_findings(ctx: Ctx, rule: dict, items: list[dict]) -> list[Finding]:
     out: list[Finding] = []
     limits = overhead_limits(ctx)
     for it in items:
+        missing = [w for k, w, need in (("height", "height", True), ("mount_height", "height off the floor", it["kind"] in ALWAYS_HUNG))
+                   if need and num(it.get(k)) is None]
+        if missing and limits and ctx.planned(it):
+            out.append(Finding("SKIP", "GEOM-01", f"{up(ctx.nice(it, short=True))} has no {' or '.join(missing)}, so whether it fits "
+                               "under the ceiling and any soffit can't be checked.", [it["id"]], {"missing": missing}, rule["source"]))
+            continue
         top = z_range(it)[1]
         if top is None:
             continue
@@ -954,6 +961,9 @@ def height_findings(ctx: Ctx, rule: dict, items: list[dict]) -> list[Finding]:
             detail = detail.replace("the ceiling, whose underside is", "the ceiling, which is")
         elif sev:
             detail = f"In the model, the top of {nice} goes {fmt(into)} into {name}; {ctx.off_note([it])}."
+        elif ctx.planned(it) and into > LEN_EPS:              # over by less than the noise: still no room for it
+            sev = "WARN"
+            detail = f"{up(nice)} is a hair too tall: its top at {fmt(top)} is over {name} ({fmt(under)}).{first}"
         elif ctx.planned(it) and not taped and into > -ctx.tol:
             sev = "WARN"
             detail = f"{up(nice)} just fits: its top at {fmt(top)} is within {ctx.tol:g} in of {name} ({fmt(under)}), which isn't taped.{first}"
@@ -987,7 +997,7 @@ def check_geometry(ctx: Ctx) -> list[Finding]:
     seen_pairs: set[frozenset] = set()
     for i, a in enumerate(items):
         for b in items[i + 1:]:
-            if not z_overlap(a, b) or nested(ctx, a, b):
+            if not z_overlap(a, b, max(0.01, ctx.noise)) or nested(ctx, a, b):
                 continue
             seat = lambda x: x in ctx.objects and x["kind"] in SEATING
             tucks = lambda x, y: seat(x) and (y in ctx.fixtures and y["kind"] in ("island", "peninsula", "counter", "base-cabinet")

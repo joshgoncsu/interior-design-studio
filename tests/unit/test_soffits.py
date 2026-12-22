@@ -125,3 +125,30 @@ def test_snapshot_carries_soffits_and_hung_objects(house):
     assert room["soffits"][0]["bottom"]["v"] == 84 and room["soffits"][0]["notes"] == "Over the wall run"
     shelf = next(i for i in room["items"] if i["id"] == "kitchen-shelf")
     assert (shelf["z0"], shelf["z1"]) == (50, 60)
+
+
+def test_a_hair_over_a_taped_soffit_still_warns(house):
+    edit_yaml(house / KITCHEN, lambda d: (add_soffit(d, 84, conf="H"), add_tall(d, 84.2)))
+    (f,) = heights(house)
+    assert f["severity"] == "WARN" and "a hair too tall" in f["detail"]
+
+
+@pytest.mark.parametrize("kind, drop, missing", [("tall-cabinet", "height", "height"), ("wall-cabinet", "mount_height", "height off the floor")])
+def test_a_planned_unit_without_its_heights_is_a_skip_never_a_silent_pass(house, kind, drop, missing):
+    def edit(d):
+        add_soffit(d)
+        add_tall(d, 90, mount=54 if kind == "wall-cabinet" else 0)
+        d["fixtures"][-1]["kind"] = kind
+        d["fixtures"][-1].pop(drop)
+    edit_yaml(house / KITCHEN, edit)
+    (f,) = [f for f in cr.run(house, ["kitchen"])[0]["findings"] if f["rule"] == "GEOM-01" and "missing" in f["values"]]
+    assert f["severity"] == "SKIP" and f["values"]["missing"] == [missing]
+
+
+def test_units_that_touch_top_to_bottom_do_not_overlap(house):
+    def edit(d):
+        for i, z in enumerate((0, 29.9)):
+            d["objects"].append({"id": f"kitchen-box-{i}", "kind": "storage", "position": [60, 60], "width": 10, "depth": 10,
+                                 "height": 30, "mount_height": z})
+    edit_yaml(house / KITCHEN, edit)
+    assert not [f for f in cr.run(house, ["kitchen"])[0]["findings"] if f["entities"] == ["kitchen-box-0", "kitchen-box-1"]]

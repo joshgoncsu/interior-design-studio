@@ -758,3 +758,33 @@ def test_soffit_is_drawn_and_opens_its_details(browser, tmp_path):
     assert page.locator("#sheet-title").text_content() == "Soffit"
     assert "82" in page.locator("#sheet-body").inner_text()
     assert errors == []
+
+
+def test_3d_tap_through_a_soffit_opens_the_cabinet_under_it(three_browser, tmp_path):
+    from conftest import edit_yaml
+    house = tmp_path / "house"
+    shutil.copytree(SAMPLE, house)
+
+    def add(d):
+        xs, ys = zip(*d["polygon"])
+        d["soffits"] = [{"id": "kitchen-soffit", "bottom": 84, "polygon": [
+            [min(xs), min(ys)], [max(xs), min(ys)], [max(xs), max(ys)], [min(xs), max(ys)]]}]
+    edit_yaml(house / "rooms/kitchen.yaml", add)
+    out = tmp_path / "v.html"
+    assert bv.main([str(house), "--out", str(out), "--built", "2026-01-12"]) == 0
+    marker = "const three = {started: false, ready: false, needs: true};"
+    out.write_text(out.read_text().replace(marker, marker + " window.three = three;"))
+    page, errors = open_page(three_browser, out.as_uri(), route=local_three)
+    page.click("a[data-tab='3d']")
+    page.wait_for_function("window.three && window.three.ready", timeout=20000)
+    page.wait_for_timeout(800)
+    pos = page.evaluate("""() => {
+      const T = three.T, m = three.picks.find((x) => x.userData.id === 'kitchen-island');
+      const c = new T.Box3().setFromObject(m).getCenter(new T.Vector3()).project(three.camera);
+      const r = three.renderer.domElement.getBoundingClientRect();
+      return [r.left + (c.x + 1) / 2 * r.width, r.top + (1 - c.y) / 2 * r.height];
+    }""")
+    page.touchscreen.tap(*pos)
+    page.wait_for_timeout(300)
+    assert page.locator("#sheet-title").text_content() == "Island"
+    assert errors == []

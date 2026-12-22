@@ -532,7 +532,7 @@ def dump_room(room: dict, header: str) -> str:
 CARRIED = {
     "walls": ("notes", "exterior", "thickness"),
     "openings": ("notes", "to", "swing", "operable"),
-    "fixtures": ("notes", "fuel", "door"),
+    "fixtures": ("notes", "fuel", "door", "overhang"),
     "objects": ("notes",),
 }
 GEOMETRY = {"id", "kind", "label", "zone", "from", "to", "polygon", "position", "rotation", "wall", "offset"}
@@ -659,7 +659,8 @@ def carry_annotations(previous: dict, room: dict, notes: list[str]) -> None:
     for coll, keys in CARRIED.items():
         new = {item["id"]: item for item in room.get(coll) or []}
         for before in previous.get(coll) or []:
-            facts = {k: v for k, v in before.items() if k not in GEOMETRY
+            facts = {k: v for k, v in before.items()
+                     if (k not in GEOMETRY or k == "offset" and isinstance(v, dict))     # a measured offset is a fact too
                      and (k in keys or (isinstance(v, dict) and "v" in v and "src" in v))}
             item = new.get(before.get("id"))
             if item is None:
